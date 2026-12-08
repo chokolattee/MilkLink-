@@ -1,0 +1,303 @@
+import 'package:flutter/material.dart';
+import 'package:milklink_shared/milklink_shared.dart';
+
+import '../../components/cards.dart';
+import '../../components/mobile_records.dart';
+import '../../components/step_form.dart';
+import '../../components/upload_tile.dart';
+import 'recipient_pages.dart';
+
+/// Request Donor Milk as a step form: type, details, documents, review.
+/// The request is created once (Idempotency-Key, so a retry never makes a
+/// second one); then each document is uploaded. Failed uploads can be retried
+/// here or attached later from the request.
+class RequestMilkMobile extends StatefulWidget {
+  const RequestMilkMobile({super.key, required this.auth});
+  final AuthController auth;
+
+  @override
+  State<RequestMilkMobile> createState() => _RequestMilkMobileState();
+}
+
+class _Upload {
+  _Upload(this.kind, this.file);
+  final String kind;
+  final UploadFile file;
+  String state = 'Waiting'; // Waiting, Uploading, Uploaded, Failed
+  String? error;
+}
+
+class _RequestMilkMobileState extends State<RequestMilkMobile> {
+  final _key = uuidV4();
+  late final Future<(Map<String, dynamic>, Map<String, dynamic>?)> _gate = _loadGate();
+
+  String _type = 'Outpatient';
+  final _qty = TextEditingController();
+  final _facility = TextEditingController();
+  final _ward = TextEditingController();
+  final _weight = TextEditingController();
+  final _diagnosis = TextEditingController();
+  final _notes = TextEditingController();
+  bool _wait = false;
+  final Map<String, UploadFile?> _files = {for (final k in requestDocumentKinds.keys) k: null};
+
+  bool _submitting = false;
+  String? _error;
+  String? _createdId;
+  List<_Upload> _uploads = [];
+
+  ApiClient get _api => widget.auth.api;
+
+  @override
+  void dispose() {
+    for (final c in [_qty, _facility, _ward, _weight, _diagnosis, _notes]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  /// The recipient record and any open request (one open request at a time).
+  Future<(Map<String, dynamic>, Map<String, dynamic>?)> _loadGate() async {
+    final r = await Future.wait([_api.get('/recipients/me'), _api.get('/requests/mine')]);
+    final open = asMaps(r[1].data).where((x) => !closedRequestStatuses.contains(x['status'])).firstOrNull;
+    return (mapOf(r[0].data), open);
+  }
+
+  Future<void> _uploadAll() async {
+    for (final u in _uploads.where((u) => u.state != 'Uploaded')) {
+      setState(() => u.state = 'Uploading');
+      try {
+        await _api.multipart('/requests/$_createdId/documents', fields: {'kind': u.kind}, files: [u.file]);
+        setState(() => u.state = 'Uploaded');
+      } catch (e) {
+        setState(() {
+          u.state = 'Failed';
+          u.error = errorText(e);
+        });
+      }
+    }
+  }
+
+  Future<void> _submit() async {
+    setState(() {
+      _error = null;
+      _submitting = true;
+    });
+    try {
+      if (_createdId == null) {
+        final r = await _api.post('/requests', headers: {'Idempotency-Key': _key}, body: {
+          'requestType': _type,
+          'requestedQuantityMl': num.parse(_qty.text.trim()),
+          'willingToWait': _wait,
+          if (_type == 'Inpatient') 'facility': _facility.text.trim(),
+          if (_type == 'Inpatient') 'ward': _ward.text.trim(),
+          if (num.tryParse(_weight.text.trim()) != null) 'weightKg': num.parse(_weight.text.trim()),
+          if (_diagnosis.text.trim().isNotEmpty) 'diagnosis': _diagnosis.text.trim(),
+          if (_notes.text.trim().isNotEmpty) 'notes': _notes.text.trim(),
+        });
+        _createdId = '${mapOf(r.data)['_id']}';
+        _uploads = [for (final e in _files.entries) if (e.value != null) _Upload(e.key, e.value!)];
+      }
+      await _uploadAll();
+      if (!mounted) return;
+      if (_uploads.any((u) => u.state == 'Failed')) {
+        setState(() => _error = 'Your request was submitted, but some documents did not upload. Retry them, or attach them later from the request.');
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Request submitted. You will be notified of every update.')));
+        milkLinkGo(context, myRequestPath(_createdId));
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = errorText(e));
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
+  String? _weightError(String? v) {
+    final t = (v ?? '').trim();
+    if (t.isEmpty) return null;
+    final n = num.tryParse(t);
+    return n == null || n < 0.2 || n > 30 ? 'Enter a weight between 0.2 and 30 kg' : null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<(Map<String, dynamic>, Map<String, dynamic>?)>(
+      future: _gate,
+      builder: (context, snap) {
+        if (snap.hasError) return ListView(padding: const EdgeInsets.all(16), children: [ErrorBanner(errorText(snap.error!))]);
+        if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+        final (rec, open) = snap.data!;
+        if (_createdId == null && open != null) {
+          return ListView(children: [
+            StatusCard(
+              title: 'You already have an open request',
+              status: requestLabel(open['status']),
+              tone: statusTone('${open['status']}'),
+              message: 'Request ${open['requestNumber']} is still open. You can have one open request at a time.',
+              action: 'Open my request',
+              onAction: () => milkLinkGo(context, myRequestPath(open['_id'])),
+            ),
+          ]);
+        }
+        if (rec['status'] != 'Active') {
+          return ListView(children: [
+            StatusCard(
+              title: 'Registration not active yet',
+              status: '${rec['status'] ?? 'Pending'}',
+              message: 'You can request milk once the Human Milk Bank has approved your registration.',
+            ),
+          ]);
+        }
+        if (_createdId != null) return _afterSubmit();
+        return _form(rec);
+      },
+    );
+  }
+
+  /// After the request exists: upload results, retry, and a link to the request.
+  Widget _afterSubmit() {
+    return ListView(padding: const EdgeInsets.only(bottom: 32), children: [
+      if (_error != null) Inset(ErrorBanner(_error!)),
+      SectionCard(
+        title: 'Documents',
+        child: Column(children: [
+          for (final u in _uploads)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(u.file.mimeType == 'application/pdf' ? Icons.picture_as_pdf_outlined : Icons.image_outlined),
+              title: Text(u.file.filename, overflow: TextOverflow.ellipsis),
+              subtitle: Text('${requestDocumentKinds[u.kind]}${u.error == null ? '' : ' · ${u.error}'}'),
+              trailing: u.state == 'Uploading'
+                  ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                  : StatusBadge(u.state),
+            ),
+        ]),
+      ),
+      if (_uploads.any((u) => u.state == 'Failed'))
+        Inset(FilledButton.icon(
+          style: wideButton,
+          onPressed: _submitting ? null : _submit,
+          icon: const Icon(Icons.refresh),
+          label: Text(_submitting ? 'Uploading…' : 'Retry failed uploads'),
+        )),
+      Inset(OutlinedButton(style: wideOutlined, onPressed: () => milkLinkGo(context, myRequestPath(_createdId)), child: const Text('Go to my request'))),
+    ]);
+  }
+
+  Widget _form(Map<String, dynamic> rec) {
+    final a = mapOf(rec['assessment']);
+    final child = mapOf(rec['child']);
+    return StepForm(
+      submitLabel: 'Submit request',
+      submitting: _submitting,
+      error: _error,
+      onSubmit: _submit,
+      steps: [
+        FormStep(
+          title: 'Request type',
+          subtitle: 'For ${child['name'] ?? 'your child'} · ${rec['recipientCode']}',
+          builder: (_) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            RadioGroup<String>(
+              groupValue: _type,
+              onChanged: (v) => setState(() => _type = v ?? _type),
+              child: const Column(children: [
+                RadioListTile<String>(value: 'Outpatient', title: Text('Outpatient'), subtitle: Text('The baby is at home.')),
+                RadioListTile<String>(value: 'Inpatient', title: Text('Inpatient'), subtitle: Text('The baby is in a hospital.')),
+              ]),
+            ),
+            if (_type == 'Inpatient') ...[
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _facility,
+                maxLength: 150,
+                decoration: const InputDecoration(labelText: 'Hospital / facility *'),
+                validator: (v) => (v ?? '').trim().isEmpty ? 'Enter the facility' : null,
+              ),
+              TextFormField(
+                controller: _ward,
+                maxLength: 100,
+                decoration: const InputDecoration(labelText: 'Ward *'),
+                validator: (v) => (v ?? '').trim().isEmpty ? 'Enter the ward' : null,
+              ),
+            ],
+          ]),
+        ),
+        FormStep(
+          title: 'Details',
+          builder: (_) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            if (a.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: InfoBanner('Assessed quantity: ${ml(a['assessedQuantityMl'])} (${day(a['periodStart'])} to ${day(a['periodEnd'])}). '
+                    'The approved quantity cannot be more than this.'),
+              ),
+            TextFormField(
+              controller: _qty,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(labelText: 'Requested quantity (mL) *'),
+              validator: (v) => (num.tryParse((v ?? '').trim()) ?? 0) > 0 ? null : 'Enter the quantity in mL',
+            ),
+            const SizedBox(height: 12),
+            TextFormField(
+              controller: _weight,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(labelText: "Baby's current weight in kg (optional)"),
+              validator: _weightError,
+            ),
+            const SizedBox(height: 12),
+            TextFormField(
+              controller: _diagnosis,
+              maxLength: 1000,
+              minLines: 2,
+              maxLines: 4,
+              decoration: const InputDecoration(labelText: 'Diagnosis or reason, as written by the doctor (optional)', alignLabelWithHint: true),
+            ),
+            TextFormField(controller: _notes, maxLength: 1000, decoration: const InputDecoration(labelText: 'Notes for the Human Milk Bank (optional)')),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Willing to wait'),
+              subtitle: const Text('If approved milk is not available right away, keep my request waiting instead of refusing it.'),
+              value: _wait,
+              onChanged: (v) => setState(() => _wait = v),
+            ),
+          ]),
+          check: () => requestFormError(type: _type, quantity: _qty.text, facility: _facility.text, ward: _ward.text),
+        ),
+        FormStep(
+          title: 'Documents',
+          subtitle: 'Attach the doctor\'s prescription. Staff need it to approve the request. PDF, JPG, PNG or WEBP, up to 10 MB each.',
+          builder: (_) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            for (final e in requestDocumentKinds.entries)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: UploadTile(
+                  label: e.value,
+                  file: _files[e.key],
+                  helper: e.key == 'prescription' ? 'Needed for approval' : 'Optional',
+                  onChanged: (f) => setState(() => _files[e.key] = f),
+                ),
+              ),
+            Text('You can attach more documents later from the request.', style: Theme.of(context).textTheme.bodySmall),
+          ]),
+        ),
+        FormStep(
+          title: 'Review and submit',
+          builder: (_) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            FactList([
+              ('Request type', _type),
+              if (_type == 'Inpatient') ('Facility and ward', '${_facility.text.trim()} · ${_ward.text.trim()}'),
+              ('Requested quantity', ml(num.tryParse(_qty.text.trim()))),
+              ("Baby's weight", _weight.text.trim().isEmpty ? null : '${_weight.text.trim()} kg'),
+              ('Diagnosis or reason', _diagnosis.text.trim()),
+              ('Notes', _notes.text.trim()),
+              ('Willing to wait', _wait ? 'Yes' : 'No'),
+              ('Documents', [for (final e in _files.entries) if (e.value != null) requestDocumentKinds[e.key]].join(', ')),
+            ]),
+            const Text('Staff review the request against the current assessment. You will be notified of every update.'),
+          ]),
+        ),
+      ],
+    );
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "termsVersion": "TERMS-2026.1",
+  "privacyVersion": "PRIVACY-2026.1",
+  "emailConsent": {
+    "en": "I agree to receive email notifications and updates from MilkLink.",
+    "tl": "Sumasang-ayon akong makatanggap ng mga email notification at update mula sa MilkLink."
+  },
+  "note": "The full Terms and Conditions and Privacy Notice text must be supplied and approved by the Pasig City Human Milk Bank. Bump the version whenever the text changes; users then re-accept."
+}

@@ -1,0 +1,40 @@
+{
+  "_note": "Pasig City barangays by city council district. Source: Wikipedia 'Pasig' Barangays section (30 barangays). VERIFY against the official Pasig City / PSA PSGC list (code 137403000) before production; the official sites could not be reached when this file was written.",
+  "city": "Pasig City",
+  "districts": {
+    "District 1": [
+      "Bagong Ilog",
+      "Bagong Katipunan",
+      "Bambang",
+      "Buting",
+      "Caniogan",
+      "Kalawaan",
+      "Kapasigan",
+      "Kapitolyo",
+      "Malinao",
+      "Oranbo",
+      "Palatiw",
+      "Pineda",
+      "Sagad",
+      "San Antonio",
+      "San Joaquin",
+      "San Jose",
+      "San Nicolas",
+      "Santa Cruz",
+      "Santa Rosa",
+      "Santo Tomas",
+      "Sumilang",
+      "Ugong"
+    ],
+    "District 2": [
+      "Dela Paz",
+      "Manggahan",
+      "Maybunga",
+      "Pinagbuhatan",
+      "Rosario",
+      "San Miguel",
+      "Santa Lucia",
+      "Santolan"
+    ]
+  }
+}

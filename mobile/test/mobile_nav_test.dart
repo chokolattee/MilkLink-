@@ -1,0 +1,110 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:milklink_mobile/navigation/mobile_nav.dart';
+import 'package:milklink_shared/milklink_shared.dart';
+
+AppUser user(String role, [List<String> permissions = const []]) => AppUser.fromJson({
+      '_id': 'u1',
+      'fullName': 'Ana Santos',
+      'username': 'asantos1234',
+      'role': role,
+      'accountStatus': 'Active',
+      'permissions': permissions,
+      'mustChangePassword': false,
+      'activationRequired': false,
+      'emailNotifications': {'enabled': false},
+    });
+
+List<String> keys(List<MilkModule> m) => m.map((e) => e.key).toList();
+
+final everyone = [
+  user('Donor'),
+  user('Recipient'),
+  user('Staff', ['requests.manage', 'recipients.manage']),
+  user('Staff', ['laboratory.manage']),
+  user('Staff', ['collection.manage', 'storage.manage', 'inventory.manage', 'delivery.manage']),
+  user('Admin'),
+  user('SuperAdmin'),
+];
+
+void main() {
+  test('donors end on Profile, which holds their application, alerts and sync', () {
+    final nav = mobileNav(user('Donor'));
+    expect(keys(nav.tabs).first, 'home');
+    expect(keys(nav.tabs), ['home', 'my-donations', 'my-schedule', 'news', 'profile']);
+    expect(nav.hub, Modules.profile);
+    expect(keys(nav.hubModules), containsAll(['my-application', 'screening', 'donation-history', 'notifications', 'sync', 'account']));
+    expect(keys(nav.hubModules), isNot(contains('requests')));
+  });
+
+  test('recipients end on Profile and put their requests up front', () {
+    final nav = mobileNav(user('Recipient'));
+    expect(keys(nav.tabs), ['home', 'my-requests', 'request-milk', 'news', 'profile']);
+    expect(centreActionKeys, contains(nav.tabs[2].key));
+    expect(keys(nav.hubModules), containsAll(['my-application', 'child', 'assessment', 'my-request-history']));
+  });
+
+  test('staff and admins end on More', () {
+    expect(mobileNav(user('Staff', ['requests.manage'])).hub, Modules.more);
+    expect(mobileNav(user('Admin')).tabs.last, Modules.more);
+    expect(keys(mobileNav(user('Admin')).tabs), ['home', 'approvals', 'storage', 'notifications', 'more']);
+    expect(keys(mobileNav(user('Admin')).hubModules), containsAll(['requests', 'recipients', 'request-history']));
+  });
+
+  test('general staff get Recipients and Requests tabs (UI-5b)', () {
+    expect(keys(mobileNav(user('Staff', ['requests.manage', 'recipients.manage'])).tabs), ['home', 'recipients', 'requests', 'notifications', 'more']);
+  });
+
+  test('only admins get Approvals, and never on the website', () {
+    expect(keys(mobileNav(user('Staff', ['requests.manage', 'recipients.manage'])).tabs), isNot(contains('approvals')));
+    expect(Modules.forPlatform(ModulePlatform.website), isNot(contains(Modules.approvals)));
+  });
+
+  test('specialized staff get their own modules as tabs', () {
+    final nav = mobileNav(user('Staff', ['laboratory.manage']));
+    expect(nav.tabs.first.key, 'home');
+    expect(keys(nav.tabs), contains('laboratory')); // UI-5b-2: Lab records have a mobile screen
+    expect(keys(nav.tabs), isNot(contains('requests')));
+  });
+
+  test('tabs never point at website-only pages', () {
+    for (final u in everyone) {
+      for (final m in mobileNav(u).tabs) {
+        expect(m.platform, isNot(ModulePlatform.website), reason: '${u.role}: ${m.key}');
+      }
+    }
+  });
+
+  test('at most five tabs, hub last, nothing listed twice, everything allowed', () {
+    for (final u in everyone) {
+      final nav = mobileNav(u);
+      expect(nav.tabs.length, lessThanOrEqualTo(maxTabs));
+      expect(nav.tabs.last, nav.hub);
+      final all = [...nav.tabs, ...nav.hubModules];
+      expect(all.toSet().length, all.length, reason: u.role);
+      expect(all.every((m) => m.visibleTo(u)), isTrue);
+      expect(nav.hubModules, isNot(contains(Modules.profile)));
+      expect(nav.hubModules, isNot(contains(Modules.more)));
+    }
+  });
+
+  test('hub sections are never empty and Account comes last', () {
+    for (final u in everyone) {
+      final s = mobileNav(u).sections;
+      expect(s.every((x) => x.modules.isNotEmpty), isTrue);
+      expect(s.last.title, 'Account');
+    }
+  });
+
+  test('every tab has a short label', () {
+    for (final u in everyone) {
+      for (final m in mobileNav(u).tabs) {
+        expect(mobileTabLabels[m.key], isNotNull, reason: m.key);
+      }
+    }
+  });
+
+  test('the website never shows the mobile hubs', () {
+    expect(Modules.forPlatform(ModulePlatform.website), isNot(contains(Modules.profile)));
+    expect(Modules.forPlatform(ModulePlatform.website), isNot(contains(Modules.more)));
+  });
+}

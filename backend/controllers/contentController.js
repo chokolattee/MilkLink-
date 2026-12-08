@@ -1,0 +1,53 @@
+// Phase 8: content and portal dashboards.
+const content = require('../services/contentService');
+const dashboard = require('../services/dashboardService');
+const { ok, created } = require('../utils/response');
+const { parsePagination } = require('../utils/query');
+
+const page = (req) => parsePagination(req.valid.query);
+
+module.exports = {
+  async dashboard(req, res) {
+    ok(res, await dashboard.forUser(req.user));
+  },
+  // Readers (public visitors get req.user = undefined)
+  async list(req, res) {
+    const { items, meta } = await content.listVisible(req.valid.params.type, req.user, req.valid.query, page(req));
+    ok(res, items, meta);
+  },
+  async get(req, res) {
+    ok(res, await content.getVisible(req.valid.params.type, req.user, req.valid.params.id));
+  },
+  async myEvents(req, res) {
+    ok(res, await content.myEvents(req.user));
+  },
+  async register(req, res) {
+    ok(res, await content.register(req, req.params.id));
+  },
+  async unregister(req, res) {
+    ok(res, await content.unregister(req, req.params.id));
+  },
+  // Admin
+  async adminList(req, res) {
+    const { items, meta } = await content.adminList(req.valid.params.type, req.valid.query, page(req));
+    ok(res, items, meta);
+  },
+  async adminGet(req, res) {
+    ok(res, await content.adminGet(req.valid.params.type, req.valid.params.id));
+  },
+  async create(req, res) {
+    created(res, await content.create(req, req.valid.params.type, req.valid.body));
+  },
+  async update(req, res) {
+    ok(res, await content.update(req, req.valid.params.type, req.valid.params.id, req.valid.body));
+  },
+  async archive(req, res) {
+    ok(res, await content.archive(req, req.valid.params.type, req.valid.params.id));
+  },
+  async cover(req, res) {
+    ok(res, await content.setCover(req, req.valid.params.type, req.valid.params.id, req.file));
+  },
+  async attendance(req, res) {
+    ok(res, await content.markAttendance(req, req.params.id, req.valid.body));
+  },
+};

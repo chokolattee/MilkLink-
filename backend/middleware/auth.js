@@ -1,0 +1,55 @@
+const { User } = require('../models');
+const ApiError = require('../utils/ApiError');
+const asyncHandler = require('../utils/asyncHandler');
+const { hasPermission, needsActivation } = require('../utils/permissions');
+const tokens = require('../services/tokenService');
+
+async function userFromRequest(req) {
+  const header = req.get('authorization') || '';
+  if (!header.startsWith('Bearer ')) return null;
+  let payload;
+  try {
+    payload = tokens.verifyAccessToken(header.slice(7));
+  } catch {
+    throw ApiError.unauthenticated('Invalid or expired access token');
+  }
+  const user = await User.findById(payload.sub).select('+tokenVersion');
+  if (!user || user.tokenVersion !== payload.tv) throw ApiError.unauthenticated('Session expired. Please log in again.');
+  if (['Deactivated', 'Archived'].includes(user.accountStatus)) throw ApiError.forbidden('This account is not active');
+  return user;
+}
+
+/**
+ * Requires a valid access token. Unless allowPendingActivation is set, the
+ * user must also have changed the temporary password and accepted the current
+ * Terms and Privacy Notice.
+ */
+function authenticate({ allowPendingActivation = false } = {}) {
+  return asyncHandler(async (req, res, next) => {
+    const user = await userFromRequest(req);
+    if (!user) throw ApiError.unauthenticated();
+    if (!allowPendingActivation && needsActivation(user)) {
+      throw new ApiError(403, 'ACTIVATION_REQUIRED', 'Accept the Terms and Privacy Notice and change your temporary password first');
+    }
+    req.user = user;
+    next();
+  });
+}
+
+/** Attaches req.user when a valid token is present; otherwise continues anonymously. */
+const optionalAuth = asyncHandler(async (req, res, next) => {
+  const user = await userFromRequest(req);
+  if (user && !needsActivation(user)) req.user = user;
+  next();
+});
+
+function requireRole(...roles) {
+  return (req, res, next) => (req.user && roles.includes(req.user.role) ? next() : next(ApiError.forbidden()));
+}
+
+/** Admins always pass; Staff need at least one of the listed permissions. */
+function requirePermission(...permissions) {
+  return (req, res, next) => (hasPermission(req.user, ...permissions) ? next() : next(ApiError.forbidden()));
+}
+
+module.exports = { authenticate, optionalAuth, requireRole, requirePermission };

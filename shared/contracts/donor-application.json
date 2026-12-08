@@ -1,0 +1,119 @@
+{
+  "applicationType": "Donor",
+  "consentVersion": "DONOR-CONSENT-2026.1",
+  "sections": [
+    {
+      "id": "interview",
+      "title": { "en": "Donor Interview Questions", "tl": "Mga Tanong sa Panayam ng Donor" },
+      "questions": [
+        {
+          "id": "reasonToDonate",
+          "type": "text",
+          "en": "Why do you want to donate breast milk?",
+          "tl": "Bakit nais ninyong mag-donate ng gatas ng ina?"
+        },
+        {
+          "id": "howLearned",
+          "type": "select",
+          "en": "How did you learn about Pasig City Human Milk Bank?",
+          "tl": "Paano ninyo nalaman ang tungkol sa Pasig City Human Milk Bank?",
+          "options": [
+            { "value": "socialMedia", "en": "Social Media", "tl": "Social Media" },
+            { "value": "healthCenter", "en": "Health Center", "tl": "Health Center" },
+            { "value": "hospital", "en": "Hospital", "tl": "Ospital" },
+            { "value": "barangay", "en": "Barangay", "tl": "Barangay" },
+            { "value": "friendOrFamily", "en": "Friend or Family", "tl": "Kaibigan o Kapamilya" },
+            { "value": "event", "en": "Event or Seminar", "tl": "Event o Seminar" },
+            { "value": "other", "en": "Other", "tl": "Iba pa" }
+          ],
+          "otherOption": "other"
+        },
+        {
+          "id": "willingSixMonths",
+          "type": "yesNo",
+          "en": "Are you willing to donate breast milk regularly for a minimum period of six months?",
+          "tl": "Handa ba kayong regular na mag-donate ng gatas ng ina nang hindi bababa sa anim na buwan?"
+        },
+        {
+          "id": "husbandAllows",
+          "type": "yesNo",
+          "en": "Will you be allowed by your husband to donate your breast milk to Pasig City Human Milk Bank?",
+          "tl": "Papayagan ba kayo ng inyong asawa na mag-donate ng inyong gatas sa Pasig City Human Milk Bank?"
+        }
+      ]
+    },
+    {
+      "id": "medicalHistory",
+      "title": { "en": "Medical History", "tl": "Kasaysayang Medikal" },
+      "questions": [
+        { "id": "previousDonation", "type": "yesNo", "en": "Have you donated breast milk before?", "tl": "Nakapag-donate na ba kayo ng gatas ng ina dati?" },
+        { "id": "previouslyDeferred", "type": "yesNo", "en": "Have you for any reason been deferred as a milk donor?", "tl": "Kayo ba ay naipagpaliban o hindi tinanggap bilang milk donor dati sa anumang dahilan?" },
+        { "id": "normalPregnancy", "type": "yesNo", "en": "Did you have a normal pregnancy and delivery for your most recent pregnancy?", "tl": "Normal ba ang inyong pagbubuntis at panganganak sa pinakahuling pagbubuntis?" },
+        { "id": "infectionOrDisorder", "type": "yesNo", "en": "Do you have any acute or chronic infection, systemic disorders, tuberculosis, or history of hepatitis?", "tl": "Mayroon ba kayong anumang acute o chronic na impeksyon, systemic disorder, tuberculosis, o kasaysayan ng hepatitis?" },
+        { "id": "bloodTransfusion", "type": "yesNo", "en": "Have you received any blood transfusion or other blood products within the last 12 months?", "tl": "Nakatanggap ba kayo ng blood transfusion o iba pang blood products sa nakalipas na 12 buwan?" },
+        { "id": "organTransplant", "type": "yesNo", "en": "Have you received any organ or tissue transplant within the last 12 months?", "tl": "Nakatanggap ba kayo ng organ o tissue transplant sa nakalipas na 12 buwan?" },
+        { "id": "alcohol24h", "type": "yesNo", "en": "Within the last 24 hours, have you consumed hard liquor or alcohol?", "tl": "Sa nakalipas na 24 oras, kayo ba ay uminom ng hard liquor o alak?" },
+        { "id": "regularMedications", "type": "yesNo", "en": "Do you regularly use over-the-counter medications or systemic preparations such as replacement hormones and some birth control hormones?", "tl": "Regular ba kayong gumagamit ng over-the-counter na gamot o systemic preparations tulad ng replacement hormones at ilang birth control hormones?" },
+        { "id": "megadoseVitamins", "type": "yesNo", "en": "Do you use megadose vitamins or pharmacologically active herbal preparations?", "tl": "Gumagamit ba kayo ng megadose vitamins o mga herbal preparation na may pharmacological na epekto?" },
+        { "id": "vegan", "type": "yesNo", "en": "Are you a total vegetarian or vegan?", "tl": "Kayo ba ay total vegetarian o vegan?" },
+        { "id": "siliconeImplants", "type": "yesNo", "en": "Have you had breast augmentation surgery using silicone breast implants?", "tl": "Sumailalim ba kayo sa breast augmentation surgery gamit ang silicone breast implants?" },
+        { "id": "illicitDrugs", "type": "yesNo", "en": "Do you use illicit drugs?", "tl": "Gumagamit ba kayo ng ipinagbabawal na gamot?" },
+        { "id": "smoking", "type": "yesNo", "en": "Do you smoke?", "tl": "Kayo ba ay naninigarilyo?" },
+        { "id": "sti", "type": "yesNo", "en": "Have you had syphilis, HIV, herpes, or any sexually transmitted disease?", "tl": "Nagkaroon na ba kayo ng syphilis, HIV, herpes, o anumang sexually transmitted disease?" },
+        { "id": "multiplePartners", "type": "yesNo", "en": "Do you have multiple sex partners?", "tl": "Mayroon ba kayong maraming sexual partner?" },
+        {
+          "id": "partnerRisk",
+          "type": "multiSelect",
+          "en": "Have you had a sexual partner from any of the following categories?",
+          "tl": "Nagkaroon na ba kayo ng sexual partner na kabilang sa alinman sa mga sumusunod?",
+          "exclusiveOption": "none",
+          "options": [
+            { "value": "bisexual", "en": "Bisexual", "tl": "Bisexual" },
+            { "value": "promiscuous", "en": "Promiscuous", "tl": "Maraming karelasyong sekswal (promiscuous)" },
+            { "value": "stdHiv", "en": "Had an STD, AIDS, or HIV", "tl": "Nagkaroon ng STD, AIDS, o HIV" },
+            { "value": "longTermBlood", "en": "Received blood for a long period of time for a bleeding problem", "tl": "Matagal na tumanggap ng dugo dahil sa problema sa pagdurugo" },
+            { "value": "ivDrugUser", "en": "Intravenous drug user", "tl": "Gumagamit ng gamot sa pamamagitan ng iniksyon (intravenous)" },
+            { "value": "none", "en": "None of the above", "tl": "Wala sa nabanggit" }
+          ]
+        },
+        { "id": "tattooNeedle", "type": "yesNo", "en": "Have you had a tattoo applied or experienced an accidental needlestick or contact with someone else's blood?", "tl": "Nagpa-tattoo ba kayo, o nagkaroon ng aksidenteng pagkatusok ng karayom o pagkadikit sa dugo ng ibang tao?" }
+      ]
+    },
+    {
+      "id": "childHealth",
+      "title": { "en": "Child Health History", "tl": "Kasaysayan ng Kalusugan ng Anak" },
+      "questions": [
+        { "id": "childHealthy", "type": "yesNo", "en": "Is your child healthy?", "tl": "Malusog ba ang inyong anak?" },
+        { "id": "fullTerm", "type": "yesNo", "en": "Was your child delivered full term?", "tl": "Ipinanganak ba ang inyong anak nang full term?" },
+        { "id": "exclusiveBreastfeeding", "type": "yesNo", "en": "Are you exclusively breastfeeding your child?", "tl": "Eksklusibo ba ninyong pinapasuso ang inyong anak?" },
+        { "id": "youngestJaundiced", "type": "yesNo", "en": "Is or was your youngest child jaundiced?", "tl": "Ang inyong bunsong anak ba ay naninilaw o nagkaroon ng paninilaw (jaundice)?" },
+        { "id": "receivedOtherMilk", "type": "yesNo", "en": "Has your child ever received milk from another mother?", "tl": "Nakatanggap na ba ang inyong anak ng gatas mula sa ibang ina?" }
+      ]
+    }
+  ],
+  "consent": {
+    "title": { "en": "Consent & Confirmation", "tl": "Pahintulot at Kumpirmasyon" },
+    "statements": [
+      {
+        "id": "informationAccuracy",
+        "en": "I confirm that the information I provided is accurate and complete to the best of my knowledge.",
+        "tl": "Kinukumpirma ko na ang impormasyong aking ibinigay ay tama at kumpleto sa abot ng aking kaalaman."
+      },
+      {
+        "id": "dataPrivacy",
+        "en": "I consent to the collection, processing, and use of my personal information, health-related information, and my child's information for donor screening, assessment, milk donation coordination, and other legitimate Human Milk Bank activities under applicable data privacy regulations.",
+        "tl": "Sumasang-ayon ako sa pangongolekta, pagproseso, at paggamit ng aking personal na impormasyon, impormasyong pangkalusugan, at impormasyon ng aking anak para sa donor screening, pagsusuri, koordinasyon ng milk donation, at iba pang lehitimong gawain ng Human Milk Bank, alinsunod sa mga naaangkop na batas sa data privacy."
+      },
+      {
+        "id": "acknowledgment",
+        "en": "I understand that submitting this application does not automatically guarantee donor eligibility or acceptance. My application and eligibility are subject to review and assessment by authorized Human Milk Bank personnel.",
+        "tl": "Nauunawaan ko na ang pagsusumite ng aplikasyong ito ay hindi awtomatikong nangangahulugan na ako ay kwalipikado o tatanggapin bilang donor. Ang aking aplikasyon at pagiging kwalipikado ay sasailalim sa pagsusuri ng mga awtorisadong tauhan ng Human Milk Bank."
+      },
+      {
+        "id": "termsAccepted",
+        "en": "I have read, understood, and agree to the MilkLink Terms and Conditions and Privacy Notice.",
+        "tl": "Nabasa, naunawaan, at sumasang-ayon ako sa Terms and Conditions at Privacy Notice ng MilkLink."
+      }
+    ]
+  }
+}

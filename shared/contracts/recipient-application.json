@@ -1,0 +1,102 @@
+{
+  "applicationType": "Recipient",
+  "consentVersion": "RECIPIENT-CONSENT-2026.1",
+  "sections": [
+    {
+      "id": "feedingMedical",
+      "title": { "en": "Feeding & Medical Information", "tl": "Impormasyon sa Pagpapakain at Medikal" },
+      "description": {
+        "en": "Tell us about your baby's current feeding situation and relevant healthcare information to help staff understand your milk assistance needs.",
+        "tl": "Ibahagi ang kasalukuyang paraan ng pagpapakain sa inyong sanggol at iba pang kaugnay na impormasyon upang maunawaan ng staff ang inyong pangangailangan sa donor milk."
+      },
+      "questions": [
+        {
+          "id": "feedingMethod",
+          "type": "select",
+          "en": "Current Feeding Method",
+          "tl": "Ano ang kasalukuyang paraan ng pagpapakain sa inyong sanggol?",
+          "options": [
+            { "value": "breastmilk", "en": "Breastmilk", "tl": "Gatas ng ina" },
+            { "value": "formula", "en": "Formula", "tl": "Formula" },
+            { "value": "mixed", "en": "Mixed Feeding", "tl": "Halo (gatas ng ina at formula)" },
+            { "value": "other", "en": "Other", "tl": "Iba pa" }
+          ],
+          "otherOption": "other"
+        },
+        { "id": "motherProducingMilk", "type": "yesNo", "en": "Is the mother currently producing breast milk?", "tl": "Mayroon pa bang napo-produce na gatas ang ina sa kasalukuyan?" },
+        { "id": "hospitalAdmitted", "type": "yesNo", "en": "Is the baby currently admitted to a hospital?", "tl": "Naka-confine ba sa ospital ang inyong sanggol sa kasalukuyan?" },
+        {
+          "id": "hospitalName",
+          "type": "text",
+          "required": false,
+          "showIf": { "questionId": "hospitalAdmitted", "equals": true },
+          "en": "Hospital Name (If Applicable)",
+          "tl": "Pangalan ng Ospital (Kung Mayroon)"
+        },
+        { "id": "healthcareRecommended", "type": "yesNo", "en": "Has donor human milk been recommended by a healthcare professional?", "tl": "May rekomendasyon ba mula sa healthcare professional na bigyan ng donor human milk ang inyong sanggol?" }
+      ]
+    },
+    {
+      "id": "request",
+      "title": { "en": "Recipient Request", "tl": "Kahilingan ng Recipient" },
+      "description": {
+        "en": "Share the reason for requesting donor human milk and when it may be needed. This will help staff understand and review your request.",
+        "tl": "Ibahagi ang dahilan ng inyong paghingi ng donor human milk at kung kailan ito kinakailangan upang mas maunawaan at masuri ng staff ang inyong kahilingan."
+      },
+      "questions": [
+        {
+          "id": "reasons",
+          "type": "multiSelect",
+          "en": "Reason for Requesting Donor Human Milk",
+          "tl": "Ano ang dahilan ng inyong paghingi ng donor human milk?",
+          "options": [
+            { "value": "premature", "en": "Premature Birth", "tl": "Ipinanganak nang kulang sa buwan" },
+            { "value": "lowBirthWeight", "en": "Low Birth Weight", "tl": "Mababang timbang sa kapanganakan" },
+            { "value": "insufficientSupply", "en": "Insufficient Breast Milk Supply", "tl": "Kulang na suplay ng gatas ng ina" },
+            { "value": "medicalRecommendation", "en": "Medical Recommendation", "tl": "Rekomendasyong medikal" },
+            { "value": "motherUnable", "en": "Mother Temporarily Unable to Provide Breast Milk", "tl": "Pansamantalang hindi makapagbigay ng gatas ang ina" },
+            { "value": "other", "en": "Other", "tl": "Iba pa" }
+          ],
+          "otherOption": "other"
+        },
+        {
+          "id": "whenNeeded",
+          "type": "select",
+          "en": "When is Donor Milk Needed?",
+          "tl": "Kailan ninyo kinakailangan ang donor human milk?",
+          "options": [
+            { "value": "asap", "en": "As Soon as Possible", "tl": "Sa lalong madaling panahon" },
+            { "value": "fewDays", "en": "Within a Few Days", "tl": "Sa loob ng ilang araw" },
+            { "value": "ongoing", "en": "For Ongoing Assistance", "tl": "Para sa tuloy-tuloy na tulong" },
+            { "value": "notSure", "en": "Not Sure Yet", "tl": "Hindi pa sigurado" }
+          ]
+        }
+      ]
+    }
+  ],
+  "consent": {
+    "title": { "en": "Consent & Confirmation", "tl": "Pahintulot at Kumpirmasyon" },
+    "statements": [
+      {
+        "id": "informationAccuracy",
+        "en": "I confirm that the information I provided is accurate to the best of my knowledge.",
+        "tl": "Kinukumpirma ko na tama ang impormasyong aking ibinigay sa abot ng aking kaalaman."
+      },
+      {
+        "id": "dataPrivacy",
+        "en": "I consent to the collection and processing of my personal information and my child's information for recipient assessment and donor human milk coordination under applicable data privacy regulations.",
+        "tl": "Sumasang-ayon ako sa pangongolekta at pagproseso ng aking personal na impormasyon at impormasyon ng aking anak para sa pagsusuri ng recipient at koordinasyon ng donor human milk, alinsunod sa mga naaangkop na batas sa data privacy."
+      },
+      {
+        "id": "acknowledgment",
+        "en": "I understand that submitting this form does not automatically guarantee approval or availability of donor human milk, and my request is subject to review by the Human Milk Bank staff.",
+        "tl": "Nauunawaan ko na ang pagsusumite ng form na ito ay hindi nangangahulugan ng agarang pag-apruba o pagkakaroon ng donor human milk. Ang aking kahilingan ay sasailalim sa pagsusuri ng mga staff ng Human Milk Bank."
+      },
+      {
+        "id": "termsAccepted",
+        "en": "I have read, understood, and agree to the Terms and Conditions of MilkLink. I confirm that the information provided is accurate and that I am authorized to submit this registration on behalf of the recipient.",
+        "tl": "Nabasa, naunawaan, at sumasang-ayon ako sa Terms and Conditions ng MilkLink. Kinukumpirma ko na tama ang impormasyong ibinigay at ako ay awtorisadong magsumite ng rehistrasyong ito para sa recipient."
+      }
+    ]
+  }
+}

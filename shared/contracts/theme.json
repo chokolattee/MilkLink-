@@ -1,0 +1,15 @@
+{
+  "colors": {
+    "primary": "#0B4F9C",
+    "secondary": "#3A7BD5",
+    "paleBlue": "#E8F1FB",
+    "background": "#FFFFFF",
+    "heading": "#0A1F44",
+    "text": "#3C4555",
+    "accent": "#F28C28",
+    "success": "#2E7D32",
+    "warning": "#F2A900",
+    "error": "#C62828"
+  },
+  "logo": "assets/images/milklink_logo.jpg"
+}

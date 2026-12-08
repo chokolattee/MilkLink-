@@ -1,0 +1,15 @@
+{
+  "roles": ["User", "Staff", "Admin", "SuperAdmin"],
+  "staffPermissions": [
+    "donors.manage",
+    "recipients.manage",
+    "requests.manage",
+    "collection.manage",
+    "storage.manage",
+    "laboratory.manage",
+    "pasteurization.manage",
+    "inventory.manage",
+    "delivery.manage"
+  ],
+  "accountStatuses": ["PendingActivation", "Active", "Deactivated", "Archived"]
+}

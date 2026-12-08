@@ -1,0 +1,39 @@
+{
+  "donorTypes": ["Community", "Private", "Employee"],
+  "applicationStatuses": ["Submitted", "UnderReview", "ForCorrection", "Approved", "Rejected"],
+  "eligibilityStatuses": ["Pending", "Eligible", "Deferred", "Ineligible"],
+  "verificationStatuses": ["Unverified", "Verified"],
+  "recipientStatuses": ["Pending", "Active", "Inactive", "Archived"],
+  "scheduleStatuses": ["Requested", "Scheduled", "Assigned", "Rescheduled", "Collected", "Cancelled", "Missed"],
+  "collectionStatuses": ["Recorded", "Received", "Cancelled"],
+  "screeningStatuses": ["Pending", "Cleared", "Failed"],
+  "inventoryStatuses": [
+    "PendingScreening",
+    "Quarantine",
+    "AwaitingPasteurization",
+    "Processing",
+    "PasteurizedStorage",
+    "PendingApproval",
+    "Released",
+    "Expired",
+    "Disposed"
+  ],
+  "batchStatuses": ["Draft", "PrePasteurizationTesting", "Pasteurization", "PostPasteurizationTesting", "Cooling", "PendingApproval", "Approved", "Rejected"],
+  "labResults": ["Pending", "Passed", "Failed"],
+  "requestTypes": ["Inpatient", "Outpatient"],
+  "requestStatuses": [
+    "Submitted",
+    "UnderReview",
+    "ForCorrection",
+    "Approved",
+    "WaitingForMilkAvailability",
+    "ForPreparation",
+    "ReadyForRelease",
+    "ForPickupOrDelivery",
+    "Completed",
+    "Rejected",
+    "Cancelled"
+  ],
+  "contentStatuses": ["Draft", "Published", "Archived"],
+  "syncStatuses": ["SavedLocally", "PendingSync", "Syncing", "Synced", "SyncFailed", "RequiresReview"]
+}

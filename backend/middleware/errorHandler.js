@@ -1,0 +1,41 @@
+const mongoose = require('mongoose');
+const ApiError = require('../utils/ApiError');
+const { isProduction } = require('../config/env');
+
+function notFound(req, res, next) {
+  next(ApiError.notFound(`Route not found: ${req.method} ${req.originalUrl}`));
+}
+
+// Central error handler. Never leaks stack traces or internals in production.
+// eslint-disable-next-line no-unused-vars
+function errorHandler(err, req, res, next) {
+  let error = err;
+
+  if (err instanceof mongoose.Error.ValidationError) {
+    error = ApiError.badRequest(
+      'Validation failed',
+      Object.values(err.errors).map((e) => ({ field: e.path, message: e.message }))
+    );
+  } else if (err instanceof mongoose.Error.CastError) {
+    error = ApiError.badRequest(`Invalid value for ${err.path}`);
+  } else if (err && err.code === 11000) {
+    error = ApiError.conflict('Duplicate value', Object.keys(err.keyValue || {}));
+  } else if (err && err.type === 'entity.too.large') {
+    error = new ApiError(413, 'VALIDATION_ERROR', 'Request body too large');
+  } else if (err && err.type === 'entity.parse.failed') {
+    error = ApiError.badRequest('Malformed JSON body');
+  }
+
+  if (!(error instanceof ApiError)) {
+    console.error(err);
+    error = new ApiError(500, 'INTERNAL_ERROR', 'An unexpected error occurred');
+  }
+
+  const body = { success: false, error: { code: error.code, message: error.message } };
+  if (error.details) body.error.details = error.details;
+  if (!isProduction && error.status === 500 && err.stack) body.error.stack = err.stack;
+
+  res.status(error.status).json(body);
+}
+
+module.exports = { notFound, errorHandler };

@@ -1,0 +1,56 @@
+require('dotenv').config({ quiet: true });
+
+const required = [
+  'MONGODB_URI',
+  'JWT_ACCESS_SECRET',
+  'JWT_REFRESH_SECRET',
+  'CLOUDINARY_CLOUD_NAME',
+  'CLOUDINARY_API_KEY',
+  'CLOUDINARY_API_SECRET',
+];
+const missing = required.filter((key) => !process.env[key]);
+if (missing.length) {
+  throw new Error(`Missing required environment variables: ${missing.join(', ')}`);
+}
+if (process.env.JWT_ACCESS_SECRET === process.env.JWT_REFRESH_SECRET) {
+  throw new Error('JWT_ACCESS_SECRET and JWT_REFRESH_SECRET must differ');
+}
+
+module.exports = {
+  nodeEnv: process.env.NODE_ENV || 'development',
+  isProduction: process.env.NODE_ENV === 'production',
+  port: Number(process.env.PORT) || 5000,
+  mongoUri: process.env.MONGODB_URI,
+  jwt: {
+    accessSecret: process.env.JWT_ACCESS_SECRET,
+    refreshSecret: process.env.JWT_REFRESH_SECRET,
+    accessTtl: process.env.JWT_ACCESS_TTL || '15m',
+    refreshTtlDays: Number(process.env.JWT_REFRESH_TTL_DAYS) || 7,
+  },
+  tempPasswordTtlHours: Number(process.env.TEMP_PASSWORD_TTL_HOURS) || 72,
+  corsOrigins: (process.env.CORS_ORIGINS || '')
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean),
+  setupSecret: process.env.SETUP_SECRET || null,
+  cloudinary: {
+    cloudName: process.env.CLOUDINARY_CLOUD_NAME,
+    apiKey: process.env.CLOUDINARY_API_KEY,
+    apiSecret: process.env.CLOUDINARY_API_SECRET,
+  },
+  signedUrlTtlSeconds: Number(process.env.SIGNED_URL_TTL_SECONDS) || 300,
+  // Optional channels: each is disabled when its settings are blank.
+  smtp: {
+    host: process.env.SMTP_HOST || null,
+    port: Number(process.env.SMTP_PORT) || 587,
+    secure: process.env.SMTP_SECURE === 'true',
+    user: process.env.SMTP_USER || null,
+    pass: process.env.SMTP_PASS || null,
+    from: process.env.MAIL_FROM || null,
+  },
+  fcmServiceAccountPath: process.env.FCM_SERVICE_ACCOUNT_PATH || null,
+  jobs: {
+    enabled: process.env.JOBS_ENABLED !== 'false',
+    intervalMinutes: Math.max(1, Number(process.env.JOBS_INTERVAL_MINUTES) || 15),
+  },
+};

@@ -1,0 +1,475 @@
+import 'package:flutter/material.dart';
+import 'package:milklink_shared/milklink_shared.dart';
+
+import '../../components/cards.dart';
+import '../../components/local_fetch.dart';
+import '../../components/mobile_dialogs.dart';
+import '../../components/mobile_records.dart';
+import '../../components/record_list.dart';
+
+/// Mobile path of a recipient's own request (the website and staff use `/app/requests/:id`).
+String myRequestPath(dynamic id) => '${Modules.myRequests.path}/$id';
+
+String _age(dynamic dob) {
+  final d = parseDate(dob);
+  if (d == null) return '—';
+  final days = DateTime.now().difference(d).inDays;
+  if (days < 60) return '$days days';
+  final months = (days / 30.44).floor();
+  return months < 24 ? '$months months' : '${(months / 12).floor()} years';
+}
+
+List<(String, String?)> childFacts(Map<String, dynamic> c) => [
+      ('Name', c['name']?.toString()),
+      ('Date of birth', day(c['dateOfBirth'])),
+      ('Age today', _age(c['dateOfBirth'])),
+      ('Sex', c['sex']?.toString()),
+      ('Birth weight', c['birthWeightKg'] == null ? null : '${c['birthWeightKg']} kg'),
+      ('Gestation at birth', c['gestationWeeks'] == null ? null : '${c['gestationWeeks']} weeks'),
+    ];
+
+// ============================================================ home
+
+class RecipientHome extends StatelessWidget {
+  const RecipientHome({super.key, required this.auth});
+  final AuthController auth;
+
+  @override
+  Widget build(BuildContext context) {
+    final api = auth.api;
+    return MobileAsync<List<dynamic>>(
+      load: () => Future.wait([
+        api.get('/dashboard').then((r) => mapOf(r.data)),
+        api.get('/recipients/me').then((r) => mapOf(r.data)).catchError((_) => <String, dynamic>{}),
+        optionalList(api.get('/requests/mine')),
+      ]),
+      builder: (context, data, _) {
+        final rec = data[1] as Map<String, dynamic>;
+        final requests = data[2] as List<Map<String, dynamic>>;
+        final child = mapOf(rec['child']);
+        final a = mapOf(rec['assessment']);
+        final active = requests.where((r) => !closedRequestStatuses.contains(r['status'])).firstOrNull;
+        final canRequest = active == null && rec['status'] == 'Active';
+        return [
+          Inset(Text('Hello, ${auth.user!.fullName}', style: Theme.of(context).textTheme.titleLarge)),
+          if (rec.isNotEmpty) Inset(Text('Recipient ${rec['recipientCode']}', style: Theme.of(context).textTheme.bodySmall)),
+          if (rec.isEmpty) const Inset(InfoBanner('No recipient record is linked to this account yet. Contact the Human Milk Bank.')),
+          if (active != null)
+            StatusCard(
+              title: 'Request ${active['requestNumber']}',
+              status: requestLabel(active['status']),
+              tone: statusTone('${active['status']}'),
+              icon: Icons.local_drink_outlined,
+              message: active['status'] == 'WaitingForMilkAvailability'
+                  ? 'Approved and waiting for milk to become available. You will be notified.'
+                  : active['status'] == 'ForCorrection'
+                      ? 'Staff asked for a correction. Open the request to fix and resubmit it.'
+                      : '${active['requestType']} · requested ${ml(active['requestedQuantityMl'])}'
+                          '${active['approvedQuantityMl'] == null ? '' : ' · approved ${ml(active['approvedQuantityMl'])}'}',
+              action: 'Open request',
+              onAction: () => milkLinkGo(context, myRequestPath(active['_id'])),
+            )
+          else if (rec.isNotEmpty)
+            StatusCard(
+              title: 'Registration',
+              status: '${rec['status']}',
+              icon: Icons.how_to_reg_outlined,
+              message: canRequest
+                  ? 'You have no open milk request.'
+                  : 'Your registration is ${statusLabel('${rec['status']}').toLowerCase()}. You can request milk once it is active.',
+              action: canRequest ? 'Request donor milk' : null,
+              onAction: canRequest ? () => milkLinkGo(context, Modules.requestMilk.path) : null,
+            ),
+          FigureGrid(tiles: [
+            FigureTile(label: 'Assessed quantity', value: a.isEmpty ? '—' : ml(a['assessedQuantityMl']), icon: Icons.assignment_turned_in_outlined,
+                onTap: () => milkLinkGo(context, Modules.assessment.path)),
+            FigureTile(label: 'Assessment valid until', value: a.isEmpty ? '—' : day(a['periodEnd']), icon: Icons.event_outlined),
+            FigureTile(label: 'Requested (open)', value: active == null ? '—' : ml(active['requestedQuantityMl']), icon: Icons.local_drink_outlined),
+            FigureTile(label: 'Approved (open)', value: active?['approvedQuantityMl'] == null ? '—' : ml(active!['approvedQuantityMl']),
+                icon: Icons.check_circle_outline),
+          ]),
+          if (child.isNotEmpty)
+            SectionCard(
+              title: 'Child',
+              trailing: TextButton(onPressed: () => milkLinkGo(context, Modules.childInfo.path), child: const Text('Details')),
+              child: FactList([
+                ('Name', child['name']?.toString()),
+                ('Age today', _age(child['dateOfBirth'])),
+              ]),
+            ),
+          SectionCard(
+            title: 'Recent requests',
+            trailing: TextButton(onPressed: () => milkLinkGo(context, Modules.myRequestHistory.path), child: const Text('History')),
+            child: requests.isEmpty
+                ? const Text('No requests yet.')
+                : Column(children: [
+                    for (final r in requests.take(3))
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text('${r['requestNumber']} · ${ml(r['requestedQuantityMl'])}'),
+                        subtitle: Text('${r['requestType']} · ${day(r['requestDate'])}'),
+                        trailing: StatusBadge(requestLabel(r['status'])),
+                        onTap: () => milkLinkGo(context, myRequestPath(r['_id'])),
+                      ),
+                  ]),
+          ),
+        ];
+      },
+    );
+  }
+}
+
+// ============================================================ requests
+
+/// Open requests, or (with [history]) completed, rejected and cancelled ones.
+class MyRequestsMobile extends StatefulWidget {
+  const MyRequestsMobile({super.key, required this.auth, this.history = false});
+  final AuthController auth;
+  final bool history;
+
+  @override
+  State<MyRequestsMobile> createState() => _MyRequestsMobileState();
+}
+
+class _MyRequestsMobileState extends State<MyRequestsMobile> {
+  late final MobileListQuery _q = MobileListQuery(
+    fetch: localFetch(
+      () async => (await widget.auth.api.get('/requests/mine')).data,
+      searchKeys: const ['requestNumber', 'facility'],
+      keep: (r) => closedRequestStatuses.contains(r['status']) == widget.history,
+    ),
+    sortKey: 'requestDate',
+  );
+
+  @override
+  void dispose() {
+    _q.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final statuses = widget.history
+        ? closedRequestStatuses
+        : requestStatusLabels.keys.where((s) => !closedRequestStatuses.contains(s)).toList();
+    return RecordList(
+      query: _q,
+      searchHint: widget.history ? 'Request number or facility' : null,
+      emptyMessage: widget.history ? 'No closed requests.' : 'You have no open request.',
+      header: [
+        if (!widget.history)
+          Inset(Row(children: [
+            const Expanded(child: Text('You can have one open request at a time.')),
+            TextButton(onPressed: () => milkLinkGo(context, Modules.myRequestHistory.path), child: const Text('History')),
+          ])),
+      ],
+      filters: [
+        MobileFilter('status', 'Status', statuses, labels: requestStatusLabels),
+        const MobileFilter('requestType', 'Request type', ['Inpatient', 'Outpatient']),
+      ],
+      sorts: const [
+        MobileSort('requestDate', 'Newest first'),
+        MobileSort('requestDate', 'Oldest first', ascending: true),
+      ],
+      itemBuilder: (context, r) => RecordCard(
+        title: '${r['requestNumber']}',
+        status: requestLabel(r['status']),
+        lines: [
+          (Icons.event, '${r['requestType']} · ${day(r['requestDate'])}'),
+          (Icons.local_drink_outlined,
+              'Requested ${ml(r['requestedQuantityMl'])}${r['approvedQuantityMl'] == null ? '' : ' · approved ${ml(r['approvedQuantityMl'])}'}'),
+        ],
+        onTap: () => milkLinkGo(context, myRequestPath(r['_id'])),
+      ),
+    );
+  }
+}
+
+/// A recipient's own request: status, progress, documents, and the owner's
+/// actions (correct and resubmit, cancel, attach documents).
+class MyRequestDetailMobile extends StatefulWidget {
+  const MyRequestDetailMobile({super.key, required this.auth, required this.id});
+  final AuthController auth;
+  final String id;
+
+  @override
+  State<MyRequestDetailMobile> createState() => _MyRequestDetailMobileState();
+}
+
+class _MyRequestDetailMobileState extends State<MyRequestDetailMobile> {
+  bool _busy = false;
+
+  ApiClient get _api => widget.auth.api;
+  String get _base => '/requests/${widget.id}';
+
+  Future<void> _run(Future<void> Function() call, String done, Future<void> Function() reload) async {
+    setState(() => _busy = true);
+    await runAction(context, call, done, reload: reload);
+    if (mounted) setState(() => _busy = false);
+  }
+
+  Future<void> _cancel(Future<void> Function() reload) async {
+    final reason = await showReasonSheet(context,
+        title: 'Cancel request', message: 'This is recorded in the request history.', confirm: 'Cancel request', destructive: true);
+    if (reason == null) return;
+    await _run(() => _api.post('$_base/cancel', body: {'reason': reason}), 'Request cancelled.', reload);
+  }
+
+  Future<void> _resubmit(Map<String, dynamic> r, Future<void> Function() reload) async {
+    final body = await showModalBottomSheet<Map<String, dynamic>>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => _CorrectionSheet(request: r),
+    );
+    if (body != null) await _run(() => _api.patch(_base, body: body), 'Request corrected and resubmitted.', reload);
+  }
+
+  Future<void> _attach(String kind, Future<void> Function() reload) async {
+    final f = await pickDocument(context);
+    if (f == null) return;
+    await _run(() => _api.multipart('$_base/documents', fields: {'kind': kind}, files: [f]), 'Document attached.', reload);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return MobileAsync<Map<String, dynamic>>(
+      load: () async => mapOf((await _api.get(_base)).data),
+      builder: (context, r, reload) {
+        final st = '${r['status']}';
+        final patient = mapOf(r['patientSnapshot']);
+        final assess = mapOf(r['assessmentSnapshot']);
+        final disp = mapOf(r['dispensing']);
+        final delivery = mapOf(disp['deliveryDetails']);
+        final docs = mapOf(r['documents']);
+        final open = !closedRequestStatuses.contains(st);
+        return [
+          if (_busy) const LinearProgressIndicator(),
+          Inset(Row(children: [
+            Expanded(child: Text('${r['requestNumber']}', style: Theme.of(context).textTheme.titleLarge)),
+            StatusBadge(requestLabel(st)),
+          ])),
+          Inset(Text('${r['requestType']} request · ${day(r['requestDate'])} · ${r['childName'] ?? ''}', style: Theme.of(context).textTheme.bodySmall)),
+          if (st == 'ForCorrection')
+            Inset(InfoBanner('Staff asked for a correction: ${mapOf(r['approval'])['decisionReason'] ?? 'see the progress below'}.',
+                icon: Icons.info_outline, color: MilkLinkColors.warning)),
+          if (st == 'WaitingForMilkAvailability')
+            const Inset(InfoBanner('This request is waiting for milk to become available because you chose to wait.', icon: Icons.hourglass_bottom)),
+          if (st == 'ForCorrection')
+            Inset(FilledButton.icon(
+              style: wideButton,
+              onPressed: _busy ? null : () => _resubmit(r, reload),
+              icon: const Icon(Icons.edit_outlined),
+              label: const Text('Correct and resubmit'),
+            )),
+          SectionCard(
+            title: 'Request',
+            child: FactList([
+              ('Requested', ml(r['requestedQuantityMl'])),
+              ('Approved', ml(r['approvedQuantityMl'])),
+              ('Dispensed', ml(disp['dispensedQuantityMl'])),
+              ('Willing to wait', r['willingToWait'] == true ? 'Yes' : 'No'),
+              if (r['facility'] != null) ('Facility and ward', '${r['facility']} · ${r['ward'] ?? ''}'),
+              if (patient['weightKg'] != null) ('Weight at request', '${patient['weightKg']} kg'),
+              ('Reviewer note', mapOf(r['approval'])['decisionReason']?.toString()),
+            ]),
+          ),
+          SectionCard(title: 'Progress', child: ProgressTimeline(requestTimeline(r))),
+          if (disp['method'] != null)
+            SectionCard(
+              title: 'Release and hand-over',
+              child: FactList([
+                ('Method', '${disp['method']}'),
+                ('Released', when(disp['releaseDate'])),
+                ('Received by', disp['receivingPerson']?.toString()),
+                if (disp['method'] == 'Delivery') ('Delivery address', delivery['address']?.toString()),
+                if (delivery['deliveredAt'] != null) ('Delivered', when(delivery['deliveredAt'])),
+                ('Completed', when(disp['completedAt'])),
+              ]),
+            ),
+          SectionCard(
+            title: 'Supporting documents',
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              for (final e in requestDocumentKinds.entries) ...[
+                Row(children: [
+                  Expanded(child: Text(e.value, style: Theme.of(context).textTheme.titleSmall)),
+                  if (open)
+                    TextButton.icon(
+                      onPressed: _busy ? null : () => _attach(e.key, reload),
+                      icon: const Icon(Icons.upload_file, size: 18),
+                      label: const Text('Attach'),
+                    ),
+                ]),
+                DocumentTiles(api: _api, files: asMaps(docs[e.key]), emptyText: 'None attached.'),
+                const SizedBox(height: 8),
+              ],
+            ]),
+          ),
+          SectionCard(
+            title: 'Assessment at request',
+            child: assess.isEmpty
+                ? const Text('No assessment was on record when this request was made.')
+                : FactList([
+                    ('Assessed quantity', ml(assess['assessedQuantityMl'])),
+                    ('Period', '${day(assess['periodStart'])} to ${day(assess['periodEnd'])}'),
+                  ]),
+          ),
+          if (recipientCancellable.contains(st))
+            Inset(OutlinedButton.icon(
+              style: wideOutlined,
+              onPressed: _busy ? null : () => _cancel(reload),
+              icon: const Icon(Icons.cancel_outlined, color: MilkLinkColors.error),
+              label: const Text('Cancel request', style: TextStyle(color: MilkLinkColors.error)),
+            )),
+        ];
+      },
+    );
+  }
+}
+
+class _CorrectionSheet extends StatefulWidget {
+  const _CorrectionSheet({required this.request});
+  final Map<String, dynamic> request;
+
+  @override
+  State<_CorrectionSheet> createState() => _CorrectionSheetState();
+}
+
+class _CorrectionSheetState extends State<_CorrectionSheet> {
+  late String _type = '${widget.request['requestType']}';
+  late final _qty = TextEditingController(text: '${widget.request['requestedQuantityMl'] ?? ''}');
+  late final _facility = TextEditingController(text: '${widget.request['facility'] ?? ''}');
+  late final _ward = TextEditingController(text: '${widget.request['ward'] ?? ''}');
+  late final _weight = TextEditingController(text: '${mapOf(widget.request['patientSnapshot'])['weightKg'] ?? ''}');
+  late bool _wait = widget.request['willingToWait'] == true;
+  String? _error;
+
+  @override
+  void dispose() {
+    for (final c in [_qty, _facility, _ward, _weight]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  void _save() {
+    final err = requestFormError(type: _type, quantity: _qty.text, facility: _facility.text, ward: _ward.text);
+    final w = _weight.text.trim();
+    final weight = num.tryParse(w);
+    if (err != null || (w.isNotEmpty && (weight == null || weight < 0.2 || weight > 30))) {
+      setState(() => _error = err ?? 'Enter a weight between 0.2 and 30 kg');
+      return;
+    }
+    Navigator.pop(context, <String, dynamic>{
+      'requestType': _type,
+      'requestedQuantityMl': num.parse(_qty.text.trim()),
+      'willingToWait': _wait,
+      if (_type == 'Inpatient') 'facility': _facility.text.trim(),
+      if (_type == 'Inpatient') 'ward': _ward.text.trim(),
+      if (weight != null) 'weightKg': weight,
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text('Correct and resubmit', style: Theme.of(context).textTheme.titleLarge),
+            const SizedBox(height: 12),
+            if (_error != null) ErrorBanner(_error!),
+            SegmentedButton<String>(
+              segments: const [ButtonSegment(value: 'Outpatient', label: Text('Outpatient')), ButtonSegment(value: 'Inpatient', label: Text('Inpatient'))],
+              selected: {_type},
+              onSelectionChanged: (s) => setState(() => _type = s.first),
+            ),
+            const SizedBox(height: 12),
+            TextField(controller: _qty, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Requested quantity (mL)')),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _weight,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(labelText: "Baby's current weight in kg (optional)"),
+            ),
+            if (_type == 'Inpatient') ...[
+              const SizedBox(height: 12),
+              TextField(controller: _facility, maxLength: 150, decoration: const InputDecoration(labelText: 'Hospital / facility')),
+              TextField(controller: _ward, maxLength: 100, decoration: const InputDecoration(labelText: 'Ward')),
+            ],
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Willing to wait if milk is not available right away'),
+              value: _wait,
+              onChanged: (v) => setState(() => _wait = v),
+            ),
+            FilledButton(style: wideButton, onPressed: _save, child: const Text('Resubmit')),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+// ============================================================ child and assessment
+
+class ChildInfoMobile extends StatelessWidget {
+  const ChildInfoMobile({super.key, required this.auth});
+  final AuthController auth;
+
+  @override
+  Widget build(BuildContext context) {
+    return MobileAsync<Map<String, dynamic>>(
+      load: () async => mapOf((await auth.api.get('/recipients/me')).data),
+      builder: (context, rec, _) => [
+        const Inset(Text('As recorded from your signed application. Contact the Human Milk Bank to correct it.')),
+        SectionCard(title: '${mapOf(rec['child'])['name'] ?? 'Child'}', child: FactList(childFacts(mapOf(rec['child'])))),
+      ],
+    );
+  }
+}
+
+class AssessmentMobile extends StatelessWidget {
+  const AssessmentMobile({super.key, required this.auth});
+  final AuthController auth;
+
+  @override
+  Widget build(BuildContext context) {
+    return MobileAsync<Map<String, dynamic>>(
+      load: () async => mapOf((await auth.api.get('/recipients/me')).data),
+      builder: (context, rec, _) {
+        final a = mapOf(rec['assessment']);
+        final history = asMaps(rec['assessmentHistory']);
+        return [
+          const Inset(Text('The assessed quantity limits how much milk can be approved for each request. '
+              'Assessments are made by Human Milk Bank staff and cannot be changed here.')),
+          SectionCard(
+            title: 'Current assessment',
+            child: a.isEmpty
+                ? const Text('No assessment is on record yet.')
+                : FactList([
+                    ('Assessed quantity', ml(a['assessedQuantityMl'])),
+                    ('Period', '${day(a['periodStart'])} to ${day(a['periodEnd'])}'),
+                    ('Assessed on', day(a['assessedAt'])),
+                    ('Notes', a['notes']?.toString()),
+                  ]),
+          ),
+          if (history.isNotEmpty)
+            SectionCard(
+              title: 'Previous assessments',
+              child: Column(children: [
+                for (final h in history.reversed)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(ml(h['assessedQuantityMl'])),
+                    subtitle: Text('${day(h['periodStart'])} to ${day(h['periodEnd'])}${h['notes'] != null ? ' · ${h['notes']}' : ''}'),
+                  ),
+              ]),
+            ),
+        ];
+      },
+    );
+  }
+}

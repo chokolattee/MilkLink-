@@ -1,0 +1,26 @@
+const { Announcement, Article, Event } = require('./Content');
+
+module.exports = {
+  User: require('./User'),
+  RefreshToken: require('./RefreshToken'),
+  Counter: require('./Counter'),
+  File: require('./File'),
+  Donor: require('./Donor'),
+  DonorApplication: require('./DonorApplication'),
+  Recipient: require('./Recipient'),
+  RecipientApplication: require('./RecipientApplication'),
+  Donation: require('./Donation'),
+  MilkBatch: require('./MilkBatch'),
+  Inventory: require('./Inventory'),
+  Request: require('./Request'),
+  Schedule: require('./Schedule'),
+  StorageUnit: require('./StorageUnit'),
+  Outpost: require('./Outpost'),
+  Announcement,
+  Article,
+  Event,
+  Notification: require('./Notification'),
+  DeviceToken: require('./DeviceToken'),
+  AuditLog: require('./AuditLog'),
+  SiteSettings: require('./SiteSettings'),
+};

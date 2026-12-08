@@ -1,0 +1,337 @@
+import 'package:flutter/material.dart';
+import 'package:milklink_shared/milklink_shared.dart';
+
+/// Standard website page: title, optional subtitle and actions, then content.
+class PortalPage extends StatelessWidget {
+  const PortalPage({super.key, required this.title, this.subtitle, this.actions = const [], required this.children});
+  final String title;
+  final String? subtitle;
+  final List<Widget> actions;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final compact = Breakpoints.ofContext(context) == WindowClass.compact;
+    final pad = compact ? MilkLinkSpacing.md : MilkLinkSpacing.lg;
+    return ListView(padding: EdgeInsets.all(pad), children: [
+      Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        runSpacing: 12,
+        spacing: 12,
+        children: [
+          Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            Text(title, style: Theme.of(context).textTheme.headlineSmall),
+            if (subtitle != null) Text(subtitle!, style: Theme.of(context).textTheme.bodyMedium),
+          ]),
+          if (actions.isNotEmpty) Wrap(spacing: 8, runSpacing: 8, children: actions),
+        ],
+      ),
+      SizedBox(height: pad),
+      ...children,
+    ]);
+  }
+}
+
+/// A titled white panel used inside pages and detail workspaces.
+class Panel extends StatelessWidget {
+  const Panel({super.key, this.title, this.trailing, required this.child, this.padding = const EdgeInsets.all(MilkLinkSpacing.md)});
+  final String? title;
+  final Widget? trailing;
+  final Widget child;
+  final EdgeInsets padding;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: padding,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+          if (title != null) ...[
+            Row(children: [
+              Expanded(child: Text(title!, style: Theme.of(context).textTheme.titleMedium)),
+              if (trailing != null) trailing!,
+            ]),
+            const SizedBox(height: 12),
+          ],
+          child,
+        ]),
+      ),
+    );
+  }
+}
+
+/// Label and value pairs laid out in columns (two or three on wide screens).
+class FieldList extends StatelessWidget {
+  const FieldList(this.fields, {super.key, this.minColumnWidth = 240});
+  final List<(String, String?)> fields;
+  final double minColumnWidth;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return LayoutBuilder(builder: (context, c) {
+      final cols = (c.maxWidth / minColumnWidth).floor().clamp(1, 3);
+      final w = (c.maxWidth - (cols - 1) * 16) / cols;
+      return Wrap(spacing: 16, runSpacing: 12, children: [
+        for (final (label, value) in fields)
+          SizedBox(
+            width: w,
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(label, style: theme.textTheme.bodySmall),
+              const SizedBox(height: 2),
+              SelectableText(value == null || value.isEmpty ? '—' : value, style: theme.textTheme.bodyLarge),
+            ]),
+          ),
+      ]);
+    });
+  }
+}
+
+/// Record detail layout: header with status and actions, a main column, and
+/// side panels. Side panels move below the main column when space is short.
+class DetailWorkspace extends StatelessWidget {
+  const DetailWorkspace({
+    super.key,
+    required this.title,
+    this.subtitle,
+    this.status,
+    this.actions = const [],
+    required this.main,
+    this.side = const [],
+    this.onBack,
+  });
+  final String title;
+  final String? subtitle;
+  final String? status;
+  final List<Widget> actions;
+  final List<Widget> main;
+  final List<Widget> side;
+  final VoidCallback? onBack;
+
+  @override
+  Widget build(BuildContext context) {
+    final wide = Breakpoints.ofContext(context).index >= WindowClass.expanded.index;
+    final pad = wide ? MilkLinkSpacing.lg : MilkLinkSpacing.md;
+    final header = Wrap(
+      alignment: WrapAlignment.spaceBetween,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 12,
+      runSpacing: 12,
+      children: [
+        Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          if (onBack != null) IconButton(tooltip: 'Back', onPressed: onBack, icon: const Icon(Icons.arrow_back)),
+          // Flexible + Wrap so long titles wrap instead of overflowing on narrow screens.
+          Flexible(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+              Wrap(spacing: 12, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                Text(title, style: Theme.of(context).textTheme.headlineSmall),
+                if (status != null) StatusBadge(status!),
+              ]),
+              if (subtitle != null) Text(subtitle!),
+            ]),
+          ),
+        ]),
+        if (actions.isNotEmpty) Wrap(spacing: 8, runSpacing: 8, children: actions),
+      ],
+    );
+    Widget column(List<Widget> items) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          for (var i = 0; i < items.length; i++) ...[if (i > 0) const SizedBox(height: MilkLinkSpacing.md), items[i]],
+        ]);
+    return ListView(padding: EdgeInsets.all(pad), children: [
+      header,
+      SizedBox(height: pad),
+      if (wide && side.isNotEmpty)
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(flex: 2, child: column(main)),
+          const SizedBox(width: MilkLinkSpacing.lg),
+          Expanded(child: column(side)),
+        ])
+      else
+        column([...main, ...side]),
+    ]);
+  }
+}
+
+/// Multi-column form layout. Each field takes [span] of the available columns.
+class FormGrid extends StatelessWidget {
+  const FormGrid({super.key, required this.children, this.maxColumns = 3, this.minFieldWidth = 260});
+  final List<FormSpan> children;
+  final int maxColumns;
+  final double minFieldWidth;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(builder: (context, c) {
+      const gap = 16.0;
+      final cols = ((c.maxWidth + gap) / (minFieldWidth + gap)).floor().clamp(1, maxColumns);
+      final unit = (c.maxWidth - (cols - 1) * gap) / cols;
+      return Wrap(spacing: gap, runSpacing: gap, children: [
+        for (final f in children)
+          SizedBox(width: f.span >= cols ? c.maxWidth : unit * f.span + gap * (f.span - 1), child: f.child),
+      ]);
+    });
+  }
+}
+
+class FormSpan {
+  const FormSpan(this.child, {this.span = 1});
+  final Widget child;
+  final int span;
+}
+
+/// One headline number on a dashboard.
+class KpiCard extends StatelessWidget {
+  const KpiCard({super.key, required this.label, required this.value, required this.icon, this.tone = StatusTone.info, this.onTap, this.caption});
+  final String label;
+  final String value;
+  final IconData icon;
+  final StatusTone tone;
+  final VoidCallback? onTap;
+  final String? caption;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = toneColor(tone);
+    final theme = Theme.of(context);
+    return Card(
+      margin: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(MilkLinkSpacing.md),
+          child: Row(children: [
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(color: color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(MilkLinkRadii.md)),
+              child: Icon(icon, color: color),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(value, style: theme.textTheme.headlineSmall),
+                Text(label, style: theme.textTheme.bodyMedium, maxLines: 2, overflow: TextOverflow.ellipsis),
+                if (caption != null) Text(caption!, style: theme.textTheme.bodySmall),
+              ]),
+            ),
+            if (onTap != null) const Icon(Icons.chevron_right),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+/// Responsive grid of [KpiCard]s: 1 to 4 per row depending on width.
+class KpiGrid extends StatelessWidget {
+  const KpiGrid({super.key, required this.cards, this.minCardWidth = 240});
+  final List<Widget> cards;
+  final double minCardWidth;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(builder: (context, c) {
+      const gap = 16.0;
+      final cols = ((c.maxWidth + gap) / (minCardWidth + gap)).floor().clamp(1, 4);
+      final w = (c.maxWidth - (cols - 1) * gap) / cols;
+      return Wrap(spacing: gap, runSpacing: gap, children: [for (final k in cards) SizedBox(width: w, child: k)]);
+    });
+  }
+}
+
+/// Horizontal bar comparison for real totals, e.g. requested vs approved vs dispensed.
+/// Values are shown as numbers beside the bars, so the chart never stands alone.
+class BarCompare extends StatelessWidget {
+  const BarCompare({super.key, required this.bars, this.unit = ''});
+  final List<(String, num, Color)> bars;
+  final String unit;
+
+  @override
+  Widget build(BuildContext context) {
+    final maxV = bars.fold<num>(0, (m, b) => b.$2 > m ? b.$2 : m);
+    return Column(children: [
+      for (final (label, value, color) in bars)
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Row(children: [
+            SizedBox(width: 120, child: Text(label)),
+            Expanded(
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(4),
+                child: LinearProgressIndicator(
+                  value: maxV == 0 ? 0 : value / maxV,
+                  minHeight: 14,
+                  color: color,
+                  backgroundColor: MilkLinkColors.paleBlue,
+                  semanticsLabel: label,
+                  semanticsValue: '$value$unit',
+                ),
+              ),
+            ),
+            SizedBox(width: 110, child: Text('$value$unit', textAlign: TextAlign.right)),
+          ]),
+        ),
+    ]);
+  }
+}
+
+/// Desktop dialog with a fixed comfortable width and an optional required reason.
+Future<String?> showDecisionDialog(
+  BuildContext context, {
+  required String title,
+  required String message,
+  required String confirm,
+  bool requireReason = false,
+  String reasonLabel = 'Reason',
+  bool destructive = false,
+}) {
+  final reason = TextEditingController();
+  final form = GlobalKey<FormState>();
+  return showDialog<String>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Text(title),
+      // Up to 520 px wide, never wider than the screen; scrolls when content is long.
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 520),
+        child: SizedBox(
+          width: double.maxFinite,
+          child: SingleChildScrollView(
+            child: Form(
+          key: form,
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(message),
+            if (requireReason) ...[
+              const SizedBox(height: 16),
+              TextFormField(
+                controller: reason,
+                autofocus: true,
+                minLines: 2,
+                maxLines: 5,
+                maxLength: 1000,
+                decoration: InputDecoration(labelText: reasonLabel),
+                validator: (v) => (v ?? '').trim().isEmpty ? 'Enter a reason' : null,
+              ),
+            ],
+          ]),
+            ),
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+        FilledButton(
+          style: destructive ? FilledButton.styleFrom(backgroundColor: MilkLinkColors.error) : null,
+          onPressed: () {
+            if (requireReason && !form.currentState!.validate()) return;
+            Navigator.pop(ctx, reason.text.trim());
+          },
+          child: Text(confirm),
+        ),
+      ],
+    ),
+  );
+}
