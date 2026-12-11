@@ -1,5 +1,6 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:milklink_shared/milklink_shared.dart';
+import 'package:milklink_website/ui_kit/ui_kit.dart';
 
 import '../../components/filter_toolbar.dart';
 import '../../components/layout.dart';
@@ -11,7 +12,7 @@ String _guardianName(Map<String, dynamic> g) => [g['firstName'], g['middleName']
 
 String _age(dynamic dob) {
   final d = parseDate(dob);
-  if (d == null) return '—';
+  if (d == null) return 'â€”';
   final days = DateTime.now().difference(d).inDays;
   if (days < 60) return '$days days';
   final months = (days / 30.44).floor();
@@ -55,7 +56,7 @@ Widget _assessmentPanel(BuildContext context, Map<String, dynamic> rec, {Widget?
             dense: true,
             contentPadding: EdgeInsets.zero,
             title: Text(ml(h['assessedQuantityMl'])),
-            subtitle: Text('${day(h['periodStart'])} to ${day(h['periodEnd'])}${h['notes'] != null ? ' · ${h['notes']}' : ''}'),
+            subtitle: Text('${day(h['periodStart'])} to ${day(h['periodEnd'])}${h['notes'] != null ? ' Â· ${h['notes']}' : ''}'),
           ),
       ],
     ]),
@@ -148,9 +149,9 @@ class _RecipientManagementPageState extends State<RecipientManagementPage> {
                 text: (r) => '${mapOf(r['guardian'])['contactNumber'] ?? ''}'),
             TableCol('Registered', (r) => Text(day(r['registrationDate'])), sortKey: 'registrationDate', text: (r) => day(r['registrationDate'])),
             TableCol.status('Status', 'status', sortKey: 'status'),
-            TableCol('Latest request', (r) => Text('${mapOf(r['latestRequest'])['requestNumber'] ?? '—'}'),
+            TableCol('Latest request', (r) => Text('${mapOf(r['latestRequest'])['requestNumber'] ?? 'â€”'}'),
                 text: (r) => '${mapOf(r['latestRequest'])['requestNumber'] ?? ''}'),
-            TableCol('Request status', (r) => r['latestRequestStatus'] == null ? const Text('—') : StatusBadge(requestLabel(r['latestRequestStatus'])),
+            TableCol('Request status', (r) => r['latestRequestStatus'] == null ? const Text('â€”') : StatusBadge(requestLabel(r['latestRequestStatus'])),
                 sortKey: 'latestRequestStatus', text: (r) => r['latestRequestStatus'] == null ? '' : requestLabel(r['latestRequestStatus'])),
           ],
           rowActions: [
@@ -240,7 +241,7 @@ class _RecipientRecordPageState extends State<RecipientRecordPage> {
         final archived = rec['archivedAt'] != null;
         return DetailWorkspace(
           title: '${mapOf(rec['child'])['name'] ?? 'Recipient'}',
-          subtitle: '${rec['recipientCode']} · registered ${day(rec['registrationDate'])}',
+          subtitle: '${rec['recipientCode']} Â· registered ${day(rec['registrationDate'])}',
           status: archived ? 'Archived' : '${rec['status']}',
           onBack: () => milkLinkGo(context, Modules.recipients.path),
           actions: [

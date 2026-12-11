@@ -1,10 +1,10 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' show TextTheme, TextStyle, FontWeight;
 
-import '../design/tokens.dart';
 import 'milklink_colors.dart';
 
-/// Brand theme shared by mobile and website. Only colours, typography and
-/// component styling live here; layouts belong to each platform.
+/// Brand typography shared by mobile and website: the Poppins family and the
+/// MilkLink type scale. Each app builds its own ThemeData (component styling)
+/// from these values in its UI kit.
 class MilkLinkTheme {
   MilkLinkTheme._();
 
@@ -24,52 +24,4 @@ class MilkLinkTheme {
     labelLarge: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
     labelMedium: TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
   );
-
-  static ThemeData light() {
-    final scheme = ColorScheme.fromSeed(
-      seedColor: MilkLinkColors.primary,
-      primary: MilkLinkColors.primary,
-      secondary: MilkLinkColors.secondary,
-      tertiary: MilkLinkColors.accent,
-      error: MilkLinkColors.error,
-      surface: MilkLinkColors.background,
-    );
-
-    return ThemeData(
-      useMaterial3: true,
-      colorScheme: scheme,
-      fontFamily: fontFamily,
-      textTheme: textTheme,
-      scaffoldBackgroundColor: MilkLinkColors.background,
-      appBarTheme: const AppBarTheme(
-        backgroundColor: MilkLinkColors.primary,
-        foregroundColor: Colors.white,
-        elevation: 0,
-      ),
-      inputDecorationTheme: InputDecorationTheme(
-        filled: true,
-        fillColor: MilkLinkColors.paleBlue.withValues(alpha: 0.4),
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(MilkLinkRadii.md)),
-      ),
-      elevatedButtonTheme: ElevatedButtonThemeData(
-        style: ElevatedButton.styleFrom(
-          backgroundColor: MilkLinkColors.primary,
-          foregroundColor: Colors.white,
-          minimumSize: const Size(64, minTouchTarget),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(MilkLinkRadii.md)),
-        ),
-      ),
-      cardTheme: CardThemeData(
-        color: Colors.white,
-        elevation: 1,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(MilkLinkRadii.lg)),
-      ),
-      navigationBarTheme: NavigationBarThemeData(
-        backgroundColor: Colors.white,
-        indicatorColor: MilkLinkColors.paleBlue,
-        labelTextStyle: WidgetStateProperty.all(const TextStyle(fontSize: 12, fontWeight: FontWeight.w500)),
-      ),
-      dividerTheme: DividerThemeData(color: MilkLinkColors.paleBlue.withValues(alpha: 0.9), space: 1),
-    );
-  }
 }

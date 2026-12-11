@@ -22,8 +22,9 @@ class MilkModule {
 enum ModulePlatform { both, mobile, website }
 
 bool _staffWith(AppUser u, List<String> p) => u.can(p);
-bool _donor(AppUser u) => u.role == 'Donor';
-bool _recipient(AppUser u) => u.role == 'Recipient';
+// Linked profiles decide donor/recipient modules, not the role name.
+bool _donor(AppUser u) => u.isDonor;
+bool _recipient(AppUser u) => u.isRecipient;
 
 /// Keys are stable identifiers used by each platform's navigation configuration.
 class Modules {
@@ -56,7 +57,8 @@ class Modules {
   static final reports = MilkModule('reports', '/app/reports', 'Reports', Icons.bar_chart_outlined,
       visible: (u) => u.isAdmin || (u.isStaff && u.permissions.isNotEmpty), platform: _web);
   static const news = MilkModule('news', '/app/news', 'News and Events', Icons.campaign_outlined);
-  static final content = MilkModule('content', '/app/content', 'Content Management', Icons.edit_note, visible: (u) => u.isAdmin, platform: _web);
+  static final content = MilkModule('content', '/app/content', 'Content Management', Icons.edit_note,
+      visible: (u) => _staffWith(u, ['content.manage']), platform: _web);
   static const notifications = MilkModule('notifications', '/app/notifications', 'Notifications', Icons.notifications_outlined);
   static const sync = MilkModule('sync', '/app/sync', 'Offline Sync', Icons.cloud_sync_outlined, platform: ModulePlatform.mobile);
   static const account = MilkModule('account', '/app/account', 'Account Settings', Icons.settings_outlined);
@@ -145,8 +147,8 @@ const generalStaffPermissions = ['donors.manage', 'recipients.manage', 'requests
 
 Portal portalOf(AppUser u) {
   if (u.isAdmin) return Portal.admin;
-  if (u.role == 'Donor') return Portal.donor;
-  if (u.role == 'Recipient') return Portal.recipient;
+  if (u.isDonor) return Portal.donor;
+  if (u.isRecipient) return Portal.recipient;
   final specialized = u.permissions.any((p) => !generalStaffPermissions.contains(p));
   return specialized ? Portal.specializedStaff : Portal.staff;
 }

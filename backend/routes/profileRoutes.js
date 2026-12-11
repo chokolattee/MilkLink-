@@ -1,6 +1,6 @@
 const express = require('express');
 const c = require('../controllers/profileController');
-const { authenticate, requireRole, requirePermission } = require('../middleware/auth');
+const { authenticate, requireProfile, requirePermission } = require('../middleware/auth');
 const { validate } = require('../middleware/validate');
 const v = require('../validators/applicationValidators');
 
@@ -8,8 +8,8 @@ const id = validate(v.idParam, 'params');
 
 const donors = express.Router();
 donors.use(authenticate());
-donors.get('/me', requireRole('Donor'), c.myDonor);
-donors.patch('/me', requireRole('Donor'), validate(v.donorSelfUpdate), c.updateMyDonor);
+donors.get('/me', requireProfile('donor'), c.myDonor);
+donors.patch('/me', requireProfile('donor'),validate(v.donorSelfUpdate), c.updateMyDonor);
 donors.use(requirePermission('donors.manage'));
 donors.get('/', validate(v.listDonors, 'query'), c.listDonors);
 donors.get('/:id', id, c.getDonor);
@@ -21,8 +21,8 @@ donors.post('/:id/account', id, c.issueDonorAccount);
 
 const recipients = express.Router();
 recipients.use(authenticate());
-recipients.get('/me', requireRole('Recipient'), c.myRecipient);
-recipients.patch('/me', requireRole('Recipient'), validate(v.recipientSelfUpdate), c.updateMyRecipient);
+recipients.get('/me', requireProfile('recipient'), c.myRecipient);
+recipients.patch('/me', requireProfile('recipient'),validate(v.recipientSelfUpdate), c.updateMyRecipient);
 recipients.get('/', requirePermission('recipients.manage', 'requests.manage'), validate(v.listRecipients, 'query'), c.listRecipients);
 recipients.get('/:id', id, requirePermission('recipients.manage', 'requests.manage'), c.getRecipient);
 recipients.use(requirePermission('recipients.manage'));

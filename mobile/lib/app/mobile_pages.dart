@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:milklink_shared/milklink_shared.dart';
 
 import '../features/account/account_mobile.dart';
@@ -14,15 +14,29 @@ import '../features/staff/recipient_records.dart';
 import '../features/staff/staff_home.dart';
 import '../features/staff/staff_request_pages.dart';
 
-/// Home for each portal.
+/// Home for each portal (mobile is exclusively for Staff, Admin, and SuperAdmin).
 Widget mobileHome(AuthController auth) {
   final u = auth.user;
   if (u == null) return const SizedBox.shrink();
   return switch (portalOf(u)) {
-    Portal.donor => DonorHome(auth: auth),
-    Portal.recipient => RecipientHome(auth: auth),
     Portal.admin => AdminHome(auth: auth),
     Portal.staff || Portal.specializedStaff => StaffHome(auth: auth),
+    Portal.donor || Portal.recipient => Scaffold(
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              const Icon(Icons.lock_outline, size: 48, color: MilkLinkColors.error),
+              const SizedBox(height: 16),
+              const Text('Staff & Admin Access Only', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 8),
+              const Text('Donor and Recipient accounts must use the MilkLink website.', textAlign: TextAlign.center),
+              const SizedBox(height: 20),
+              FilledButton(onPressed: auth.logout, child: const Text('Log out')),
+            ]),
+          ),
+        ),
+      ),
   };
 }
 
@@ -76,7 +90,7 @@ final PlatformPages mobilePages = {
   Modules.deliveries.path: (_, auth, p) => StaffRequestsMobile(auth: auth, view: RequestView.deliveries, status: p['status']),
 
   // Notifications link recipients to /app/requests/:id too; they see their own request page.
-  '/app/requests/:id': (_, auth, p) => auth.user?.role == 'Recipient'
+  '/app/requests/:id': (_, auth, p) => (auth.user?.isRecipient ?? false)
       ? MyRequestDetailMobile(auth: auth, id: p['id']!)
       : StaffRequestDetailMobile(auth: auth, id: p['id']!),
 

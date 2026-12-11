@@ -1,4 +1,4 @@
-import 'package:milklink_shared/milklink_shared.dart';
+﻿import 'package:milklink_shared/milklink_shared.dart';
 
 /// Mobile navigation for one user: at most five bottom tabs. The last tab is
 /// the hub (Profile for donors and recipients, More for staff and admins) that
@@ -102,7 +102,7 @@ List<_Slot> _slotsFor(AppUser user) {
         [Modules.notifications],
       ];
     case Portal.admin:
-      // Home · Approvals · Inventory · Alerts · More (milk requests are listed on More).
+      // Home Â· Approvals Â· Inventory Â· Alerts Â· More (milk requests are listed on More).
       return [
         [Modules.home],
         [Modules.approvals],

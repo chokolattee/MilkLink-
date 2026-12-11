@@ -1,5 +1,6 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:milklink_shared/milklink_shared.dart';
+import 'package:milklink_website/ui_kit/ui_kit.dart';
 
 import '../../components/layout.dart';
 import '../../components/records.dart';
@@ -125,7 +126,7 @@ class _ReportsPageState extends State<ReportsPage> {
               FormSpan(OutlinedButton.icon(
                 onPressed: _pickRange,
                 icon: const Icon(Icons.date_range),
-                label: Text('${formatDate(_range.start)} – ${formatDate(_range.end)}'),
+                label: Text('${formatDate(_range.start)} â€“ ${formatDate(_range.end)}'),
               )),
               for (final f in filters.where((f) => f != 'status'))
                 FormSpan(TextField(controller: _text[f], decoration: InputDecoration(labelText: reportFilterLabels[f] ?? f))),
@@ -147,7 +148,7 @@ class _ReportsPageState extends State<ReportsPage> {
               FilledButton.icon(
                 onPressed: _running ? null : () => _run(def),
                 icon: const Icon(Icons.play_arrow),
-                label: Text(_running ? 'Running…' : 'Run report'),
+                label: Text(_running ? 'Runningâ€¦' : 'Run report'),
               ),
               OutlinedButton.icon(onPressed: () => _export(def, 'csv'), icon: const Icon(Icons.table_view), label: const Text('Export CSV')),
               if (excel) OutlinedButton.icon(onPressed: () => _export(def, 'xlsx'), icon: const Icon(Icons.grid_on), label: const Text('Export Excel')),

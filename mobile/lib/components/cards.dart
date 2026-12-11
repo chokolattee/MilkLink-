@@ -1,5 +1,6 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:milklink_shared/milklink_shared.dart';
+import 'package:milklink_mobile/ui_kit/ui_kit.dart';
 
 /// One record in a mobile list: title, status badge, a few icon lines, and an
 /// optional action button. The whole card is one large touch target.
@@ -264,7 +265,7 @@ class FactList extends StatelessWidget {
           padding: const EdgeInsets.only(bottom: 10),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(label, style: theme.textTheme.bodySmall),
-            Text(value == null || value.isEmpty ? '—' : value, style: theme.textTheme.bodyLarge),
+            Text(value == null || value.isEmpty ? 'â€”' : value, style: theme.textTheme.bodyLarge),
           ]),
         ),
     ]);

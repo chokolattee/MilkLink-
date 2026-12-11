@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'dart:ui' show Color;
 
 import '../theme/milklink_colors.dart';
 
@@ -24,24 +24,7 @@ class MilkLinkRadii {
 /// Minimum touch target (Material guidance): 48 x 48 logical pixels.
 const double minTouchTarget = 48;
 
-/// Window size classes. Both apps use the same breakpoints; each decides its own layout per class.
-enum WindowClass { compact, medium, expanded, large }
-
-class Breakpoints {
-  Breakpoints._();
-  static const double medium = 600;
-  static const double expanded = 1024;
-  static const double large = 1440;
-
-  static WindowClass of(double width) {
-    if (width >= large) return WindowClass.large;
-    if (width >= expanded) return WindowClass.expanded;
-    if (width >= medium) return WindowClass.medium;
-    return WindowClass.compact;
-  }
-
-  static WindowClass ofContext(BuildContext context) => of(MediaQuery.sizeOf(context).width);
-}
+// Screen-size breakpoints are not shared: each app defines its own layout rules.
 
 /// Meaning of a status, used for its colour on both platforms.
 enum StatusTone { success, warning, error, info, neutral }

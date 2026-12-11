@@ -1,5 +1,6 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:milklink_shared/milklink_shared.dart';
+import 'package:milklink_mobile/ui_kit/ui_kit.dart';
 
 import '../../components/cards.dart';
 import '../../components/mobile_dialogs.dart';
@@ -60,7 +61,7 @@ class _BatchesMobileState extends State<BatchesMobile> {
           status: batchStage(b['status']),
           lines: [
             (Icons.event, 'Created ${day(b['createdAt'])}${mapOf(b['createdBy'])['fullName'] == null ? '' : ' by ${mapOf(b['createdBy'])['fullName']}'}'),
-            (Icons.local_drink_outlined, '${b['bottleCount'] ?? (b['bottles'] as List?)?.length ?? '—'} bottle(s) · ${ml(b['totalVolumeMl'])}'),
+            (Icons.local_drink_outlined, '${b['bottleCount'] ?? (b['bottles'] as List?)?.length ?? 'â€”'} bottle(s) Â· ${ml(b['totalVolumeMl'])}'),
           ],
           onTap: () => milkLinkGo(context, '/app/batches/${b['_id']}'),
         ),
@@ -156,7 +157,7 @@ class _BatchCreateMobileState extends State<BatchCreateMobile> {
           '(at most $maxBottleMl mL per bottle, $maxBottles bottles per batch).')),
       if (_error != null) Inset(ErrorBanner(_error!)),
       SectionCard(
-        title: 'Bottles (${_bottles.length}/$maxBottles) · ${formatMl(total)}',
+        title: 'Bottles (${_bottles.length}/$maxBottles) Â· ${formatMl(total)}',
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           if (_bottles.isEmpty) const Text('Select bags below, then pour them into a bottle.'),
           for (var i = 0; i < _bottles.length; i++)
@@ -167,7 +168,7 @@ class _BatchCreateMobileState extends State<BatchCreateMobile> {
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Text('Bottle ${i + 1}', style: Theme.of(context).textTheme.titleSmall),
-                    Text('${_bottles[i].bags.map((x) => x['bagCode']).join(', ')} · bags hold ${formatMl(_bottles[i].poured)}',
+                    Text('${_bottles[i].bags.map((x) => x['bagCode']).join(', ')} Â· bags hold ${formatMl(_bottles[i].poured)}',
                         style: Theme.of(context).textTheme.bodySmall),
                   ]),
                 ),
@@ -188,7 +189,7 @@ class _BatchCreateMobileState extends State<BatchCreateMobile> {
             style: wideButton,
             onPressed: _bottles.isEmpty || _saving ? null : _save,
             icon: const Icon(Icons.save),
-            label: Text(_saving ? 'Creating…' : 'Create batch'),
+            label: Text(_saving ? 'Creatingâ€¦' : 'Create batch'),
           ),
         ]),
       ),
@@ -208,8 +209,8 @@ class _BatchCreateMobileState extends State<BatchCreateMobile> {
               contentPadding: EdgeInsets.zero,
               value: _selected.contains('${b['_id']}'),
               onChanged: (v) => setState(() => v == true ? _selected.add('${b['_id']}') : _selected.remove('${b['_id']}')),
-              title: Text('${b['bagCode']} · ${ml(b['currentVolumeMl'])}'),
-              subtitle: Text('${mapOf(b['donation'])['donationCode'] ?? ''} · ${b['facility']} / ${b['storageUnit']} · stored ${day(b['storageDate'])}'),
+              title: Text('${b['bagCode']} Â· ${ml(b['currentVolumeMl'])}'),
+              subtitle: Text('${mapOf(b['donation'])['donationCode'] ?? ''} Â· ${b['facility']} / ${b['storageUnit']} Â· stored ${day(b['storageDate'])}'),
             ),
         ]),
       ),
@@ -282,7 +283,7 @@ class _BatchDetailMobileState extends State<BatchDetailMobile> {
               if (r['date'] != null || r['approvedAt'] != null) when(r['date'] ?? r['approvedAt']),
               if (who != null) '$who',
               if (r['notes'] != null) '${r['notes']}',
-            ].join(' · ')),
+            ].join(' Â· ')),
             trailing: StatusBadge('${r[key] ?? 'Pending'}'),
           );
         }
@@ -293,7 +294,7 @@ class _BatchDetailMobileState extends State<BatchDetailMobile> {
             title: '${b['batchNumber']}',
             status: batchStage(status),
             icon: Icons.science_outlined,
-            message: '${b['bottleCount']} bottle(s) · ${ml(b['totalVolumeMl'])} · created ${when(b['createdAt'])}',
+            message: '${b['bottleCount']} bottle(s) Â· ${ml(b['totalVolumeMl'])} Â· created ${when(b['createdAt'])}',
           ),
           if (draft) ...[
             Inset(FilledButton.icon(
@@ -335,7 +336,7 @@ class _BatchDetailMobileState extends State<BatchDetailMobile> {
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   leading: const Icon(Icons.local_drink_outlined),
-                  title: Text('Bottle ${bt['bottleNumber']} · ${ml(bt['volumeMl'])}'),
+                  title: Text('Bottle ${bt['bottleNumber']} Â· ${ml(bt['volumeMl'])}'),
                   subtitle: Text(asMaps(bt['bags']).map((x) => '${x['bagCode']} (${ml(x['volumeMl'])})').join(', ')),
                   trailing: () {
                     final inv = inventory.where((i) => i['bottleNumber'] == bt['bottleNumber']).toList();
@@ -359,7 +360,7 @@ class _BatchDetailMobileState extends State<BatchDetailMobile> {
                   '${h['from'] != null ? '${batchStage(h['from'])} to ' : ''}${batchStage(h['to'])}',
                   done: true,
                   at: parseDate(h['at']),
-                  note: [if (h['by'] is Map) '${h['by']['fullName']}', if (h['note'] != null) '${h['note']}'].join(' · '),
+                  note: [if (h['by'] is Map) '${h['by']['fullName']}', if (h['note'] != null) '${h['note']}'].join(' Â· '),
                 ),
             ]),
           ),

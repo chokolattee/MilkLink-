@@ -1,5 +1,6 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:milklink_shared/milklink_shared.dart';
+import 'package:milklink_mobile/ui_kit/ui_kit.dart';
 
 import '../../components/mobile_dialogs.dart';
 import '../../navigation/mobile_nav.dart';
@@ -32,7 +33,7 @@ class HubPage extends StatelessWidget {
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(user.fullName, style: theme.textTheme.titleMedium),
-              Text('${statusLabel(user.role)} · ${user.username}', style: theme.textTheme.bodySmall),
+              Text('${statusLabel(user.role)} Â· ${user.username}', style: theme.textTheme.bodySmall),
               if (user.isStaff && user.permissions.isNotEmpty)
                 Text(user.permissions.map((p) => permissionLabels[p] ?? p).join(', '), style: theme.textTheme.bodySmall),
               if (scope.isNotEmpty) Text(scope.join(', '), style: theme.textTheme.bodySmall),

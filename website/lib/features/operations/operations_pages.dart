@@ -1,5 +1,6 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:milklink_shared/milklink_shared.dart';
+import 'package:milklink_website/ui_kit/ui_kit.dart';
 
 import '../../components/filter_toolbar.dart';
 import '../../components/layout.dart';
@@ -61,8 +62,8 @@ class _BatchStagePageState extends State<BatchStagePage> {
           columns: [
             TableCol.field('Batch', 'batchNumber', sortKey: 'batchNumber'),
             TableCol('Created', (r) => Text(day(r['createdAt'])), sortKey: 'createdAt', text: (r) => day(r['createdAt'])),
-            TableCol('Created by', (r) => Text('${mapOf(r['createdBy'])['fullName'] ?? '—'}'), text: (r) => '${mapOf(r['createdBy'])['fullName'] ?? ''}'),
-            TableCol('Bottles', (r) => Text('${(r['bottles'] as List?)?.length ?? '—'}'), numeric: true, text: (r) => '${(r['bottles'] as List?)?.length ?? ''}'),
+            TableCol('Created by', (r) => Text('${mapOf(r['createdBy'])['fullName'] ?? 'â€”'}'), text: (r) => '${mapOf(r['createdBy'])['fullName'] ?? ''}'),
+            TableCol('Bottles', (r) => Text('${(r['bottles'] as List?)?.length ?? 'â€”'}'), numeric: true, text: (r) => '${(r['bottles'] as List?)?.length ?? ''}'),
             TableCol('Volume', (r) => Text(ml(r['totalVolumeMl'])), sortKey: 'totalVolumeMl', numeric: true, text: (r) => ml(r['totalVolumeMl'])),
             TableCol.status('Stage', 'status', sortKey: 'status'),
           ],
@@ -137,7 +138,7 @@ class _TransfersPageState extends State<TransfersPage> {
                 text: (r) => '${r['facility'] ?? ''} / ${r['storageUnit'] ?? ''}'),
             TableCol('To', (r) {
               final t = mapOf(r['pendingTransfer']);
-              return Text('${t['toFacility'] ?? ''} / ${t['toStorageUnit'] ?? '—'}');
+              return Text('${t['toFacility'] ?? ''} / ${t['toStorageUnit'] ?? 'â€”'}');
             }, flex: 2, text: (r) => '${mapOf(r['pendingTransfer'])['toFacility'] ?? ''} / ${mapOf(r['pendingTransfer'])['toStorageUnit'] ?? ''}'),
             TableCol('New status', (r) => StatusBadge('${mapOf(r['pendingTransfer'])['toStatus'] ?? ''}'),
                 text: (r) => '${mapOf(r['pendingTransfer'])['toStatus'] ?? ''}'),

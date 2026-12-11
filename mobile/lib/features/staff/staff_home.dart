@@ -1,5 +1,6 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:milklink_shared/milklink_shared.dart';
+import 'package:milklink_mobile/ui_kit/ui_kit.dart';
 
 import '../../components/cards.dart';
 import '../../components/mobile_records.dart';
@@ -16,7 +17,7 @@ String applicantName(String kind, Map<String, dynamic> r) {
     return _name([p['firstName'], p['lastName']]);
   }
   final g = mapOf(r['guardian']);
-  return '${_name([g['firstName'], g['lastName']])} · child ${mapOf(r['child'])['name'] ?? '—'}';
+  return '${_name([g['firstName'], g['lastName']])} Â· child ${mapOf(r['child'])['name'] ?? 'â€”'}';
 }
 
 /// Donor or recipient applications for staff.
@@ -151,7 +152,7 @@ class StaffHome extends StatelessWidget {
                 for (final s in stock)
                   ListTile(
                     contentPadding: EdgeInsets.zero,
-                    title: Text('${s['count']} ${s['unitType'] == 'Bottle' ? 'bottles' : 'bags'} · ${ml(s['volumeMl'])}'),
+                    title: Text('${s['count']} ${s['unitType'] == 'Bottle' ? 'bottles' : 'bags'} Â· ${ml(s['volumeMl'])}'),
                     trailing: StatusBadge('${s['status']}'),
                   ),
               ]),
@@ -171,12 +172,12 @@ class StaffHome extends StatelessWidget {
 Widget _activityTile(Map<String, dynamic> a, {bool actor = false}) => ListTile(
       contentPadding: EdgeInsets.zero,
       leading: const Icon(Icons.history),
-      title: Text(statusLabel('${a['action']}'.replaceAll('_', ' ').replaceAll('.', ' · '))),
+      title: Text(statusLabel('${a['action']}'.replaceAll('_', ' ').replaceAll('.', ' Â· '))),
       subtitle: Text([
         when(a['createdAt']),
         if (actor && a['actor'] is Map) '${a['actor']['fullName']}',
         if (a['entityType'] != null) '${a['entityType']}',
-      ].join(' · ')),
+      ].join(' Â· ')),
     );
 
 // ============================================================ admin
@@ -252,7 +253,7 @@ class AdminHome extends StatelessWidget {
                       ListTile(
                         contentPadding: EdgeInsets.zero,
                         title: Text('${s['donorName']}'),
-                        subtitle: Text('${when(s['pickupAt'])}${s['outpost'] == null ? '' : ' · ${s['outpost']}'}'),
+                        subtitle: Text('${when(s['pickupAt'])}${s['outpost'] == null ? '' : ' Â· ${s['outpost']}'}'),
                         trailing: StatusBadge('${s['status']}'),
                       ),
                   ]),

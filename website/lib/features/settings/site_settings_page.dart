@@ -1,5 +1,6 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:milklink_shared/milklink_shared.dart';
+import 'package:milklink_website/ui_kit/ui_kit.dart';
 
 import '../../components/layout.dart';
 
@@ -126,12 +127,12 @@ class _SiteSettingsPageState extends State<SiteSettingsPage> {
       key: _form,
       child: PortalPage(
         title: 'System Settings',
-        subtitle: _updatedAt == null ? 'Public website content' : 'Public website content · last saved ${formatDateTime(_updatedAt)}',
+        subtitle: _updatedAt == null ? 'Public website content' : 'Public website content Â· last saved ${formatDateTime(_updatedAt)}',
         actions: [
           FilledButton.icon(
             onPressed: _saving || !_dirty ? null : _save,
             icon: const Icon(Icons.save_outlined),
-            label: Text(_saving ? 'Saving…' : (_dirty ? 'Save changes' : 'Saved')),
+            label: Text(_saving ? 'Savingâ€¦' : (_dirty ? 'Save changes' : 'Saved')),
           ),
         ],
         children: [

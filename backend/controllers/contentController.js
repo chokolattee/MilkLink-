@@ -18,6 +18,9 @@ module.exports = {
   async get(req, res) {
     ok(res, await content.getVisible(req.valid.params.type, req.user, req.valid.params.id));
   },
+  async facets(req, res) {
+    ok(res, await content.facets(req.valid.params.type, req.user));
+  },
   async myEvents(req, res) {
     ok(res, await content.myEvents(req.user));
   },
@@ -27,13 +30,19 @@ module.exports = {
   async unregister(req, res) {
     ok(res, await content.unregister(req, req.params.id));
   },
-  // Admin
+  // Content managers
+  async taxonomy(req, res) {
+    ok(res, await content.listTaxonomy(req.valid.params.kind, req.valid.query));
+  },
+  async createTaxonomy(req, res) {
+    created(res, await content.createTaxonomy(req, req.valid.body));
+  },
   async adminList(req, res) {
-    const { items, meta } = await content.adminList(req.valid.params.type, req.valid.query, page(req));
+    const { items, meta } = await content.adminList(req.valid.params.type, req.user, req.valid.query, page(req));
     ok(res, items, meta);
   },
   async adminGet(req, res) {
-    ok(res, await content.adminGet(req.valid.params.type, req.valid.params.id));
+    ok(res, await content.adminGet(req.valid.params.type, req.user, req.valid.params.id));
   },
   async create(req, res) {
     created(res, await content.create(req, req.valid.params.type, req.valid.body));
@@ -41,11 +50,17 @@ module.exports = {
   async update(req, res) {
     ok(res, await content.update(req, req.valid.params.type, req.valid.params.id, req.valid.body));
   },
+  async publish(req, res) {
+    ok(res, await content.publish(req, req.valid.params.type, req.valid.params.id));
+  },
   async archive(req, res) {
     ok(res, await content.archive(req, req.valid.params.type, req.valid.params.id));
   },
   async cover(req, res) {
     ok(res, await content.setCover(req, req.valid.params.type, req.valid.params.id, req.file));
+  },
+  async removeCover(req, res) {
+    ok(res, await content.removeCover(req, req.valid.params.type, req.valid.params.id));
   },
   async attendance(req, res) {
     ok(res, await content.markAttendance(req, req.params.id, req.valid.body));

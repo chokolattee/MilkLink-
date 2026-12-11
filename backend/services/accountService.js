@@ -209,7 +209,8 @@ async function issueProfileAccount(req, kind, profileId) {
           passwordHash,
           email: email || null,
           contactNumber,
-          role: isDonor ? 'Donor' : 'Recipient',
+          // Donors and recipients are ordinary User accounts; the linked profile below makes them one.
+          role: 'User',
           mustChangePassword: true,
           tempPasswordExpiresAt: expiresAt,
           createdBy: req.user._id,

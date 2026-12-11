@@ -1,4 +1,4 @@
-import 'dart:typed_data';
+﻿import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,8 +8,9 @@ import 'package:milklink_mobile/components/record_list.dart';
 import 'package:milklink_mobile/components/step_form.dart';
 import 'package:milklink_mobile/components/upload_tile.dart';
 import 'package:milklink_shared/milklink_shared.dart';
+import 'package:milklink_mobile/ui_kit/ui_kit.dart';
 
-Widget app(Widget child) => MaterialApp(theme: MilkLinkTheme.light(), home: Scaffold(body: child));
+Widget app(Widget child) => MaterialApp(theme: MobileTheme.light(), home: Scaffold(body: child));
 
 /// A fake list endpoint with [total] numbered rows.
 MobileFetch fakeList(int total, List<Map<String, String>> calls) => (q) async {

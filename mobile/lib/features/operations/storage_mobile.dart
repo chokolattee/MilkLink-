@@ -1,5 +1,6 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:milklink_shared/milklink_shared.dart';
+import 'package:milklink_mobile/ui_kit/ui_kit.dart';
 
 import '../../components/cards.dart';
 import '../../components/mobile_dialogs.dart';
@@ -24,12 +25,12 @@ Widget _inventoryCard(Map<String, dynamic> r, {required bool selected, required 
   return RecordCard(
     leading: Icon(selected ? Icons.check_box : Icons.check_box_outline_blank, color: selected ? MilkLinkColors.primary : null),
     title: '${r['bagCode'] ?? r['inventoryCode']}',
-    subtitle: '${r['unitType'] == 'Bottle' ? 'Pasteurized bottle' : 'Raw bag'} · ${ml(r['currentVolumeMl'])}',
+    subtitle: '${r['unitType'] == 'Bottle' ? 'Pasteurized bottle' : 'Raw bag'} Â· ${ml(r['currentVolumeMl'])}',
     status: storageLabel(r['status']),
     lines: [
-      (Icons.kitchen_outlined, '${r['facility'] ?? ''} / ${r['storageUnit'] ?? '—'}'),
-      if (d.isNotEmpty) (Icons.inventory_2_outlined, '${d['donationCode']} · screening ${statusLabel('${d['screeningStatus']}').toLowerCase()}'),
-      (Icons.event, 'Stored ${day(r['storageDate'])}${r['expirationDate'] == null ? '' : ' · expires ${day(r['expirationDate'])}'}'),
+      (Icons.kitchen_outlined, '${r['facility'] ?? ''} / ${r['storageUnit'] ?? 'â€”'}'),
+      if (d.isNotEmpty) (Icons.inventory_2_outlined, '${d['donationCode']} Â· screening ${statusLabel('${d['screeningStatus']}').toLowerCase()}'),
+      (Icons.event, 'Stored ${day(r['storageDate'])}${r['expirationDate'] == null ? '' : ' Â· expires ${day(r['expirationDate'])}'}'),
       if (p.isNotEmpty) (Icons.move_down, 'Pending: to ${p['toStorageUnit'] ?? '(disposal)'} as ${storageLabel(p['toStatus'])}'),
     ],
     onTap: onTap,
@@ -159,7 +160,7 @@ class _StorageMobileState extends State<StorageMobile> {
                   Padding(
                     padding: const EdgeInsets.all(4),
                     child: ActionChip(
-                      label: Text('${storageLabel(s['_id'])}: ${s['count']} · ${ml(s['volumeMl'])}'),
+                      label: Text('${storageLabel(s['_id'])}: ${s['count']} Â· ${ml(s['volumeMl'])}'),
                       onPressed: () => _q.apply(filters: {..._q.filters, 'status': '${s['_id']}'}),
                     ),
                   ),

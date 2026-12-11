@@ -1,5 +1,6 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:milklink_shared/milklink_shared.dart';
+import 'package:milklink_mobile/ui_kit/ui_kit.dart';
 
 import '../../components/cards.dart';
 import '../../components/local_fetch.dart';
@@ -92,8 +93,8 @@ class DonorHome extends StatelessWidget {
                     for (final x in donations.take(3))
                       ListTile(
                         contentPadding: EdgeInsets.zero,
-                        title: Text('${x['donationCode']} · ${ml(x['totalVolumeMl'])}'),
-                        subtitle: Text('${day(x['collectionDate'])} · ${x['bagCount'] ?? 0} bags'),
+                        title: Text('${x['donationCode']} Â· ${ml(x['totalVolumeMl'])}'),
+                        subtitle: Text('${day(x['collectionDate'])} Â· ${x['bagCount'] ?? 0} bags'),
                         trailing: StatusBadge('${x['screeningStatus']}'),
                         onTap: () => showDonationSheet(context, x),
                       ),
@@ -157,7 +158,7 @@ class _MyDonationsMobileState extends State<MyDonationsMobile> {
         status: '${r['screeningStatus']}',
         lines: [
           (Icons.event, day(r['collectionDate'])),
-          (Icons.water_drop_outlined, '${r['bagCount'] ?? 0} bags · ${ml(r['totalVolumeMl'])}'),
+          (Icons.water_drop_outlined, '${r['bagCount'] ?? 0} bags Â· ${ml(r['totalVolumeMl'])}'),
           (Icons.inventory_2_outlined, 'Collection: ${statusLabel('${r['collectionStatus']}')}'),
         ],
         onTap: () => showDonationSheet(context, r),
@@ -442,7 +443,7 @@ class ScreeningMobile extends StatelessWidget {
                         contentPadding: EdgeInsets.zero,
                         leading: const Icon(Icons.science_outlined),
                         title: Text('${r['test']}'),
-                        subtitle: Text([day(r['date']), if (r['notes'] != null) '${r['notes']}'].join(' · ')),
+                        subtitle: Text([day(r['date']), if (r['notes'] != null) '${r['notes']}'].join(' Â· ')),
                         trailing: StatusBadge('${r['result']}'),
                       ),
                   ]),

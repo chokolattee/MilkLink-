@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:milklink_shared/milklink_shared.dart';
 
 /// Confirmation as a bottom sheet with full-width buttons (easy to reach with a

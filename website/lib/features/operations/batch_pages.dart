@@ -1,5 +1,6 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:milklink_shared/milklink_shared.dart';
+import 'package:milklink_website/ui_kit/ui_kit.dart';
 
 import '../../components/filter_toolbar.dart';
 import '../../components/layout.dart';
@@ -49,7 +50,7 @@ class _BatchesPageState extends State<BatchesPage> {
           columns: [
             TableCol.field('Batch', 'batchNumber', sortKey: 'batchNumber'),
             TableCol('Created', (r) => Text(day(r['createdAt'])), sortKey: 'createdAt', text: (r) => day(r['createdAt'])),
-            TableCol('Created by', (r) => Text('${mapOf(r['createdBy'])['fullName'] ?? '—'}'), text: (r) => '${mapOf(r['createdBy'])['fullName'] ?? ''}'),
+            TableCol('Created by', (r) => Text('${mapOf(r['createdBy'])['fullName'] ?? 'â€”'}'), text: (r) => '${mapOf(r['createdBy'])['fullName'] ?? ''}'),
             TableCol.field('Bottles', 'bottleCount', numeric: true),
             TableCol('Volume', (r) => Text(ml(r['totalVolumeMl'])), sortKey: 'totalVolumeMl', numeric: true, text: (r) => ml(r['totalVolumeMl'])),
             TableCol('Stage', (r) => Align(alignment: Alignment.centerLeft, child: StatusBadge(_stage(r['status']))), sortKey: 'status',
@@ -170,14 +171,14 @@ class _BatchCreatePageState extends State<BatchCreatePage> {
             dense: true,
             value: _selected.contains('${b['_id']}'),
             onChanged: (v) => setState(() => v == true ? _selected.add('${b['_id']}') : _selected.remove('${b['_id']}')),
-            title: Text('${b['bagCode']} · ${ml(b['currentVolumeMl'])}'),
-            subtitle: Text('${mapOf(b['donation'])['donationCode'] ?? ''} · ${b['facility']} / ${b['storageUnit']} · stored ${day(b['storageDate'])}'),
+            title: Text('${b['bagCode']} Â· ${ml(b['currentVolumeMl'])}'),
+            subtitle: Text('${mapOf(b['donation'])['donationCode'] ?? ''} Â· ${b['facility']} / ${b['storageUnit']} Â· stored ${day(b['storageDate'])}'),
           ),
       ]),
     );
 
     final bottlesPanel = Panel(
-      title: 'Bottles (${_bottles.length}/$maxBottles) · ${formatMl(total)}',
+      title: 'Bottles (${_bottles.length}/$maxBottles) Â· ${formatMl(total)}',
       child: Column(children: [
         if (_bottles.isEmpty) const Text('Select bags on the left, then pour them into a bottle.'),
         for (var i = 0; i < _bottles.length; i++)
@@ -323,14 +324,14 @@ class _BatchWorkspaceState extends State<BatchWorkspace> {
               if (r['date'] != null || r['approvedAt'] != null) when(r['date'] ?? r['approvedAt']),
               if (who != null) '$who',
               if (r['notes'] != null) '${r['notes']}',
-            ].join(' · ')),
+            ].join(' Â· ')),
             trailing: StatusBadge('${r[key] ?? 'Pending'}'),
           );
         }
 
         return DetailWorkspace(
           title: '${b['batchNumber']}',
-          subtitle: '${b['bottleCount']} bottle(s) · ${ml(b['totalVolumeMl'])}',
+          subtitle: '${b['bottleCount']} bottle(s) Â· ${ml(b['totalVolumeMl'])}',
           status: _stage(status),
           onBack: () => milkLinkGo(context, Modules.batches.path),
           actions: actions,
@@ -356,7 +357,7 @@ class _BatchWorkspaceState extends State<BatchWorkspace> {
                         DataCell(Text(asMaps(bt['bags']).map((x) => '${x['bagCode']} (${ml(x['volumeMl'])})').join(', '))),
                         DataCell(() {
                           final inv = inventory.where((i) => i['bottleNumber'] == bt['bottleNumber']).toList();
-                          return inv.isEmpty ? const Text('—') : StatusBadge('${inv.first['status']}');
+                          return inv.isEmpty ? const Text('â€”') : StatusBadge('${inv.first['status']}');
                         }()),
                       ]),
                   ],
@@ -388,10 +389,10 @@ class _BatchWorkspaceState extends State<BatchWorkspace> {
               child: StatusTimeline([
                 for (final h in asMaps(b['statusHistory']))
                   TimelineStep(
-                    '${h['from'] != null ? '${_stage(h['from'])} → ' : ''}${_stage(h['to'])}',
+                    '${h['from'] != null ? '${_stage(h['from'])} â†’ ' : ''}${_stage(h['to'])}',
                     done: true,
                     at: parseDate(h['at']),
-                    note: [if (h['by'] is Map) '${h['by']['fullName']}', if (h['note'] != null) '${h['note']}'].join(' · '),
+                    note: [if (h['by'] is Map) '${h['by']['fullName']}', if (h['note'] != null) '${h['note']}'].join(' Â· '),
                   ),
               ]),
             ),
@@ -471,7 +472,7 @@ class _StepDialogState extends State<_StepDialog> {
                 initialValue: _unitId,
                 isExpanded: true,
                 decoration: const InputDecoration(labelText: 'Freezer for the cooled bottles'),
-                items: [for (final u in units) DropdownMenuItem(value: '${u['_id']}', child: Text('${u['code']} · ${u['name']} (${u['purpose']})'))],
+                items: [for (final u in units) DropdownMenuItem(value: '${u['_id']}', child: Text('${u['code']} Â· ${u['name']} (${u['purpose']})'))],
                 onChanged: (v) => setState(() => _unitId = v),
               ),
             if (widget.approval && _positive)

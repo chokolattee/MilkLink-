@@ -1,40 +1,69 @@
 const { z, objectId, pagination } = require('./common');
 const { statuses } = require('../config/contracts');
+const { CONTENT_AUDIENCES } = require('../utils/contentRules');
 
-const AUDIENCES = ['All', 'Donor', 'Recipient', 'Staff', 'Public'];
+const AUDIENCES = CONTENT_AUDIENCES;
 const status = z.enum(statuses.contentStatuses);
 const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use 24-hour HH:MM');
 
-const announcement = z.object({
+const audience = z
+  .array(z.enum(AUDIENCES))
+  .min(1, 'Choose at least one audience')
+  .max(AUDIENCES.length)
+  .transform((a) => [...new Set(a)]);
+const category = z.string().trim().max(80).nullable().optional();
+const tags = z
+  .array(z.string().trim().min(1).max(40))
+  .max(15, 'Use at most 15 tags')
+  .transform((a) => {
+    // Drop case-insensitive duplicates, keeping the first spelling.
+    const seen = new Set();
+    return a.filter((t) => {
+      const k = t.toLowerCase();
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+  });
+
+// Fields every content type shares.
+const common = {
   title: z.string().trim().min(1).max(200),
-  content: z.string().trim().min(1).max(20000),
-  targetAudience: z.array(z.enum(AUDIENCES)).min(1, 'Choose at least one audience'),
+  category,
+  tags: tags.default([]),
+  targetAudience: audience,
   publicationDate: z.coerce.date().nullable().optional(),
   status: status.default('Draft'),
+};
+
+const announcement = z.object({
+  ...common,
+  content: z.string().trim().min(1).max(20000),
 });
 
 const article = z.object({
-  title: z.string().trim().min(1).max(200),
+  ...common,
+  summary: z.string().trim().max(500).optional(),
   content: z.string().trim().min(1).max(50000),
-  category: z.string().trim().max(80).optional(),
-  publicationDate: z.coerce.date().nullable().optional(),
-  status: status.default('Draft'),
 });
 
 const eventBase = z.object({
-  title: z.string().trim().min(1).max(200),
+  ...common,
   description: z.string().trim().min(1).max(20000),
   date: z.coerce.date(),
   time: time.optional(),
+  endTime: time.nullable().optional(),
   venue: z.string().trim().min(1).max(300),
   registrationDeadline: z.coerce.date().nullable().optional(),
   participantLimit: z.coerce.number().int().min(1).nullable().optional(),
   registrationStatus: z.enum(['Open', 'Closed']).default('Open'),
-  status: status.default('Draft'),
 });
 const deadlineOk = (v) => !v.registrationDeadline || !v.date || v.registrationDeadline <= v.date;
 const deadlineMsg = { message: 'The registration deadline must be on or before the event date', path: ['registrationDeadline'] };
-const event = eventBase.refine(deadlineOk, deadlineMsg);
+// HH:MM strings compare correctly as text.
+const timesOk = (v) => !v.time || !v.endTime || v.endTime > v.time;
+const timesMsg = { message: 'The end time must be after the start time', path: ['endTime'] };
+const event = eventBase.refine(deadlineOk, deadlineMsg).refine(timesOk, timesMsg);
 
 // Updates drop the create defaults (status 'Draft', registration 'Open'). Zod 4 applies
 // defaults even inside .partial(), so an empty PATCH passed, and a PATCH that only
@@ -46,7 +75,7 @@ const partial = (schema) => withoutDefaults(schema).partial().refine((v) => Obje
 const schemas = {
   announcements: { create: announcement, update: partial(announcement) },
   articles: { create: article, update: partial(article) },
-  events: { create: event, update: partial(eventBase).refine(deadlineOk, deadlineMsg) },
+  events: { create: event, update: partial(eventBase).refine(deadlineOk, deadlineMsg).refine(timesOk, timesMsg) },
 };
 
 const typeParam = z.object({ type: z.enum(['announcements', 'articles', 'events']) });
@@ -56,8 +85,19 @@ const listContent = z.object({
   q: z.string().max(100).optional(),
   status: status.optional(),
   category: z.string().max(80).optional(),
+  tag: z.string().max(40).optional(),
+  audience: z.enum(AUDIENCES).optional(),
   upcoming: z.enum(['true', 'false']).optional(),
 });
 const attendance = z.object({ userId: objectId, attendance: z.enum(['Pending', 'Attended', 'Absent']) });
 
-module.exports = { schemas, typeParam, typeIdParam, listContent, attendance };
+const taxonomyKind = z.object({ kind: z.enum(['category', 'tag']) });
+const taxonomyList = z.object({ q: z.string().max(80).optional() });
+const taxonomyCreate = z.object({
+  kind: z.enum(['category', 'tag']),
+  name: z.string().trim().min(1).max(80).regex(/^[\p{L}\p{N} &'\-/.]+$/u, 'Use letters, numbers, spaces and & \' - / . only'),
+}).refine((v) => v.kind === 'category' || v.name.length <= 40, { message: 'Tags can be at most 40 characters', path: ['name'] });
+
+module.exports = {
+  AUDIENCES, schemas, typeParam, typeIdParam, listContent, attendance, taxonomyKind, taxonomyList, taxonomyCreate,
+};

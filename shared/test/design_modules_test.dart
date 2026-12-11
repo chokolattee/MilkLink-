@@ -5,7 +5,10 @@ AppUser user(String role, [List<String> permissions = const []]) => AppUser.from
       '_id': 'u1',
       'fullName': 'Ana Santos',
       'username': 'asantos1234',
-      'role': role,
+      // Shorthand: 'Donor'/'Recipient' means a User account with that linked profile.
+      'role': role == 'Donor' || role == 'Recipient' ? 'User' : role,
+      if (role == 'Donor') 'donor': 'd1',
+      if (role == 'Recipient') 'recipient': 'r1',
       'accountStatus': 'Active',
       'permissions': permissions,
       'mustChangePassword': false,
@@ -14,16 +17,6 @@ AppUser user(String role, [List<String> permissions = const []]) => AppUser.from
     });
 
 void main() {
-  group('breakpoints', () {
-    test('map widths to window classes', () {
-      expect(Breakpoints.of(360), WindowClass.compact);
-      expect(Breakpoints.of(600), WindowClass.medium);
-      expect(Breakpoints.of(1023), WindowClass.medium);
-      expect(Breakpoints.of(1024), WindowClass.expanded);
-      expect(Breakpoints.of(1440), WindowClass.large);
-    });
-  });
-
   group('status tones', () {
     test('success, error, info and pending meanings', () {
       expect(statusTone('Released'), StatusTone.success);

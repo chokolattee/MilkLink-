@@ -1,5 +1,6 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:milklink_shared/milklink_shared.dart';
+import 'package:milklink_mobile/ui_kit/ui_kit.dart';
 
 import '../../components/cards.dart';
 import '../../components/mobile_dialogs.dart';
@@ -74,7 +75,7 @@ class _OutpostFieldState extends State<OutpostField> {
       isExpanded: true,
       decoration: const InputDecoration(labelText: 'Outpost (optional)'),
       items: [
-        const DropdownMenuItem<String?>(value: null, child: Text('—')),
+        const DropdownMenuItem<String?>(value: null, child: Text('â€”')),
         for (final n in names) DropdownMenuItem<String?>(value: n, child: Text(n)),
       ],
       onChanged: (v) => widget.controller.text = v ?? '',
@@ -123,7 +124,7 @@ class _SchedulesMobileState extends State<SchedulesMobile> {
   }
 
   Future<void> _actions(Map<String, dynamic> s) async {
-    final choice = await showActionSheet<String>(context, title: '${s['scheduleCode']} · ${s['donorName']}', actions: [
+    final choice = await showActionSheet<String>(context, title: '${s['scheduleCode']} Â· ${s['donorName']}', actions: [
       if (s['status'] == 'Requested') const SheetAction('confirm', 'Confirm pickup', Icons.check),
       const SheetAction('collect', 'Record collection', Icons.add_task),
       const SheetAction('assign', 'Assign personnel', Icons.person_add_alt),
@@ -148,7 +149,7 @@ class _SchedulesMobileState extends State<SchedulesMobile> {
             'Pickup rescheduled.');
       default:
         final title = choice == 'missed' ? 'Mark missed' : 'Cancel pickup';
-        final reason = await showReasonSheet(context, title: title, message: '${s['scheduleCode']} · ${s['donorName']}', confirm: title, destructive: true);
+        final reason = await showReasonSheet(context, title: title, message: '${s['scheduleCode']} Â· ${s['donorName']}', confirm: title, destructive: true);
         if (reason == null || !mounted) return;
         await _run(() => _api.post('/schedules/${s['_id']}/$choice', body: {'reason': reason}), 'Schedule updated.');
     }
@@ -181,7 +182,7 @@ class _SchedulesMobileState extends State<SchedulesMobile> {
           final who = mapOf(s['assignedPersonnel'])['fullName'];
           return RecordCard(
             title: '${s['donorName']}',
-            subtitle: '${s['scheduleCode']} · ${when(s['pickupAt'])}',
+            subtitle: '${s['scheduleCode']} Â· ${when(s['pickupAt'])}',
             status: '${s['status']}',
             lines: [
               (Icons.place_outlined, '${s['pickupAddress'] ?? ''}'),
@@ -432,7 +433,7 @@ class _CollectionFormMobileState extends State<CollectionFormMobile> {
               style: wideOutlined,
               onPressed: _bags.length >= 100 ? null : () => setState(() => _bags.add(BagEntry())),
               icon: const Icon(Icons.add),
-              label: Text('Add bag (${_bags.length} · ${formatMl(_total)})'),
+              label: Text('Add bag (${_bags.length} Â· ${formatMl(_total)})'),
             ),
           ]),
         ),
@@ -440,11 +441,11 @@ class _CollectionFormMobileState extends State<CollectionFormMobile> {
           title: 'Review and save',
           builder: (_) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             FactList([
-              ('Donor', _donor == null ? null : '${_donor!['fullName']} · ${_donor!['donorCode']}'),
+              ('Donor', _donor == null ? null : '${_donor!['fullName']} Â· ${_donor!['donorCode']}'),
               ('Collected', formatDateTime(_collectedAt)),
               ('Outpost', _outpost.text.trim()),
               ('Blood sample', bloodSampleStatuses[_blood]),
-              ('Bags', '${_bags.length} · total ${formatMl(_total)}'),
+              ('Bags', '${_bags.length} Â· total ${formatMl(_total)}'),
             ]),
             TextFormField(controller: _notes, maxLength: 2000, maxLines: 3, decoration: const InputDecoration(labelText: 'Notes (optional)')),
           ]),
@@ -477,7 +478,7 @@ class _CollectionFormMobileState extends State<CollectionFormMobile> {
               initialValue: bag.childId,
               decoration: const InputDecoration(labelText: 'Child (optional)'),
               items: [
-                const DropdownMenuItem(value: null, child: Text('—')),
+                const DropdownMenuItem(value: null, child: Text('â€”')),
                 ...children.map((c) => DropdownMenuItem(value: '${c['_id']}', child: Text('${c['name']}'))),
               ],
               onChanged: (v) => bag.childId = v,
@@ -533,8 +534,8 @@ class _DonationsMobileState extends State<DonationsMobile> {
             subtitle: '${d['firstName'] ?? ''} ${d['lastName'] ?? ''}'.trim(),
             status: '${r['collectionStatus']}',
             lines: [
-              (Icons.event, '${day(r['collectionDate'])}${r['collectionOutpost'] == null ? '' : ' · ${r['collectionOutpost']}'}'),
-              (Icons.water_drop_outlined, '${r['bagCount'] ?? 0} bags · ${ml(r['totalVolumeMl'])}'),
+              (Icons.event, '${day(r['collectionDate'])}${r['collectionOutpost'] == null ? '' : ' Â· ${r['collectionOutpost']}'}'),
+              (Icons.water_drop_outlined, '${r['bagCount'] ?? 0} bags Â· ${ml(r['totalVolumeMl'])}'),
               (Icons.fact_check_outlined, 'Screening: ${statusLabel('${r['screeningStatus']}')}'),
             ],
             onTap: () => milkLinkGo(context, '/app/donations/${r['_id']}'),
@@ -580,8 +581,8 @@ class _DonationDetailMobileState extends State<DonationDetailMobile> {
             title: '${d['donationCode']}',
             status: '${d['collectionStatus']}',
             icon: Icons.inventory_2_outlined,
-            message: '${donor['firstName'] ?? ''} ${donor['lastName'] ?? ''} · ${donor['donorCode'] ?? ''}\n'
-                '${d['bagCount']} bags · ${ml(d['totalVolumeMl'])} · screening ${statusLabel('${d['screeningStatus']}').toLowerCase()}',
+            message: '${donor['firstName'] ?? ''} ${donor['lastName'] ?? ''} Â· ${donor['donorCode'] ?? ''}\n'
+                '${d['bagCount']} bags Â· ${ml(d['totalVolumeMl'])} Â· screening ${statusLabel('${d['screeningStatus']}').toLowerCase()}',
           ),
           if (d['collectionStatus'] == 'Recorded' && user.can(['storage.manage']))
             Inset(FilledButton.icon(
@@ -632,7 +633,7 @@ class _DonationDetailMobileState extends State<DonationDetailMobile> {
             ]),
           ),
           SectionCard(
-            title: 'Bags (${d['bagCount']}) · ${ml(d['totalVolumeMl'])}',
+            title: 'Bags (${d['bagCount']}) Â· ${ml(d['totalVolumeMl'])}',
             child: Column(children: [
               for (final b in asMaps(d['bags']))
                 ListTile(
@@ -640,7 +641,7 @@ class _DonationDetailMobileState extends State<DonationDetailMobile> {
                   leading: const Icon(Icons.water_drop_outlined),
                   title: SelectableText('${b['bagCode']}'),
                   subtitle: Text([day(b['collectionDate']), if (childNames['${b['childId']}'] != null) childNames['${b['childId']}']!, if (b['label'] != null) '${b['label']}']
-                      .join(' · ')),
+                      .join(' Â· ')),
                   trailing: Text(ml(b['volumeMl'])),
                 ),
             ]),
@@ -653,7 +654,7 @@ class _DonationDetailMobileState extends State<DonationDetailMobile> {
                   '${h['from'] != null ? '${statusLabel('${h['from']}')} to ' : ''}${statusLabel('${h['to']}')}',
                   done: true,
                   at: parseDate(h['at']),
-                  note: [if (h['by'] is Map) '${h['by']['fullName']}', if (h['note'] != null) '${h['note']}'].join(' · '),
+                  note: [if (h['by'] is Map) '${h['by']['fullName']}', if (h['note'] != null) '${h['note']}'].join(' Â· '),
                 ),
             ]),
           ),
@@ -700,7 +701,7 @@ class _StorageUnitFieldState extends State<StorageUnitField> {
         initialValue: widget.value,
         isExpanded: true,
         decoration: InputDecoration(labelText: widget.label),
-        items: [for (final u in units) DropdownMenuItem(value: '${u['_id']}', child: Text('${u['code']} · ${u['name']} (${u['facility']}, ${u['purpose']})'))],
+        items: [for (final u in units) DropdownMenuItem(value: '${u['_id']}', child: Text('${u['code']} Â· ${u['name']} (${u['facility']}, ${u['purpose']})'))],
         onChanged: widget.onChanged,
       ),
     ]);

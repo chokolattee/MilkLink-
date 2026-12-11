@@ -1,4 +1,4 @@
-import 'package:flutter_test/flutter_test.dart';
+﻿import 'package:flutter_test/flutter_test.dart';
 import 'package:milklink_shared/milklink_shared.dart';
 import 'package:milklink_website/navigation/web_nav.dart';
 
@@ -6,7 +6,10 @@ AppUser user(String role, [List<String> permissions = const []]) => AppUser.from
       '_id': 'u1',
       'fullName': 'Ana Santos',
       'username': 'asantos1234',
-      'role': role,
+      // Shorthand: 'Donor'/'Recipient' means a User account with that linked profile.
+      'role': role == 'Donor' || role == 'Recipient' ? 'User' : role,
+      if (role == 'Donor') 'donor': 'd1',
+      if (role == 'Recipient') 'recipient': 'r1',
       'accountStatus': 'Active',
       'permissions': permissions,
       'mustChangePassword': false,

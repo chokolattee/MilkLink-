@@ -1,5 +1,6 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:milklink_shared/milklink_shared.dart';
+import 'package:milklink_website/ui_kit/ui_kit.dart';
 
 /// Standard website page: title, optional subtitle and actions, then content.
 class PortalPage extends StatelessWidget {
@@ -49,10 +50,16 @@ class Panel extends StatelessWidget {
         padding: padding,
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
           if (title != null) ...[
-            Row(children: [
-              Expanded(child: Text(title!, style: Theme.of(context).textTheme.titleMedium)),
-              if (trailing != null) trailing!,
-            ]),
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                Text(title!, style: Theme.of(context).textTheme.titleMedium),
+                if (trailing != null) trailing!,
+              ],
+            ),
             const SizedBox(height: 12),
           ],
           child,
@@ -81,7 +88,7 @@ class FieldList extends StatelessWidget {
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(label, style: theme.textTheme.bodySmall),
               const SizedBox(height: 2),
-              SelectableText(value == null || value.isEmpty ? '—' : value, style: theme.textTheme.bodyLarge),
+              SelectableText(value == null || value.isEmpty ? 'â€”' : value, style: theme.textTheme.bodyLarge),
             ]),
           ),
       ]);

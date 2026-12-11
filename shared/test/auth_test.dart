@@ -9,7 +9,10 @@ Map<String, dynamic> userJson({bool activation = false, String role = 'Staff', L
       '_id': 'u1',
       'fullName': 'Ana Santos',
       'username': 'asantos1234',
-      'role': role,
+      // Shorthand: 'Donor'/'Recipient' means a User account with that linked profile.
+      'role': role == 'Donor' || role == 'Recipient' ? 'User' : role,
+      if (role == 'Donor') 'donor': 'd1',
+      if (role == 'Recipient') 'recipient': 'r1',
       'accountStatus': activation ? 'PendingActivation' : 'Active',
       'permissions': permissions,
       'mustChangePassword': activation,

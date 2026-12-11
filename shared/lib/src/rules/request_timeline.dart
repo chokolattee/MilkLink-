@@ -1,4 +1,4 @@
-import '../ui/common.dart';
+﻿import '../util/common.dart';
 import 'operation_rules.dart' show requestLabel;
 
 /// One step of a progress timeline. Each app draws it its own way
@@ -65,9 +65,9 @@ List<TimelineStep> requestTimeline(Map<String, dynamic> r) {
 List<TimelineStep> historyTimeline(dynamic statusHistory, String Function(String status) label) => [
       for (final h in asMaps(statusHistory))
         TimelineStep(
-          '${h['from'] != null ? '${label('${h['from']}')} → ' : ''}${label('${h['to']}')}',
+          '${h['from'] != null ? '${label('${h['from']}')} â†’ ' : ''}${label('${h['to']}')}',
           done: true,
           at: parseDate(h['at']),
-          note: [if (h['by'] is Map) '${(h['by'] as Map)['fullName']}', if (h['note'] != null) '${h['note']}'].join(' · '),
+          note: [if (h['by'] is Map) '${(h['by'] as Map)['fullName']}', if (h['note'] != null) '${h['note']}'].join(' Â· '),
         ),
     ];

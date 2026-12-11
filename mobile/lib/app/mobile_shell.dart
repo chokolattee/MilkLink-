@@ -1,5 +1,6 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:milklink_shared/milklink_shared.dart';
+import 'package:milklink_mobile/ui_kit/ui_kit.dart';
 
 import '../navigation/mobile_nav.dart';
 
@@ -20,7 +21,7 @@ class MobileShell extends StatelessWidget {
     final onTab = tabIndex >= 0 && location == current!.path;
     // Pages that are not tabs belong to the hub (or, for record details, to their list's tab).
     final selected = tabIndex >= 0 ? tabIndex : nav.tabs.length - 1;
-    final wide = Breakpoints.ofContext(context) != WindowClass.compact;
+    final wide = MediaQuery.sizeOf(context).width >= MobileTheme.railWidth;
 
     void select(int i) => milkLinkGo(context, nav.tabs[i].path);
 

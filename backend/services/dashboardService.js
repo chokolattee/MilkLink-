@@ -5,7 +5,7 @@ const {
   Donor, Recipient, DonorApplication, RecipientApplication, Schedule, Donation, Inventory, MilkBatch, Request, User,
   Announcement, Event, AuditLog,
 } = require('../models');
-const { hasPermission, isAdmin } = require('../utils/permissions');
+const { hasPermission, isAdmin, isDonorAccount, isRecipientAccount } = require('../utils/permissions');
 const { applyScope } = require('../utils/scope');
 const content = require('./contentService');
 
@@ -16,9 +16,10 @@ const OPEN_REQUEST = { $nin: ['Completed', 'Rejected', 'Cancelled'] };
 
 async function news(user) {
   const now = new Date();
+  const [annFilter, eventFilter] = await Promise.all([content.visibleFor('announcements', user, now), content.visibleFor('events', user, now)]);
   const [announcements, events] = await Promise.all([
-    Announcement.find(content.visibleFilter('announcements', user, now)).sort({ publicationDate: -1 }).limit(3).select('title publicationDate'),
-    Event.find({ ...content.visibleFilter('events', user, now), date: { $gte: startOfDay() } }).sort({ date: 1 }).limit(3).select('title date time venue'),
+    Announcement.find(annFilter).sort({ publicationDate: -1 }).limit(3).select('title publicationDate'),
+    Event.find({ ...eventFilter, date: { $gte: startOfDay() } }).sort({ date: 1 }).limit(3).select('title date time venue'),
   ]);
   return { announcements, events };
 }
@@ -219,8 +220,15 @@ async function adminPortal() {
 
 async function forUser(user) {
   const base = { role: user.role, news: await news(user) };
-  if (user.role === 'Donor') return { ...base, portal: 'donor', ...(await donorPortal(user)) };
-  if (user.role === 'Recipient') return { ...base, portal: 'recipient', ...(await recipientPortal(user)) };
+  // Portal comes from linked profiles, not the role name. An account with both
+  // gets both summaries; `portal` names the donor one first.
+  const donor = isDonorAccount(user);
+  const recipient = isRecipientAccount(user);
+  if (donor || recipient) {
+    const [d, r] = await Promise.all([donor ? donorPortal(user) : {}, recipient ? recipientPortal(user) : {}]);
+    return { ...base, portal: donor ? 'donor' : 'recipient', portals: [...(donor ? ['donor'] : []), ...(recipient ? ['recipient'] : [])], ...d, ...r };
+  }
+  if (user.role === 'User') return { ...base, portal: 'user' };
   const showStock = hasPermission(user, 'storage.manage', 'inventory.manage', 'laboratory.manage', 'pasteurization.manage', 'requests.manage');
   const showQuantities = hasPermission(user, 'requests.manage', 'inventory.manage', 'delivery.manage');
   const [queues, stock, admin, requestQuantities, myActivity] = await Promise.all([

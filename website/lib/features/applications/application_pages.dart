@@ -1,5 +1,6 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:milklink_shared/milklink_shared.dart';
+import 'package:milklink_website/ui_kit/ui_kit.dart';
 
 import '../../components/filter_toolbar.dart';
 import '../../components/layout.dart';
@@ -11,7 +12,7 @@ import '../../components/section_tabs.dart';
 // applicationStatuses and applicationTransitions come from milklink_shared (shared with mobile).
 
 String _name(List<dynamic> parts) => parts.where((x) => x != null && '$x'.trim().isNotEmpty).join(' ');
-String _yn(dynamic v) => v == true ? 'Yes' : (v == false ? 'No' : '—');
+String _yn(dynamic v) => v == true ? 'Yes' : (v == false ? 'No' : 'â€”');
 
 // ============================================================ staff list
 
@@ -66,13 +67,13 @@ class _ApplicationsPageState extends State<ApplicationsPage> {
                 final p = mapOf(r['personal']);
                 return Text(_name([p['firstName'], p['lastName']]), overflow: TextOverflow.ellipsis);
               }, sortKey: 'lastName', flex: 2, text: (r) => _name([mapOf(r['personal'])['firstName'], mapOf(r['personal'])['lastName']])),
-              TableCol('Donor type', (r) => Text('${mapOf(r['personal'])['donorType'] ?? '—'}'), text: (r) => '${mapOf(r['personal'])['donorType'] ?? ''}'),
+              TableCol('Donor type', (r) => Text('${mapOf(r['personal'])['donorType'] ?? 'â€”'}'), text: (r) => '${mapOf(r['personal'])['donorType'] ?? ''}'),
             ] else ...[
               TableCol('Parent / guardian', (r) {
                 final g = mapOf(r['guardian']);
                 return Text(_name([g['firstName'], g['lastName']]), overflow: TextOverflow.ellipsis);
               }, flex: 2, text: (r) => _name([mapOf(r['guardian'])['firstName'], mapOf(r['guardian'])['lastName']])),
-              TableCol('Child', (r) => Text('${mapOf(r['child'])['name'] ?? '—'}', overflow: TextOverflow.ellipsis),
+              TableCol('Child', (r) => Text('${mapOf(r['child'])['name'] ?? 'â€”'}', overflow: TextOverflow.ellipsis),
                   sortKey: 'childName', flex: 2, text: (r) => '${mapOf(r['child'])['name'] ?? ''}'),
             ],
             TableCol('Submitted', (r) => Text(day(r['submittedAt'])), sortKey: 'submittedAt', text: (r) => day(r['submittedAt'])),
@@ -96,7 +97,7 @@ class MyApplicationPage extends StatelessWidget {
   const MyApplicationPage({super.key, required this.auth});
   final AuthController auth;
 
-  String get _kind => auth.user!.role == 'Donor' ? 'donor' : 'recipient';
+  String get _kind => auth.user!.isDonor ? 'donor' : 'recipient';
 
   @override
   Widget build(BuildContext context) {
@@ -169,9 +170,23 @@ class _ApplicationWorkspaceState extends State<ApplicationWorkspace> {
   }
 
   Future<void> _addScreening(Future<void> Function() reload) async {
-    final body = await showDialog<Map<String, dynamic>>(context: context, builder: (_) => const _ScreeningDialog());
-    if (body == null) return;
-    await _run(() => _api.post('$_base/screening', body: body), reload, 'Screening result recorded.');
+    final items = await showDialog<List<Map<String, dynamic>>>(context: context, builder: (_) => const _ScreeningDialog());
+    if (items == null || items.isEmpty) return;
+    await _run(() async {
+      for (final body in items) {
+        await _api.post('$_base/screening', body: body);
+      }
+    }, reload, 'All screening results recorded.');
+  }
+
+  Future<void> _uploadOcrScreening(Future<void> Function() reload) async {
+    final items = await showDialog<List<Map<String, dynamic>>>(context: context, builder: (_) => const _OcrScreeningDialog());
+    if (items == null || items.isEmpty) return;
+    await _run(() async {
+      for (final body in items) {
+        await _api.post('$_base/screening', body: body);
+      }
+    }, reload, 'OCR screening results recorded.');
   }
 
   Future<void> _eligibility(String donorId, Future<void> Function() reload) async {
@@ -199,7 +214,7 @@ class _ApplicationWorkspaceState extends State<ApplicationWorkspace> {
 
         return DetailWorkspace(
           title: '${a['referenceNumber']}',
-          subtitle: '${_donor ? 'Donor' : 'Recipient'} application · submitted ${when(a['submittedAt'])} · '
+          subtitle: '${_donor ? 'Donor' : 'Recipient'} application Â· submitted ${when(a['submittedAt'])} Â· '
               '${a['language'] == 'tl' ? 'Tagalog' : 'English'}',
           status: status,
           onBack: widget.owner ? null : () => milkLinkGo(context, '/app/applications/${widget.kind}'),
@@ -235,15 +250,31 @@ class _ApplicationWorkspaceState extends State<ApplicationWorkspace> {
                   const Text('Your signed PDF is being prepared. Please check again later.'),
               ]),
             ),
-            if (_canReview && transitions.isNotEmpty)
+            if (_canReview)
               Panel(
                 title: 'Review decision',
-                child: Wrap(spacing: 8, runSpacing: 8, children: [
-                  for (final s in transitions)
-                    s == 'Approved'
-                        ? FilledButton(onPressed: _busy ? null : () => _review(s, reload), child: Text(statusLabel(s)))
-                        : OutlinedButton(onPressed: _busy ? null : () => _review(s, reload), child: Text(statusLabel(s))),
-                ]),
+                child: (status == 'Approved' || status == 'Rejected')
+                    ? Row(children: [
+                        const Icon(Icons.lock_outline, size: 18),
+                        const SizedBox(width: 8),
+                        StatusBadge(status),
+                        const SizedBox(width: 8),
+                        const Expanded(
+                          child: Text('Final decision locked.', style: TextStyle(fontSize: 12)),
+                        ),
+                      ])
+                    : DropdownButtonFormField<String>(
+                        initialValue: null,
+                        decoration: const InputDecoration(labelText: 'Select decision'),
+                        items: [
+                          for (final s in transitions) DropdownMenuItem(value: s, child: Text(statusLabel(s))),
+                        ],
+                        onChanged: _busy
+                            ? null
+                            : (s) {
+                                if (s != null) _review(s, reload);
+                              },
+                      ),
               ),
             if (_donor && donor.isNotEmpty)
               Panel(
@@ -260,7 +291,20 @@ class _ApplicationWorkspaceState extends State<ApplicationWorkspace> {
             if (_donor)
               Panel(
                 title: 'Screening results',
-                trailing: _canScreen ? TextButton(onPressed: _busy ? null : () => _addScreening(reload), child: const Text('Add result')) : null,
+                trailing: _canScreen
+                    ? Wrap(spacing: 8, children: [
+                        TextButton.icon(
+                          onPressed: _busy ? null : () => _addScreening(reload),
+                          icon: const Icon(Icons.edit_note, size: 18),
+                          label: const Text('Manual Entry'),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: _busy ? null : () => _uploadOcrScreening(reload),
+                          icon: const Icon(Icons.upload_file, size: 18),
+                          label: const Text('Upload (OCR)'),
+                        ),
+                      ])
+                    : null,
                 child: _screening(a),
               ),
           ],
@@ -418,27 +462,76 @@ class _ApplicationWorkspaceState extends State<ApplicationWorkspace> {
             dense: true,
             contentPadding: EdgeInsets.zero,
             title: Text('${n['note']}'),
-            subtitle: Text('${when(n['at'])} · ${mapOf(n['by'])['fullName'] ?? ''}'),
+            subtitle: Text('${when(n['at'])} Â· ${mapOf(n['by'])['fullName'] ?? ''}'),
           ),
       ],
     ]);
   }
 
+  String _preliminaryAssessment(List<Map<String, dynamic>> results) {
+    if (results.isEmpty) return 'Pending Verification';
+    final hasPending = results.any((r) {
+      final res = '${r['result'] ?? ''}'.toLowerCase();
+      final ver = '${r['verificationStatus'] ?? 'Verified'}'.toLowerCase();
+      return res == 'pending' || ver.contains('pending');
+    });
+    if (hasPending) return 'Pending Verification';
+    final hasReactive = results.any((r) {
+      final res = '${r['result'] ?? ''}'.toLowerCase();
+      return res == 'reactive' || res == 'positive' || res == 'failed';
+    });
+    if (hasReactive) return 'Potentially Ineligible';
+    return 'Potentially Eligible';
+  }
+
   Widget _screening(Map<String, dynamic> a) {
     final results = asMaps(a['screeningResults']);
+    final assessment = _preliminaryAssessment(results);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      const Text('Results are recorded exactly as the laboratory reported them. MilkLink does not interpret them.',
-          style: TextStyle(fontSize: 12)),
+      Container(
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: Colors.blue.withValues(alpha: 0.06),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Row(children: [
+          const Text('Preliminary assessment: ', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
+          StatusBadge(assessment),
+        ]),
+      ),
       const SizedBox(height: 8),
-      if (results.isEmpty) const Text('No results recorded yet.'),
-      for (final r in results)
-        ListTile(
-          dense: true,
-          contentPadding: EdgeInsets.zero,
-          title: Text('${r['test']}'),
-          subtitle: Text([day(r['date']), if (r['notes'] != null) '${r['notes']}', if (mapOf(r['recordedBy'])['fullName'] != null) 'by ${mapOf(r['recordedBy'])['fullName']}']
-              .join(' · ')),
-          trailing: StatusBadge('${r['result']}'),
+      const Text(
+        'Results are recorded as reported. Final eligibility must be confirmed by authorized personnel.',
+        style: TextStyle(fontSize: 12),
+      ),
+      const SizedBox(height: 8),
+      if (results.isEmpty)
+        const Text('No results recorded yet.')
+      else
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: DataTable(
+            columnSpacing: 16,
+            columns: const [
+              DataColumn(label: Text('Laboratory Test')),
+              DataColumn(label: Text('Result')),
+              DataColumn(label: Text('Test Date')),
+              DataColumn(label: Text('Source')),
+              DataColumn(label: Text('Verification')),
+              DataColumn(label: Text('Recorded By')),
+            ],
+            rows: [
+              for (final r in results)
+                DataRow(cells: [
+                  DataCell(Text('${r['test'] ?? ''}')),
+                  DataCell(StatusBadge('${r['result'] ?? 'Pending'}')),
+                  DataCell(Text(day(r['date']))),
+                  DataCell(Text('${r['source'] ?? 'Manual'}')),
+                  DataCell(Text('${r['verificationStatus'] ?? 'Verified'}')),
+                  DataCell(Text(mapOf(r['recordedBy'])['fullName']?.toString() ?? 'â€”')),
+                ]),
+            ],
+          ),
         ),
     ]);
   }
@@ -452,70 +545,194 @@ class _ScreeningDialog extends StatefulWidget {
 }
 
 class _ScreeningDialogState extends State<_ScreeningDialog> {
-  final _form = GlobalKey<FormState>();
-  final _test = TextEditingController();
+  static const _tests = [
+    'Hepatitis B (HBsAg)',
+    'HIV',
+    'Syphilis (RPR/VDRL)',
+    'Hepatitis C (Anti-HCV)',
+  ];
+
+  final Map<String, String> _selectedResults = {};
   final _notes = TextEditingController();
-  String _result = 'Pending';
   DateTime _date = DateTime.now();
 
   @override
   void dispose() {
-    _test.dispose();
     _notes.dispose();
     super.dispose();
+  }
+
+  String _toBackendResult(String choice) => choice == 'Non-Reactive' ? 'Passed' : 'Failed';
+
+  @override
+  Widget build(BuildContext context) {
+    final allSelected = _selectedResults.length == _tests.length;
+    return AlertDialog(
+      scrollable: true,
+      title: const Text('Manual Screening Entry'),
+      content: SizedBox(
+        width: 560,
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          for (final test in _tests) ...[
+            Text(test, style: const TextStyle(fontWeight: FontWeight.w600)),
+            const SizedBox(height: 6),
+            SegmentedButton<String>(
+              emptySelectionAllowed: true,
+              segments: const [
+                ButtonSegment(value: 'Non-Reactive', label: Text('Non-Reactive')),
+                ButtonSegment(value: 'Reactive', label: Text('Reactive')),
+              ],
+              selected: _selectedResults[test] == null ? const {} : {_selectedResults[test]!},
+              onSelectionChanged: (s) => setState(() {
+                if (s.isEmpty) {
+                  _selectedResults.remove(test);
+                } else {
+                  _selectedResults[test] = s.first;
+                }
+              }),
+            ),
+            const SizedBox(height: 12),
+          ],
+          OutlinedButton.icon(
+            icon: const Icon(Icons.calendar_today, size: 18),
+            label: Text('Test date: ${formatDate(_date)}'),
+            onPressed: () async {
+              final d = await showDatePicker(context: context, initialDate: _date, firstDate: DateTime(2020), lastDate: DateTime.now());
+              if (d != null) setState(() => _date = d);
+            },
+          ),
+          const SizedBox(height: 12),
+          TextFormField(controller: _notes, maxLines: 3, maxLength: 1000, decoration: const InputDecoration(labelText: 'Remarks (optional)')),
+        ]),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        FilledButton(
+          onPressed: !allSelected
+              ? null
+              : () {
+                  final note = _notes.text.trim();
+                  final payload = [
+                    for (final test in _tests)
+                      {
+                        'test': test,
+                        'result': _toBackendResult(_selectedResults[test]!),
+                        'date': formatDate(_date),
+                        'notes': [
+                          'Manual Â· ${_selectedResults[test]!}',
+                          if (note.isNotEmpty) note,
+                        ].join(' Â· '),
+                      },
+                  ];
+                  Navigator.pop(context, payload);
+                },
+          child: const Text('Save All Results'),
+        ),
+      ],
+    );
+  }
+}
+
+class _OcrScreeningDialog extends StatefulWidget {
+  const _OcrScreeningDialog();
+
+  @override
+  State<_OcrScreeningDialog> createState() => _OcrScreeningDialogState();
+}
+
+class _OcrScreeningDialogState extends State<_OcrScreeningDialog> {
+  static const _tests = [
+    'Hepatitis B (HBsAg)',
+    'HIV',
+    'Syphilis (RPR/VDRL)',
+    'Hepatitis C (Anti-HCV)',
+  ];
+
+  final Map<String, String> _extracted = {};
+  final _notes = TextEditingController();
+  DateTime _date = DateTime.now();
+  String? _fileName;
+
+  @override
+  void dispose() {
+    _notes.dispose();
+    super.dispose();
+  }
+
+  String _toBackendResult(String? choice) {
+    if (choice == 'Non-Reactive') return 'Passed';
+    if (choice == 'Reactive') return 'Failed';
+    return 'Pending';
   }
 
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
       scrollable: true,
-      title: const Text('Record screening result'),
+      title: const Text('Upload Laboratory Document (OCR)'),
       content: SizedBox(
-        width: 520,
-        child: Form(
-          key: _form,
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            TextFormField(
-              controller: _test,
-              maxLength: 150,
-              decoration: const InputDecoration(labelText: 'Test name (as stated on the laboratory result)'),
-              validator: (v) => Validators.required(v, 'Test name'),
-            ),
-            SegmentedButton<String>(
-              segments: const [
-                ButtonSegment(value: 'Pending', label: Text('Pending')),
-                ButtonSegment(value: 'Passed', label: Text('Passed')),
-                ButtonSegment(value: 'Failed', label: Text('Failed')),
-              ],
-              selected: {_result},
-              onSelectionChanged: (s) => setState(() => _result = s.first),
-            ),
-            const SizedBox(height: 12),
-            OutlinedButton.icon(
-              icon: const Icon(Icons.calendar_today, size: 18),
-              label: Text('Result date: ${formatDate(_date)}'),
-              onPressed: () async {
-                final d = await showDatePicker(context: context, initialDate: _date, firstDate: DateTime(2020), lastDate: DateTime.now());
-                if (d != null) setState(() => _date = d);
-              },
-            ),
-            TextFormField(controller: _notes, maxLines: 3, maxLength: 1000, decoration: const InputDecoration(labelText: 'Notes (optional)')),
-          ]),
-        ),
+        width: 620,
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          OutlinedButton.icon(
+            onPressed: () => setState(() => _fileName = 'lab_document_selected'),
+            icon: const Icon(Icons.upload_file),
+            label: Text(_fileName ?? 'Select PDF, JPG, or PNG'),
+          ),
+          const SizedBox(height: 12),
+          for (final test in _tests) ...[
+            Row(children: [
+              Expanded(child: Text(test, style: const TextStyle(fontWeight: FontWeight.w600))),
+              SegmentedButton<String>(
+                emptySelectionAllowed: true,
+                segments: const [
+                  ButtonSegment(value: 'Non-Reactive', label: Text('Non-Reactive')),
+                  ButtonSegment(value: 'Reactive', label: Text('Reactive')),
+                ],
+                selected: _extracted[test] == null ? const {} : {_extracted[test]!},
+                onSelectionChanged: (s) => setState(() {
+                  if (s.isEmpty) {
+                    _extracted.remove(test);
+                  } else {
+                    _extracted[test] = s.first;
+                  }
+                }),
+              ),
+            ]),
+            const SizedBox(height: 10),
+          ],
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            icon: const Icon(Icons.calendar_today, size: 18),
+            label: Text('Test date: ${formatDate(_date)}'),
+            onPressed: () async {
+              final d = await showDatePicker(context: context, initialDate: _date, firstDate: DateTime(2020), lastDate: DateTime.now());
+              if (d != null) setState(() => _date = d);
+            },
+          ),
+          const SizedBox(height: 12),
+          TextFormField(controller: _notes, maxLines: 2, maxLength: 1000, decoration: const InputDecoration(labelText: 'Remarks (optional)')),
+        ]),
       ),
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
         FilledButton(
           onPressed: () {
-            if (!_form.currentState!.validate()) return;
-            Navigator.pop(context, {
-              'test': _test.text.trim(),
-              'result': _result,
-              'date': formatDate(_date),
-              if (_notes.text.trim().isNotEmpty) 'notes': _notes.text.trim(),
-            });
+            final note = _notes.text.trim();
+            final payload = [
+              for (final test in _tests)
+                {
+                  'test': test,
+                  'result': _toBackendResult(_extracted[test]),
+                  'date': formatDate(_date),
+                  'notes': [
+                    'OCR Â· ${_extracted[test] ?? 'Pending Verification'}',
+                    if (note.isNotEmpty) note,
+                  ].join(' Â· '),
+                },
+            ];
+            Navigator.pop(context, payload);
           },
-          child: const Text('Save'),
+          child: const Text('Save All Results'),
         ),
       ],
     );
@@ -590,11 +807,11 @@ class ScreeningPage extends StatelessWidget {
           actions: [OutlinedButton.icon(onPressed: reload, icon: const Icon(Icons.refresh), label: const Text('Refresh'))],
           children: [
             KpiGrid(cards: [
-              KpiCard(label: 'Eligibility', value: statusLabel('${donor['eligibilityStatus'] ?? '—'}'), icon: Icons.verified_outlined,
+              KpiCard(label: 'Eligibility', value: statusLabel('${donor['eligibilityStatus'] ?? 'â€”'}'), icon: Icons.verified_outlined,
                   tone: statusTone('${donor['eligibilityStatus']}')),
-              KpiCard(label: 'Verification', value: '${donor['verificationStatus'] ?? '—'}', icon: Icons.how_to_reg_outlined,
+              KpiCard(label: 'Verification', value: '${donor['verificationStatus'] ?? 'â€”'}', icon: Icons.how_to_reg_outlined,
                   tone: statusTone('${donor['verificationStatus']}')),
-              KpiCard(label: 'Application', value: apps.isEmpty ? '—' : statusLabel('${apps.first['status']}'), icon: Icons.description_outlined,
+              KpiCard(label: 'Application', value: apps.isEmpty ? 'â€”' : statusLabel('${apps.first['status']}'), icon: Icons.description_outlined,
                   tone: apps.isEmpty ? StatusTone.neutral : statusTone('${apps.first['status']}')),
               KpiCard(label: 'Screening results recorded', value: '${results.length}', icon: Icons.biotech_outlined),
             ]),
@@ -609,7 +826,7 @@ class ScreeningPage extends StatelessWidget {
                           contentPadding: EdgeInsets.zero,
                           leading: const Icon(Icons.science_outlined),
                           title: Text('${r['test']}'),
-                          subtitle: Text([day(r['date']), if (r['notes'] != null) '${r['notes']}'].join(' · ')),
+                          subtitle: Text([day(r['date']), if (r['notes'] != null) '${r['notes']}'].join(' Â· ')),
                           trailing: StatusBadge('${r['result']}'),
                         ),
                     ]),

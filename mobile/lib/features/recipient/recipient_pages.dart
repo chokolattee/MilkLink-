@@ -1,5 +1,6 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:milklink_shared/milklink_shared.dart';
+import 'package:milklink_mobile/ui_kit/ui_kit.dart';
 
 import '../../components/cards.dart';
 import '../../components/local_fetch.dart';
@@ -12,7 +13,7 @@ String myRequestPath(dynamic id) => '${Modules.myRequests.path}/$id';
 
 String _age(dynamic dob) {
   final d = parseDate(dob);
-  if (d == null) return '—';
+  if (d == null) return 'â€”';
   final days = DateTime.now().difference(d).inDays;
   if (days < 60) return '$days days';
   final months = (days / 30.44).floor();
@@ -64,8 +65,8 @@ class RecipientHome extends StatelessWidget {
                   ? 'Approved and waiting for milk to become available. You will be notified.'
                   : active['status'] == 'ForCorrection'
                       ? 'Staff asked for a correction. Open the request to fix and resubmit it.'
-                      : '${active['requestType']} · requested ${ml(active['requestedQuantityMl'])}'
-                          '${active['approvedQuantityMl'] == null ? '' : ' · approved ${ml(active['approvedQuantityMl'])}'}',
+                      : '${active['requestType']} Â· requested ${ml(active['requestedQuantityMl'])}'
+                          '${active['approvedQuantityMl'] == null ? '' : ' Â· approved ${ml(active['approvedQuantityMl'])}'}',
               action: 'Open request',
               onAction: () => milkLinkGo(context, myRequestPath(active['_id'])),
             )
@@ -81,11 +82,11 @@ class RecipientHome extends StatelessWidget {
               onAction: canRequest ? () => milkLinkGo(context, Modules.requestMilk.path) : null,
             ),
           FigureGrid(tiles: [
-            FigureTile(label: 'Assessed quantity', value: a.isEmpty ? '—' : ml(a['assessedQuantityMl']), icon: Icons.assignment_turned_in_outlined,
+            FigureTile(label: 'Assessed quantity', value: a.isEmpty ? 'â€”' : ml(a['assessedQuantityMl']), icon: Icons.assignment_turned_in_outlined,
                 onTap: () => milkLinkGo(context, Modules.assessment.path)),
-            FigureTile(label: 'Assessment valid until', value: a.isEmpty ? '—' : day(a['periodEnd']), icon: Icons.event_outlined),
-            FigureTile(label: 'Requested (open)', value: active == null ? '—' : ml(active['requestedQuantityMl']), icon: Icons.local_drink_outlined),
-            FigureTile(label: 'Approved (open)', value: active?['approvedQuantityMl'] == null ? '—' : ml(active!['approvedQuantityMl']),
+            FigureTile(label: 'Assessment valid until', value: a.isEmpty ? 'â€”' : day(a['periodEnd']), icon: Icons.event_outlined),
+            FigureTile(label: 'Requested (open)', value: active == null ? 'â€”' : ml(active['requestedQuantityMl']), icon: Icons.local_drink_outlined),
+            FigureTile(label: 'Approved (open)', value: active?['approvedQuantityMl'] == null ? 'â€”' : ml(active!['approvedQuantityMl']),
                 icon: Icons.check_circle_outline),
           ]),
           if (child.isNotEmpty)
@@ -106,8 +107,8 @@ class RecipientHome extends StatelessWidget {
                     for (final r in requests.take(3))
                       ListTile(
                         contentPadding: EdgeInsets.zero,
-                        title: Text('${r['requestNumber']} · ${ml(r['requestedQuantityMl'])}'),
-                        subtitle: Text('${r['requestType']} · ${day(r['requestDate'])}'),
+                        title: Text('${r['requestNumber']} Â· ${ml(r['requestedQuantityMl'])}'),
+                        subtitle: Text('${r['requestType']} Â· ${day(r['requestDate'])}'),
                         trailing: StatusBadge(requestLabel(r['status'])),
                         onTap: () => milkLinkGo(context, myRequestPath(r['_id'])),
                       ),
@@ -175,9 +176,9 @@ class _MyRequestsMobileState extends State<MyRequestsMobile> {
         title: '${r['requestNumber']}',
         status: requestLabel(r['status']),
         lines: [
-          (Icons.event, '${r['requestType']} · ${day(r['requestDate'])}'),
+          (Icons.event, '${r['requestType']} Â· ${day(r['requestDate'])}'),
           (Icons.local_drink_outlined,
-              'Requested ${ml(r['requestedQuantityMl'])}${r['approvedQuantityMl'] == null ? '' : ' · approved ${ml(r['approvedQuantityMl'])}'}'),
+              'Requested ${ml(r['requestedQuantityMl'])}${r['approvedQuantityMl'] == null ? '' : ' Â· approved ${ml(r['approvedQuantityMl'])}'}'),
         ],
         onTap: () => milkLinkGo(context, myRequestPath(r['_id'])),
       ),
@@ -249,7 +250,7 @@ class _MyRequestDetailMobileState extends State<MyRequestDetailMobile> {
             Expanded(child: Text('${r['requestNumber']}', style: Theme.of(context).textTheme.titleLarge)),
             StatusBadge(requestLabel(st)),
           ])),
-          Inset(Text('${r['requestType']} request · ${day(r['requestDate'])} · ${r['childName'] ?? ''}', style: Theme.of(context).textTheme.bodySmall)),
+          Inset(Text('${r['requestType']} request Â· ${day(r['requestDate'])} Â· ${r['childName'] ?? ''}', style: Theme.of(context).textTheme.bodySmall)),
           if (st == 'ForCorrection')
             Inset(InfoBanner('Staff asked for a correction: ${mapOf(r['approval'])['decisionReason'] ?? 'see the progress below'}.',
                 icon: Icons.info_outline, color: MilkLinkColors.warning)),
@@ -269,7 +270,7 @@ class _MyRequestDetailMobileState extends State<MyRequestDetailMobile> {
               ('Approved', ml(r['approvedQuantityMl'])),
               ('Dispensed', ml(disp['dispensedQuantityMl'])),
               ('Willing to wait', r['willingToWait'] == true ? 'Yes' : 'No'),
-              if (r['facility'] != null) ('Facility and ward', '${r['facility']} · ${r['ward'] ?? ''}'),
+              if (r['facility'] != null) ('Facility and ward', '${r['facility']} Â· ${r['ward'] ?? ''}'),
               if (patient['weightKg'] != null) ('Weight at request', '${patient['weightKg']} kg'),
               ('Reviewer note', mapOf(r['approval'])['decisionReason']?.toString()),
             ]),
@@ -464,7 +465,7 @@ class AssessmentMobile extends StatelessWidget {
                   ListTile(
                     contentPadding: EdgeInsets.zero,
                     title: Text(ml(h['assessedQuantityMl'])),
-                    subtitle: Text('${day(h['periodStart'])} to ${day(h['periodEnd'])}${h['notes'] != null ? ' · ${h['notes']}' : ''}'),
+                    subtitle: Text('${day(h['periodStart'])} to ${day(h['periodEnd'])}${h['notes'] != null ? ' Â· ${h['notes']}' : ''}'),
                   ),
               ]),
             ),

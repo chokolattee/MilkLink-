@@ -19,6 +19,7 @@ module.exports = {
   Announcement,
   Article,
   Event,
+  ContentTaxonomy: require('./ContentTaxonomy'),
   Notification: require('./Notification'),
   DeviceToken: require('./DeviceToken'),
   AuditLog: require('./AuditLog'),

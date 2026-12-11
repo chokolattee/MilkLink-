@@ -1,5 +1,6 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:milklink_shared/milklink_shared.dart';
+import 'package:milklink_website/ui_kit/ui_kit.dart';
 
 import '../../components/filter_toolbar.dart';
 import '../../components/layout.dart';
@@ -129,7 +130,7 @@ class _UserManagementPageState extends State<UserManagementPage> {
             TableCol('Role', (r) => Text(statusLabel('${r['role']}')), sortKey: 'role', text: (r) => statusLabel('${r['role']}')),
             TableCol('Permissions', (r) {
               final p = ((r['permissions'] as List?) ?? const []).map((e) => permissionLabels['$e'] ?? '$e').join(', ');
-              return Text(p.isEmpty ? '—' : p, maxLines: 2, overflow: TextOverflow.ellipsis);
+              return Text(p.isEmpty ? 'â€”' : p, maxLines: 2, overflow: TextOverflow.ellipsis);
             }, flex: 2, text: (r) => ((r['permissions'] as List?) ?? const []).map((e) => permissionLabels['$e'] ?? '$e').join(', ')),
             TableCol('Created', (r) => Text(day(r['createdAt'])), sortKey: 'createdAt', text: (r) => day(r['createdAt'])),
             TableCol('Last sign-in', (r) => Text(when(r['lastLoginAt'])), sortKey: 'lastLoginAt', text: (r) => when(r['lastLoginAt'])),

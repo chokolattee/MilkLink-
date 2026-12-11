@@ -1,7 +1,7 @@
 const { User } = require('../models');
 const ApiError = require('../utils/ApiError');
 const asyncHandler = require('../utils/asyncHandler');
-const { hasPermission, needsActivation } = require('../utils/permissions');
+const { hasPermission, needsActivation, PROFILE_CHECKS } = require('../utils/permissions');
 const tokens = require('../services/tokenService');
 
 async function userFromRequest(req) {
@@ -52,4 +52,14 @@ function requirePermission(...permissions) {
   return (req, res, next) => (hasPermission(req.user, ...permissions) ? next() : next(ApiError.forbidden()));
 }
 
-module.exports = { authenticate, optionalAuth, requireRole, requirePermission };
+/**
+ * The signed-in User must have a linked donor or recipient profile.
+ * kind: 'donor' | 'recipient'. Role names are not used.
+ */
+function requireProfile(kind) {
+  const check = PROFILE_CHECKS[kind];
+  if (!check) throw new Error(`Unknown profile kind: ${kind}`);
+  return (req, res, next) => (check(req.user) ? next() : next(ApiError.forbidden()));
+}
+
+module.exports = { authenticate, optionalAuth, requireRole, requirePermission, requireProfile };

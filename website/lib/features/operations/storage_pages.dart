@@ -1,5 +1,6 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:milklink_shared/milklink_shared.dart';
+import 'package:milklink_website/ui_kit/ui_kit.dart';
 
 import '../../components/filter_toolbar.dart';
 import '../../components/layout.dart';
@@ -158,11 +159,11 @@ class _StoragePageState extends State<StoragePage> {
             TableCol('Code', (r) => Text('${r['bagCode'] ?? r['inventoryCode']}'), sortKey: 'inventoryCode',
                 text: (r) => '${r['bagCode'] ?? r['inventoryCode']}'),
             TableCol.field('Unit', 'unitType'),
-            TableCol('Location', (r) => Text('${r['facility'] ?? ''} / ${r['storageUnit'] ?? '—'}', overflow: TextOverflow.ellipsis),
+            TableCol('Location', (r) => Text('${r['facility'] ?? ''} / ${r['storageUnit'] ?? 'â€”'}', overflow: TextOverflow.ellipsis),
                 sortKey: 'storageUnit', flex: 2, text: (r) => '${r['facility'] ?? ''} / ${r['storageUnit'] ?? ''}'),
             TableCol('Donation', (r) {
               final d = mapOf(r['donation']);
-              return Text(d.isEmpty ? '—' : '${d['donationCode']} · ${statusLabel('${d['screeningStatus']}')}', overflow: TextOverflow.ellipsis);
+              return Text(d.isEmpty ? 'â€”' : '${d['donationCode']} Â· ${statusLabel('${d['screeningStatus']}')}', overflow: TextOverflow.ellipsis);
             }, flex: 2, text: (r) => '${mapOf(r['donation'])['donationCode'] ?? ''}'),
             TableCol('Stored', (r) => Text(day(r['storageDate'])), sortKey: 'storageDate', text: (r) => day(r['storageDate'])),
             TableCol('Expires', (r) => Text(day(r['expirationDate'])), sortKey: 'expirationDate', text: (r) => day(r['expirationDate'])),
@@ -251,7 +252,7 @@ class _TransferDialogState extends State<_TransferDialog> {
               decoration: const InputDecoration(labelText: 'Destination storage unit'),
               items: [
                 for (final u in units)
-                  DropdownMenuItem(value: '${u['_id']}', child: Text('${u['code']} · ${u['name']} (${u['facility']}, ${u['purpose']})')),
+                  DropdownMenuItem(value: '${u['_id']}', child: Text('${u['code']} Â· ${u['name']} (${u['facility']}, ${u['purpose']})')),
               ],
               onChanged: (v) => setState(() => _unitId = v),
             ),

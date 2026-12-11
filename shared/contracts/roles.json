@@ -9,7 +9,8 @@
     "laboratory.manage",
     "pasteurization.manage",
     "inventory.manage",
-    "delivery.manage"
+    "delivery.manage",
+    "content.manage"
   ],
   "accountStatuses": ["PendingActivation", "Active", "Deactivated", "Archived"]
 }

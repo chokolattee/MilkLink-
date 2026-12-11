@@ -1,5 +1,6 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:milklink_shared/milklink_shared.dart';
+import 'package:milklink_website/ui_kit/ui_kit.dart';
 
 import '../../components/filter_toolbar.dart';
 import '../../components/layout.dart';
@@ -53,7 +54,7 @@ class _OutpostFieldState extends State<_OutpostField> {
       isExpanded: true,
       decoration: const InputDecoration(labelText: 'Outpost (optional)'),
       items: [
-        const DropdownMenuItem<String?>(value: null, child: Text('—')),
+        const DropdownMenuItem<String?>(value: null, child: Text('â€”')),
         for (final n in names) DropdownMenuItem<String?>(value: n, child: Text(n)),
       ],
       onChanged: (v) => widget.controller.text = v ?? '',
@@ -105,7 +106,7 @@ class _SchedulesPageState extends State<SchedulesPage> {
       final chosen = await showDialog<String>(
         context: context,
         builder: (ctx) => SimpleDialog(
-          title: Text('Assign pickup personnel · ${s['scheduleCode']}'),
+          title: Text('Assign pickup personnel Â· ${s['scheduleCode']}'),
           children: [
             if (people.isEmpty) const Padding(padding: EdgeInsets.all(16), child: Text('No collection staff are available.')),
             for (final p in people)
@@ -131,7 +132,7 @@ class _SchedulesPageState extends State<SchedulesPage> {
 
   Future<void> _close(RecordRow s, String action, String title) async {
     final reason = await showDecisionDialog(context,
-        title: title, message: '${s['scheduleCode']} · ${s['donorName']}', confirm: title, requireReason: true, destructive: true);
+        title: title, message: '${s['scheduleCode']} Â· ${s['donorName']}', confirm: title, requireReason: true, destructive: true);
     if (reason == null) return;
     await _run(() => _api.post('/schedules/${s['_id']}/$action', body: {'reason': reason}), 'Schedule updated.');
   }
@@ -174,7 +175,7 @@ class _SchedulesPageState extends State<SchedulesPage> {
                 text: (r) => '${r['pickupAddress'] ?? ''}'),
             TableCol.field('Contact', 'contactNumber'),
             TableCol.field('Outpost', 'outpost', sortKey: 'outpost'),
-            TableCol('Assigned', (r) => Text('${mapOf(r['assignedPersonnel'])['fullName'] ?? '—'}'),
+            TableCol('Assigned', (r) => Text('${mapOf(r['assignedPersonnel'])['fullName'] ?? 'â€”'}'),
                 text: (r) => '${mapOf(r['assignedPersonnel'])['fullName'] ?? ''}'),
             TableCol.status('Status', 'status', sortKey: 'status'),
           ],
@@ -456,7 +457,7 @@ class _CollectionFormPageState extends State<CollectionFormPage> {
           ),
           gap,
           Panel(
-            title: 'Milk bags (${_bags.length}) · total ${formatMl(_total)}',
+            title: 'Milk bags (${_bags.length}) Â· total ${formatMl(_total)}',
             trailing: TextButton.icon(
               onPressed: _bags.length >= 100 ? null : () => setState(() => _bags.add(BagEntry())),
               icon: const Icon(Icons.add),
@@ -498,7 +499,7 @@ class _CollectionFormPageState extends State<CollectionFormPage> {
               initialValue: bag.childId,
               decoration: const InputDecoration(labelText: 'Child (optional)'),
               items: [
-                const DropdownMenuItem(value: null, child: Text('—')),
+                const DropdownMenuItem(value: null, child: Text('â€”')),
                 ...children.map((c) => DropdownMenuItem(value: '${c['_id']}', child: Text('${c['name']}'))),
               ],
               onChanged: (v) => bag.childId = v,
@@ -615,7 +616,7 @@ class _DonationWorkspaceState extends State<DonationWorkspace> {
         final bags = asMaps(d['bags']);
         return DetailWorkspace(
           title: '${d['donationCode']}',
-          subtitle: '${donor['firstName'] ?? ''} ${donor['lastName'] ?? ''} · ${donor['donorCode'] ?? ''}',
+          subtitle: '${donor['firstName'] ?? ''} ${donor['lastName'] ?? ''} Â· ${donor['donorCode'] ?? ''}',
           status: '${d['collectionStatus']}',
           onBack: () => milkLinkGo(context, Modules.donations.path),
           actions: [
@@ -671,7 +672,7 @@ class _DonationWorkspaceState extends State<DonationWorkspace> {
               ]),
             ),
             Panel(
-              title: 'Bags (${d['bagCount']}) · ${ml(d['totalVolumeMl'])}',
+              title: 'Bags (${d['bagCount']}) Â· ${ml(d['totalVolumeMl'])}',
               child: SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 child: DataTable(
@@ -688,8 +689,8 @@ class _DonationWorkspaceState extends State<DonationWorkspace> {
                         DataCell(SelectableText('${b['bagCode']}')),
                         DataCell(Text(ml(b['volumeMl']))),
                         DataCell(Text(day(b['collectionDate']))),
-                        DataCell(Text(childNames['${b['childId']}'] ?? '—')),
-                        DataCell(Text('${b['label'] ?? '—'}')),
+                        DataCell(Text(childNames['${b['childId']}'] ?? 'â€”')),
+                        DataCell(Text('${b['label'] ?? 'â€”'}')),
                       ]),
                   ],
                 ),
@@ -702,10 +703,10 @@ class _DonationWorkspaceState extends State<DonationWorkspace> {
               child: StatusTimeline([
                 for (final h in asMaps(d['statusHistory']))
                   TimelineStep(
-                    '${h['from'] != null ? '${statusLabel('${h['from']}')} → ' : ''}${statusLabel('${h['to']}')}',
+                    '${h['from'] != null ? '${statusLabel('${h['from']}')} â†’ ' : ''}${statusLabel('${h['to']}')}',
                     done: true,
                     at: parseDate(h['at']),
-                    note: [if (h['by'] is Map) '${h['by']['fullName']}', if (h['note'] != null) '${h['note']}'].join(' · '),
+                    note: [if (h['by'] is Map) '${h['by']['fullName']}', if (h['note'] != null) '${h['note']}'].join(' Â· '),
                   ),
               ]),
             ),
@@ -765,7 +766,7 @@ class _ReceiveDialogState extends State<_ReceiveDialog> {
             decoration: const InputDecoration(labelText: 'Storage unit'),
             items: [
               for (final u in sorted)
-                DropdownMenuItem(value: '${u['_id']}', child: Text('${u['code']} · ${u['name']} (${u['facility']}, ${u['purpose']})')),
+                DropdownMenuItem(value: '${u['_id']}', child: Text('${u['code']} Â· ${u['name']} (${u['facility']}, ${u['purpose']})')),
             ],
             onChanged: (v) => setState(() => _unitId = v),
           ),

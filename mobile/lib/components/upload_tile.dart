@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:milklink_shared/milklink_shared.dart';
 
 /// A document slot in a mobile form: shows what is attached, lets the user
@@ -64,7 +64,7 @@ class UploadTile extends StatelessWidget {
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                       Text(required ? '$label *' : label, style: theme.textTheme.titleSmall),
                       Text(
-                        f == null ? (helper ?? (imageOnly ? 'Tap to choose a JPG, PNG or WEBP image' : 'Tap to choose a PDF or photo')) : '${f.filename} · ${_size(f.bytes.length)}',
+                        f == null ? (helper ?? (imageOnly ? 'Tap to choose a JPG, PNG or WEBP image' : 'Tap to choose a PDF or photo')) : '${f.filename} Â· ${_size(f.bytes.length)}',
                         style: theme.textTheme.bodySmall,
                         overflow: TextOverflow.ellipsis,
                       ),

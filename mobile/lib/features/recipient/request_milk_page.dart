@@ -1,5 +1,6 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:milklink_shared/milklink_shared.dart';
+import 'package:milklink_mobile/ui_kit/ui_kit.dart';
 
 import '../../components/cards.dart';
 import '../../components/mobile_records.dart';
@@ -167,7 +168,7 @@ class _RequestMilkMobileState extends State<RequestMilkMobile> {
               contentPadding: EdgeInsets.zero,
               leading: Icon(u.file.mimeType == 'application/pdf' ? Icons.picture_as_pdf_outlined : Icons.image_outlined),
               title: Text(u.file.filename, overflow: TextOverflow.ellipsis),
-              subtitle: Text('${requestDocumentKinds[u.kind]}${u.error == null ? '' : ' · ${u.error}'}'),
+              subtitle: Text('${requestDocumentKinds[u.kind]}${u.error == null ? '' : ' Â· ${u.error}'}'),
               trailing: u.state == 'Uploading'
                   ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
                   : StatusBadge(u.state),
@@ -179,7 +180,7 @@ class _RequestMilkMobileState extends State<RequestMilkMobile> {
           style: wideButton,
           onPressed: _submitting ? null : _submit,
           icon: const Icon(Icons.refresh),
-          label: Text(_submitting ? 'Uploading…' : 'Retry failed uploads'),
+          label: Text(_submitting ? 'Uploadingâ€¦' : 'Retry failed uploads'),
         )),
       Inset(OutlinedButton(style: wideOutlined, onPressed: () => milkLinkGo(context, myRequestPath(_createdId)), child: const Text('Go to my request'))),
     ]);
@@ -196,7 +197,7 @@ class _RequestMilkMobileState extends State<RequestMilkMobile> {
       steps: [
         FormStep(
           title: 'Request type',
-          subtitle: 'For ${child['name'] ?? 'your child'} · ${rec['recipientCode']}',
+          subtitle: 'For ${child['name'] ?? 'your child'} Â· ${rec['recipientCode']}',
           builder: (_) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             RadioGroup<String>(
               groupValue: _type,
@@ -286,7 +287,7 @@ class _RequestMilkMobileState extends State<RequestMilkMobile> {
           builder: (_) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             FactList([
               ('Request type', _type),
-              if (_type == 'Inpatient') ('Facility and ward', '${_facility.text.trim()} · ${_ward.text.trim()}'),
+              if (_type == 'Inpatient') ('Facility and ward', '${_facility.text.trim()} Â· ${_ward.text.trim()}'),
               ('Requested quantity', ml(num.tryParse(_qty.text.trim()))),
               ("Baby's weight", _weight.text.trim().isEmpty ? null : '${_weight.text.trim()} kg'),
               ('Diagnosis or reason', _diagnosis.text.trim()),

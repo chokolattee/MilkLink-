@@ -48,6 +48,12 @@ class AppUser {
   bool get isSuperAdmin => role == 'SuperAdmin';
   bool get isStaff => role == 'Staff';
 
+  /// Donors and recipients are ordinary `User` accounts. They are told apart
+  /// by their linked profiles, never by the role name, and may hold both.
+  /// Mirrors backend utils/permissions.js isDonorAccount / isRecipientAccount.
+  bool get isDonor => !isStaff && !isAdmin && donorId != null;
+  bool get isRecipient => !isStaff && !isAdmin && recipientId != null;
+
   /// Mirrors backend RBAC: admins pass, staff need one of the permissions.
   bool can(List<String> anyOf) => isAdmin || (isStaff && anyOf.any(permissions.contains));
 

@@ -1,5 +1,6 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:milklink_shared/milklink_shared.dart';
+import 'package:milklink_mobile/ui_kit/ui_kit.dart';
 
 import '../../components/cards.dart';
 import '../../components/mobile_records.dart';
@@ -59,7 +60,7 @@ class _RecipientsMobileState extends State<RecipientsMobile> {
           lines: [
             (Icons.person_outline, guardianName(g)),
             (Icons.phone_outlined, '${g['contactNumber'] ?? ''}'),
-            if (latest.isNotEmpty) (Icons.assignment_outlined, 'Latest request ${latest['requestNumber']} · ${requestLabel(r['latestRequestStatus'])}'),
+            if (latest.isNotEmpty) (Icons.assignment_outlined, 'Latest request ${latest['requestNumber']} Â· ${requestLabel(r['latestRequestStatus'])}'),
           ],
           onTap: () => milkLinkGo(context, '${Modules.recipients.path}/${r['_id']}'),
         );
@@ -117,7 +118,7 @@ class _RecipientRecordMobileState extends State<RecipientRecordMobile> {
             title: '${mapOf(rec['child'])['name'] ?? 'Recipient'}',
             status: archived ? 'Archived' : '${rec['status']}',
             icon: Icons.child_care_outlined,
-            message: '${rec['recipientCode']} · registered ${day(rec['registrationDate'])}',
+            message: '${rec['recipientCode']} Â· registered ${day(rec['registrationDate'])}',
           ),
           SectionCard(
             title: 'Assessment',
@@ -178,8 +179,8 @@ class _RecipientRecordMobileState extends State<RecipientRecordMobile> {
 
   Widget _requestTile(BuildContext context, Map<String, dynamic> r) => ListTile(
         contentPadding: EdgeInsets.zero,
-        title: Text('${r['requestNumber']} · ${ml(r['requestedQuantityMl'])}'),
-        subtitle: Text('${r['requestType']} · ${day(r['requestDate'])}'),
+        title: Text('${r['requestNumber']} Â· ${ml(r['requestedQuantityMl'])}'),
+        subtitle: Text('${r['requestType']} Â· ${day(r['requestDate'])}'),
         trailing: StatusBadge(requestLabel(r['status'])),
         onTap: () => milkLinkGo(context, '/app/requests/${r['_id']}'),
       );

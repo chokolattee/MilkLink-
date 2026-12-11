@@ -118,16 +118,35 @@ void main() {
           'link': {'entityType': type, if (id != null) 'entityId': id},
         };
 
-    test('links open the matching page for the role', () {
-      expect(notificationRoute(n('Donation', 'd1'), role: 'Staff'), '/app/donations/d1');
-      expect(notificationRoute(n('Donation', 'd1'), role: 'Donor'), '/app/my-donations');
-      expect(notificationRoute(n('Schedule'), role: 'Donor'), '/app/my-donations');
-      expect(notificationRoute(n('Schedule'), role: 'Staff'), '/app/schedules');
-      expect(notificationRoute(n('Request', 'r1'), role: 'Recipient'), '/app/requests/r1');
-      expect(notificationRoute(n('MilkBatch', 'b1'), role: 'Staff'), '/app/batches/b1');
-      expect(notificationRoute(n('Announcement'), role: 'Donor'), '/app/news');
-      expect(notificationRoute(n('Unknown'), role: 'Staff'), isNull);
-      expect(notificationRoute({'type': 'inventory.expiring'}, role: 'Staff'), '/app/storage');
+    AppUser account(String role, {String? donor, String? recipient}) => AppUser.fromJson({
+          '_id': 'u1', 'fullName': 'A', 'username': 'a', 'role': role, 'accountStatus': 'Active',
+          'permissions': <String>[], if (donor != null) 'donor': donor, if (recipient != null) 'recipient': recipient,
+        });
+
+    test('links open the matching page for the account', () {
+      final staff = account('Staff');
+      final donor = account('User', donor: 'd1');
+      final recipient = account('User', recipient: 'r1');
+      expect(notificationRoute(n('Donation', 'd1'), user: staff), '/app/donations/d1');
+      expect(notificationRoute(n('Donation', 'd1'), user: donor), '/app/my-donations');
+      expect(notificationRoute(n('Schedule'), user: donor), '/app/my-donations');
+      expect(notificationRoute(n('Schedule'), user: staff), '/app/schedules');
+      expect(notificationRoute(n('Request', 'r1'), user: recipient), '/app/requests/r1');
+      expect(notificationRoute(n('MilkBatch', 'b1'), user: staff), '/app/batches/b1');
+      expect(notificationRoute(n('Announcement'), user: donor), '/app/news');
+      expect(notificationRoute(n('Unknown'), user: staff), isNull);
+      expect(notificationRoute({'type': 'inventory.expiring'}, user: staff), '/app/storage');
+    });
+
+    test('donor and recipient pages come from linked profiles, not role names', () {
+      expect(account('User', donor: 'd1').isDonor, isTrue);
+      expect(account('User', recipient: 'r1').isRecipient, isTrue);
+      final both = account('User', donor: 'd1', recipient: 'r1');
+      expect(both.isDonor && both.isRecipient, isTrue);
+      expect(account('User').isDonor, isFalse);
+      expect(account('Donor').isDonor, isFalse);
+      expect(account('Staff', donor: 'd1').isDonor, isFalse);
+      expect(notificationRoute(n('DonorApplication'), user: account('User')), isNull);
     });
 
     test('the socket connects to the API origin', () {
@@ -136,7 +155,7 @@ void main() {
 
     test('notifications and sync pages are open to every signed-in user', () async {
       final user = {
-        '_id': 'u1', 'fullName': 'A', 'username': 'a', 'role': 'Donor', 'accountStatus': 'Active',
+        '_id': 'u1', 'fullName': 'A', 'username': 'a', 'role': 'User', 'donor': 'd1', 'accountStatus': 'Active',
         'permissions': <String>[], 'mustChangePassword': false, 'activationRequired': false,
         'emailNotifications': {'enabled': false},
       };

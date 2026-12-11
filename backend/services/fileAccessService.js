@@ -2,7 +2,7 @@
 const mongoose = require('mongoose');
 const { File, Donor, DonorApplication, Recipient, RecipientApplication, Request, Donation, User } = require('../models');
 const ApiError = require('../utils/ApiError');
-const { isAdmin, hasPermission } = require('../utils/permissions');
+const { isAdmin, hasPermission, isDonorAccount, isRecipientAccount } = require('../utils/permissions');
 const storage = require('./storageService');
 const audit = require('./auditService');
 
@@ -58,9 +58,10 @@ async function canAccess(user, file) {
   if (domain === 'recipient') return hasPermission(user, ...RECIPIENT_PERMS);
   if (domain === 'user' && file.category === 'profile-image') {
     // Staff may see profile images of the people they serve.
-    const owner = await User.findById(ownerUserId).select('role');
-    if (owner && owner.role === 'Donor') return hasPermission(user, ...DONOR_PERMS);
-    if (owner && owner.role === 'Recipient') return hasPermission(user, ...RECIPIENT_PERMS);
+    // Donor/recipient owners are identified by their linked profiles, not the role name.
+    const owner = await User.findById(ownerUserId).select('role donor recipient');
+    if (isDonorAccount(owner) && hasPermission(user, ...DONOR_PERMS)) return true;
+    if (isRecipientAccount(owner) && hasPermission(user, ...RECIPIENT_PERMS)) return true;
   }
   return false;
 }

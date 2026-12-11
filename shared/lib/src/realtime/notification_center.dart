@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:socket_io_client/socket_io_client.dart' as io;
 
 import '../api/api_client.dart';
+import '../auth/app_user.dart';
 
 /// Unread count and live notifications for the signed-in user.
 /// Socket.IO delivers new notices instantly; a 60-second poll keeps the count
@@ -127,15 +128,18 @@ class NotificationCenter extends ChangeNotifier {
 }
 
 /// Where a notification link opens in the app. Null when there is no page.
-String? notificationRoute(Map<String, dynamic> n, {required String role}) {
+/// Donor/recipient pages are chosen from the user's linked profiles, not the role name.
+String? notificationRoute(Map<String, dynamic> n, {required AppUser? user}) {
+  final donor = user?.isDonor ?? false;
+  final recipient = user?.isRecipient ?? false;
   final link = n['link'] is Map ? n['link'] as Map : const {};
   final type = link['entityType'];
   final id = link['entityId'];
   switch (type) {
     case 'Schedule':
-      return role == 'Donor' ? '/app/my-donations' : '/app/schedules';
+      return donor ? '/app/my-donations' : '/app/schedules';
     case 'Donation':
-      return role == 'Donor' ? '/app/my-donations' : (id == null ? '/app/donations' : '/app/donations/$id');
+      return donor ? '/app/my-donations' : (id == null ? '/app/donations' : '/app/donations/$id');
     case 'Request':
       return id == null ? null : '/app/requests/$id';
     case 'MilkBatch':
@@ -145,7 +149,7 @@ String? notificationRoute(Map<String, dynamic> n, {required String role}) {
       return '/app/news';
     case 'DonorApplication':
     case 'RecipientApplication':
-      return role == 'Donor' || role == 'Recipient' ? '/app/my-application' : null;
+      return donor || recipient ? '/app/my-application' : null;
     default:
       if ('${n['type']}'.startsWith('inventory.')) return '/app/storage';
       return null;

@@ -1,6 +1,6 @@
 const express = require('express');
 const c = require('../controllers/applicationController');
-const { authenticate, optionalAuth, requireRole, requirePermission } = require('../middleware/auth');
+const { authenticate, optionalAuth, requireProfile, requirePermission } = require('../middleware/auth');
 const { validate } = require('../middleware/validate');
 const { upload, handleUpload } = require('../middleware/upload');
 const { publicSubmissionLimiter } = require('../middleware/rateLimits');
@@ -8,7 +8,7 @@ const v = require('../validators/applicationValidators');
 
 const id = validate(v.idParam, 'params');
 
-function build(kind, { staffPerms, ownerRole, fileFields, extra }) {
+function build(kind, { staffPerms, fileFields, extra }) {
   const router = express.Router();
   const staff = [authenticate(), requirePermission(...staffPerms)];
 
@@ -16,7 +16,7 @@ function build(kind, { staffPerms, ownerRole, fileFields, extra }) {
   router.post('/', publicSubmissionLimiter, handleUpload(upload.fields(fileFields)), c.submit(kind));
 
   router.get('/', ...staff, validate(v.listApplications, 'query'), c.list(kind));
-  router.get('/mine', authenticate(), requireRole(ownerRole), c.mine(kind));
+  router.get('/mine', authenticate(), requireProfile(kind), c.mine(kind));
 
   // Owner, permitted staff, or an applicant holding X-Applicant-Token.
   router.get('/:id', id, optionalAuth, c.getOne(kind));
@@ -30,7 +30,6 @@ function build(kind, { staffPerms, ownerRole, fileFields, extra }) {
 
 const donorApplications = build('donor', {
   staffPerms: ['donors.manage'],
-  ownerRole: 'Donor',
   fileFields: [
     { name: 'signature', maxCount: 1 },
     { name: 'labDocuments', maxCount: 5 },
@@ -41,7 +40,6 @@ const donorApplications = build('donor', {
 
 const recipientApplications = build('recipient', {
   staffPerms: ['recipients.manage'],
-  ownerRole: 'Recipient',
   fileFields: [
     { name: 'signature', maxCount: 1 },
     { name: 'prescription', maxCount: 3 },

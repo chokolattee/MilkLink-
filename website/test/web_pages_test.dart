@@ -1,4 +1,4 @@
-import 'dart:convert';
+﻿import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -14,7 +14,10 @@ Map<String, dynamic> userJson(String role, [List<String> permissions = const []]
       '_id': 'u1',
       'fullName': 'Ana Santos',
       'username': 'asantos1234',
-      'role': role,
+      // Shorthand: 'Donor'/'Recipient' means a User account with that linked profile.
+      'role': role == 'Donor' || role == 'Recipient' ? 'User' : role,
+      if (role == 'Donor') 'donor': 'd1',
+      if (role == 'Recipient') 'recipient': 'r1',
       'accountStatus': 'Active',
       'permissions': permissions,
       'mustChangePassword': false,

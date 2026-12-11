@@ -1,5 +1,6 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:milklink_shared/milklink_shared.dart';
+import 'package:milklink_mobile/ui_kit/ui_kit.dart';
 
 import '../../components/cards.dart';
 import '../../components/mobile_dialogs.dart';
@@ -40,7 +41,7 @@ class _NotificationsMobileState extends State<NotificationsMobile> {
       }
     }
     if (!mounted) return;
-    final route = notificationRoute(n, role: widget.auth.user!.role);
+    final route = notificationRoute(n, user: widget.auth.user);
     if (route != null) {
       milkLinkGo(context, route);
     } else {
@@ -142,7 +143,7 @@ class _SyncMobileState extends State<SyncMobile> {
         style: wideButton,
         onPressed: q.busy ? null : () => q.syncNow(force: true),
         icon: const Icon(Icons.sync),
-        label: Text(q.busy ? 'Syncing…' : 'Sync now'),
+        label: Text(q.busy ? 'Syncingâ€¦' : 'Sync now'),
       )),
       if (items.isEmpty) const EmptyState('Nothing waiting on this phone.', icon: Icons.cloud_done_outlined),
       for (final i in items)
@@ -400,7 +401,7 @@ class _AccountMobileState extends State<AccountMobile> {
                 FilledButton(
                   style: wideButton,
                   onPressed: _busy == null ? _saveContact : null,
-                  child: Text(_busy == 'contact' ? 'Saving…' : 'Save contact details'),
+                  child: Text(_busy == 'contact' ? 'Savingâ€¦' : 'Save contact details'),
                 ),
               ]),
             ),
@@ -438,7 +439,7 @@ class _AccountMobileState extends State<AccountMobile> {
                 FilledButton(
                   style: wideButton,
                   onPressed: _busy == null ? _changePassword : null,
-                  child: Text(_busy == 'password' ? 'Changing…' : 'Change password'),
+                  child: Text(_busy == 'password' ? 'Changingâ€¦' : 'Change password'),
                 ),
               ]),
             ),

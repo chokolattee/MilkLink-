@@ -1,5 +1,6 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:milklink_shared/milklink_shared.dart';
+import 'package:milklink_website/ui_kit/ui_kit.dart';
 
 import '../../components/filter_toolbar.dart';
 import '../../components/layout.dart';
@@ -31,6 +32,25 @@ class NewsPage extends StatefulWidget {
 
 class _NewsPageState extends State<NewsPage> {
   late final PagedQuery _q = PagedQuery(api: widget.auth.api, path: '/content/${widget.type}', pageSize: 12)..load();
+
+  // Categories and tags used by content this user may read (from the API, not hardcoded).
+  List<String> _categories = const [];
+  List<String> _tags = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    widget.auth.api.get('/content/${widget.type}/facets').then((r) {
+      final d = r.data is Map ? r.data as Map : const {};
+      if (!mounted) return;
+      setState(() {
+        _categories = ((d['categories'] as List?) ?? const []).map((e) => '$e').toList();
+        _tags = ((d['tags'] as List?) ?? const []).map((e) => '$e').toList();
+      });
+    }).catchError((Object _) {
+      // Filters are optional; the list still works without them.
+    });
+  }
 
   @override
   void dispose() {
@@ -70,12 +90,18 @@ class _NewsPageState extends State<NewsPage> {
       subtitle: 'Announcements, articles and events from the milk bank.',
       actions: [_typeSwitch(context, Modules.news.path, widget.type)],
       children: [
-        FilterToolbar(
-          query: _q,
-          searchHint: 'Search titles',
-          filters: [
-            if (events) const FilterOption('upcoming', 'Events', ['true', 'false'], labels: {'true': 'Upcoming', 'false': 'All, including past'}),
-          ],
+        // Rebuilt with the query so a category or tag clicked on a card shows in its dropdown.
+        ListenableBuilder(
+          listenable: _q,
+          builder: (context, _) => FilterToolbar(
+            query: _q,
+            searchHint: 'Search titles and tags',
+            filters: [
+              if (_categories.isNotEmpty) FilterOption('category', 'Category', _categories, labels: {for (final c in _categories) c: c}),
+              if (_tags.isNotEmpty) FilterOption('tag', 'Tag', _tags, labels: {for (final t in _tags) t: '#$t'}),
+              if (events) const FilterOption('upcoming', 'Events', ['true', 'false'], labels: {'true': 'Upcoming', 'false': 'All, including past'}),
+            ],
+          ),
         ),
         ListenableBuilder(
           listenable: _q,
@@ -101,32 +127,18 @@ class _NewsPageState extends State<NewsPage> {
 
   Widget _card(Map<String, dynamic> item) {
     final theme = Theme.of(context);
-    final cover = coverUrl(item);
-    return Card(
-      margin: EdgeInsets.zero,
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: () => _open(item),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          if (cover != null)
-            Image.network(cover, height: 150, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const SizedBox.shrink()),
-          Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('${item['title']}', style: theme.textTheme.titleMedium, maxLines: 2, overflow: TextOverflow.ellipsis),
-              const SizedBox(height: 4),
-              if (widget.type == 'events') ...[
-                Text(eventWhen(item), style: theme.textTheme.bodySmall),
-                Row(children: [
-                  Text(eventCapacity(item), style: theme.textTheme.bodySmall),
-                  if (item['registered'] == true) ...[const SizedBox(width: 8), const StatusBadge('Registered')],
-                ]),
-              ] else
-                Text(day(item['publicationDate'] ?? item['createdAt']), style: theme.textTheme.bodySmall),
-            ]),
-          ),
-        ]),
-      ),
+    return ContentCard(
+      type: widget.type,
+      item: item,
+      onOpen: () => _open(item),
+      onCategory: (c) => _q.setFilter('category', c),
+      onTag: (t) => _q.setFilter('tag', t),
+      footer: widget.type == 'events'
+          ? Row(children: [
+              Text(eventCapacity(item), style: theme.textTheme.bodySmall),
+              if (item['registered'] == true) ...[const SizedBox(width: 8), const StatusBadge('Registered')],
+            ])
+          : null,
     );
   }
 }
@@ -165,16 +177,55 @@ class _ContentManagementPageState extends State<ContentManagementPage> {
     }
   }
 
+  bool get _isAdmin => widget.auth.user?.isAdmin ?? false;
+
+  /// Opens the editor, saves the item, then applies cover image changes.
+  /// The cover is uploaded after the save because it needs the item's id.
   Future<void> _edit([RecordRow? item]) async {
-    final body = await showDialog<Map<String, dynamic>>(context: context, builder: (_) => ContentEditorDialog(type: _t, initial: item));
-    if (body == null) return;
-    await _run(() => item == null ? _api.post('/content/admin/$_t', body: body) : _api.patch('/content/admin/$_t/${item['_id']}', body: body), 'Saved.');
+    final result = await showDialog<ContentEditorResult>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => ContentEditorDialog(type: _t, api: _api, initial: item, isAdmin: _isAdmin),
+    );
+    if (result == null) return;
+    String? id = item?['_id']?.toString();
+    try {
+      final r = id == null ? await _api.post('/content/admin/$_t', body: result.body) : await _api.patch('/content/admin/$_t/$id', body: result.body);
+      id ??= mapOf(r.data)['_id']?.toString();
+    } catch (e) {
+      if (mounted) showSnack(context, errorText(e));
+      return;
+    }
+    var message = switch (result.body['status']) {
+      'Published' => 'Published.',
+      'Archived' => 'Archived.',
+      _ => 'Draft saved.',
+    };
+    try {
+      if (id != null && result.newCover != null) {
+        await _api.multipart('/content/admin/$_t/$id/cover', fields: const {}, files: [result.newCover!]);
+      } else if (id != null && result.removeCover) {
+        await _api.delete('/content/admin/$_t/$id/cover');
+      }
+    } catch (e) {
+      message = 'Saved, but the cover image was not updated: ${errorText(e)}';
+    }
+    if (mounted) showSnack(context, message);
+    await _q.load();
   }
 
-  Future<void> _cover(RecordRow item) async {
-    final file = await pickImage(context);
-    if (file == null) return;
-    await _run(() => _api.multipart('/content/admin/$_t/${item['_id']}/cover', fields: const {}, files: [file]), 'Cover image updated.');
+  Future<void> _view(RecordRow item) async {
+    try {
+      final r = await _api.get('/content/admin/$_t/${item['_id']}');
+      if (mounted) await showContentDialog(context, _t, mapOf(r.data), showAudience: true);
+    } catch (e) {
+      if (mounted) showSnack(context, errorText(e));
+    }
+  }
+
+  String _audience(RecordRow r) {
+    final a = (r['targetAudience'] as List?) ?? const [];
+    return a.isEmpty ? 'Not set' : a.join(', ');
   }
 
   Future<void> _participants(RecordRow item) async {
@@ -200,55 +251,59 @@ class _ContentManagementPageState extends State<ContentManagementPage> {
         if (archive) {
           if (r['status'] != 'Archived') await _api.post('/content/admin/$_t/${r['_id']}/archive');
         } else {
-          if (r['status'] != 'Published') await _api.patch('/content/admin/$_t/${r['_id']}', body: {'status': 'Published'});
+          if (r['status'] != 'Published') await _api.post('/content/admin/$_t/${r['_id']}/publish');
         }
       } catch (_) {
         failed++;
       }
     }
     if (mounted) showSnack(context, failed == 0 ? 'Done.' : '$failed item(s) could not be updated.');
+    await _q.load();
   }
-
-  String _detail(RecordRow r) => _t == 'events'
-      ? eventWhen(r)
-      : _t == 'announcements'
-          ? 'For: ${(r['targetAudience'] as List?)?.join(', ') ?? '—'}'
-          : '${r['category'] ?? 'Uncategorized'}';
 
   @override
   Widget build(BuildContext context) {
     return PortalPage(
       title: 'Content Management',
-      subtitle: 'Only published items are shown to readers. Announcements reach the audiences you choose.',
+      subtitle: 'Drafts are visible only to content managers. Published items reach only the audiences you choose.',
       actions: [
         _typeSwitch(context, Modules.content.path, _t),
         FilledButton.icon(onPressed: () => _edit(), icon: const Icon(Icons.add), label: const Text('New')),
       ],
       children: [
-        FilterToolbar(query: _q, searchHint: 'Search titles', filters: const [
-          FilterOption('status', 'Status', ['Draft', 'Published', 'Archived']),
+        FilterToolbar(query: _q, searchHint: 'Search titles, categories and tags', filters: [
+          const FilterOption('status', 'Status', ['Draft', 'Published', 'Archived']),
+          FilterOption('audience', 'Audience', [for (final a in contentAudiences) if (a != 'Admin' || _isAdmin) a], labels: {for (final a in contentAudiences) a: a}),
         ]),
         PortalTable(
           query: _q,
-          emptyMessage: 'Nothing yet.',
+          emptyMessage: 'Nothing yet. Use New to create one.',
           onRowTap: _edit,
           columns: [
             TableCol.field('Title', 'title', sortKey: 'title', flex: 3),
-            TableCol(_t == 'events' ? 'When and where' : (_t == 'announcements' ? 'Audience' : 'Category'),
-                (r) => Text(_detail(r), overflow: TextOverflow.ellipsis), flex: 2, sortKey: _t == 'events' ? 'date' : null, text: _detail),
-            if (_t != 'events')
-              TableCol('Published', (r) => Text(day(r['publicationDate'])), sortKey: 'publicationDate', text: (r) => day(r['publicationDate'])),
-            TableCol('Created', (r) => Text(day(r['createdAt'])), sortKey: 'createdAt', text: (r) => day(r['createdAt'])),
+            TableCol('Category', (r) => Text('${r['category'] ?? 'â€”'}', overflow: TextOverflow.ellipsis), flex: 2, sortKey: 'category', text: (r) => '${r['category'] ?? ''}'),
+            TableCol('Tags', (r) {
+              final tags = contentTags(r);
+              return tags.isEmpty ? const Text('â€”') : Text(tags.map((t) => '#$t').join(' '), overflow: TextOverflow.ellipsis, maxLines: 2);
+            }, flex: 2, text: (r) => contentTags(r).join(', ')),
+            TableCol('Audience', (r) => Text(_audience(r), overflow: TextOverflow.ellipsis), flex: 2, text: _audience),
             TableCol.status('Status', 'status', sortKey: 'status'),
+            TableCol('Last Updated', (r) => Text(day(r['updatedAt'] ?? r['createdAt'])), sortKey: 'updatedAt', text: (r) => day(r['updatedAt'] ?? r['createdAt'])),
           ],
           rowActions: [
+            RowAction('View', Icons.visibility_outlined, _view),
             RowAction('Edit', Icons.edit_outlined, _edit),
-            RowAction('Set cover image', Icons.image_outlined, _cover),
-            RowAction('Publish', Icons.publish, (r) => _run(() => _api.patch('/content/admin/$_t/${r['_id']}', body: {'status': 'Published'}), 'Published.'),
-                visible: (r) => r['status'] != 'Published'),
+            RowAction('Publish', Icons.publish, (r) async {
+              final ok = await confirmDialog(context,
+                  title: 'Publish "${r['title']}"?', message: 'It becomes visible to: ${_audience(r)}.', confirm: 'Publish');
+              if (ok) await _run(() => _api.post('/content/admin/$_t/${r['_id']}/publish'), 'Published.');
+            }, visible: (r) => r['status'] != 'Published'),
             RowAction('Participants', Icons.groups_outlined, _participants, visible: (_) => _t == 'events'),
-            RowAction('Archive', Icons.archive_outlined, (r) => _run(() => _api.post('/content/admin/$_t/${r['_id']}/archive'), 'Archived.'),
-                visible: (r) => r['status'] != 'Archived', destructive: true),
+            RowAction('Archive', Icons.archive_outlined, (r) async {
+              final ok = await confirmDialog(context,
+                  title: 'Archive "${r['title']}"?', message: 'Archived items are hidden from readers but kept for administrators.', confirm: 'Archive');
+              if (ok) await _run(() => _api.post('/content/admin/$_t/${r['_id']}/archive'), 'Archived.');
+            }, visible: (r) => r['status'] != 'Archived', destructive: true),
           ],
           bulkActions: [
             BulkAction('Publish', Icons.publish, (rows) => _bulk(rows, 'publish')),
@@ -286,7 +341,7 @@ class _ParticipantsDialogState extends State<_ParticipantsDialog> {
     final people = asMaps(_event['participants']).where((p) => p['status'] == 'Registered').toList();
     final attended = people.where((p) => p['attendance'] == 'Attended').length;
     return AlertDialog(
-      title: Text('Participants · ${_event['title']}'),
+      title: Text('Participants Â· ${_event['title']}'),
       content: SizedBox(
         width: 720,
         height: 480,
@@ -301,8 +356,8 @@ class _ParticipantsDialogState extends State<_ParticipantsDialog> {
                       () {
                         final u = mapOf(p['user']);
                         return ListTile(
-                          title: Text('${u['fullName'] ?? '—'}'),
-                          subtitle: Text('${statusLabel('${u['role'] ?? ''}')} · ${u['contactNumber'] ?? ''}'),
+                          title: Text('${u['fullName'] ?? 'â€”'}'),
+                          subtitle: Text('${statusLabel('${u['role'] ?? ''}')} Â· ${u['contactNumber'] ?? ''}'),
                           trailing: SegmentedButton<String>(
                             segments: const [
                               ButtonSegment(value: 'Attended', label: Text('Attended')),

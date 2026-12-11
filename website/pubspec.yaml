@@ -11,6 +11,7 @@ dependencies:
     sdk: flutter
   milklink_shared:
     path: ../shared
+  url_launcher: ^6.3.3
 
 dev_dependencies:
   flutter_test:

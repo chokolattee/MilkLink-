@@ -1,7 +1,8 @@
-import 'dart:convert';
+﻿import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:milklink_shared/milklink_shared.dart';
+import 'package:milklink_website/ui_kit/ui_kit.dart';
 
 import '../../components/filter_toolbar.dart';
 import '../../components/layout.dart';
@@ -213,8 +214,8 @@ class _OutpostsPageState extends State<OutpostsPage> {
           columns: [
             TableCol.field('Name', 'name', sortKey: 'name', flex: 2),
             TableCol.field('Address', 'address', flex: 3),
-            TableCol('Contact', (r) => Text([r['contactPerson'], r['contactNumber']].where((x) => x != null && '$x'.isNotEmpty).join(' · ')),
-                flex: 2, text: (r) => [r['contactPerson'], r['contactNumber']].where((x) => x != null).join(' · ')),
+            TableCol('Contact', (r) => Text([r['contactPerson'], r['contactNumber']].where((x) => x != null && '$x'.isNotEmpty).join(' Â· ')),
+                flex: 2, text: (r) => [r['contactPerson'], r['contactNumber']].where((x) => x != null).join(' Â· ')),
             TableCol('Donations', (r) => Text('${mapOf(r['stats'])['donations'] ?? 0}'), sortKey: 'stats.donations', numeric: true,
                 text: (r) => '${mapOf(r['stats'])['donations'] ?? 0}'),
             TableCol('Volume', (r) => Text(ml(mapOf(r['stats'])['volumeMl'] ?? 0)), sortKey: 'stats.volumeMl', numeric: true,
@@ -387,7 +388,7 @@ class _AuditLogsPageState extends State<AuditLogsPage> {
                 child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                   FieldList([
                     ('Time', when(sel['createdAt'])),
-                    ('User', '${mapOf(sel['actor'])['fullName'] ?? 'System'} (${sel['actorRole'] ?? '—'})'),
+                    ('User', '${mapOf(sel['actor'])['fullName'] ?? 'System'} (${sel['actorRole'] ?? 'â€”'})'),
                     ('Record type', sel['entityType']?.toString()),
                     ('Record id', sel['entityId']?.toString()),
                     ('IP address', sel['ip']?.toString()),

@@ -1,6 +1,5 @@
 import 'dart:convert';
 
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -11,7 +10,10 @@ Future<AuthController> signedIn({String role = 'Staff', List<String> permissions
     '_id': 'u1',
     'fullName': 'Ana Santos',
     'username': 'asantos1234',
-    'role': role,
+    // Shorthand: 'Donor'/'Recipient' means a User account with that linked profile.
+    'role': role == 'Donor' || role == 'Recipient' ? 'User' : role,
+    if (role == 'Donor') 'donor': 'd1',
+    if (role == 'Recipient') 'recipient': 'r1',
     'accountStatus': 'Active',
     'permissions': permissions,
     'mustChangePassword': false,
@@ -45,23 +47,5 @@ void main() {
       final admin = await signedIn(role: 'Admin');
       expect(authRedirect(admin, '/app/content'), isNull);
     });
-  });
-
-  testWidgets('public section shows published items and hides when empty', (tester) async {
-    final client = MockClient((req) async {
-      final type = req.url.pathSegments.last;
-      final data = type == 'articles'
-          ? [
-              {'_id': 'a1', 'title': 'Why donor milk matters', 'publicationDate': '2026-12-01T00:00:00Z'}
-            ]
-          : [];
-      return http.Response(jsonEncode({'success': true, 'data': data}), 200);
-    });
-    final api = ApiClient(baseUrl: 'http://x', tokenStore: MemoryTokenStore(), httpClient: client);
-    await tester.pumpWidget(MaterialApp(home: Scaffold(body: PublicContentSection(apiBaseUrl: 'http://x', api: api))));
-    await tester.pumpAndSettle();
-    expect(find.text('Why donor milk matters'), findsOneWidget);
-    expect(find.text('Articles'), findsOneWidget);
-    expect(find.text('Announcements'), findsNothing);
   });
 }

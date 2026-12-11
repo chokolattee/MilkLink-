@@ -1,5 +1,6 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:milklink_shared/milklink_shared.dart';
+import 'package:milklink_website/ui_kit/ui_kit.dart';
 
 import '../../components/filter_toolbar.dart';
 import '../../components/layout.dart';
@@ -54,7 +55,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
       }
     }
     if (!mounted) return;
-    final route = notificationRoute(n, role: widget.auth.user!.role);
+    final route = notificationRoute(n, user: widget.auth.user);
     if (route != null) {
       milkLinkGo(context, route);
     } else {
@@ -251,8 +252,8 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
               Panel(
                 title: 'Consents',
                 child: FieldList([
-                  ('Terms and Conditions', '${u.termsVersion ?? '—'} accepted ${formatDateTime(u.termsAcceptedAt)}'),
-                  ('Privacy Notice', '${u.privacyVersion ?? '—'} accepted ${formatDateTime(u.privacyAcceptedAt)}'),
+                  ('Terms and Conditions', '${u.termsVersion ?? 'â€”'} accepted ${formatDateTime(u.termsAcceptedAt)}'),
+                  ('Privacy Notice', '${u.privacyVersion ?? 'â€”'} accepted ${formatDateTime(u.privacyAcceptedAt)}'),
                   ('Email updates', u.emailNotificationsEnabled ? 'Consented ${formatDateTime(u.emailConsentedAt)}' : 'Not consented'),
                 ], minColumnWidth: 320),
               ),

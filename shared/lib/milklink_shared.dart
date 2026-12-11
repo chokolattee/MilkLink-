@@ -1,3 +1,9 @@
+/// MilkLink shared package: everything both apps need that is not UI.
+///
+/// API client, authentication, roles and access rules, business rules,
+/// contracts and bilingual strings, offline queue, live notifications,
+/// routing glue, brand tokens (colours, type, spacing) and assets.
+/// Screens, widgets, navigation and ThemeData live in `mobile/` and `website/`.
 library milklink_shared;
 
 export 'src/theme/milklink_colors.dart';
@@ -7,18 +13,14 @@ export 'src/api/api_client.dart';
 export 'src/auth/token_store.dart';
 export 'src/auth/app_user.dart';
 export 'src/auth/auth_controller.dart';
-export 'src/ui/widgets.dart';
-export 'src/ui/links.dart';
-export 'src/ui/file_pick.dart';
-export 'src/ui/common.dart';
-export 'src/ui/content_widgets.dart';
-export 'src/ui/user_form_dialog.dart';
-export 'src/ui/status_indicators.dart';
+export 'src/util/common.dart';
+export 'src/util/links.dart';
+export 'src/util/file_pick.dart';
+export 'src/content/content_format.dart';
 export 'src/app/milklink_app.dart';
-export 'src/ui/screens/login_screen.dart' show LoginDialog;
 export 'src/forms/contract.dart';
 export 'src/forms/strings.dart';
-export 'src/ui/signature_pad.dart';
+export 'src/forms/application_models.dart';
 export 'src/design/tokens.dart';
 export 'src/rules/modules.dart';
 // Request, collection, storage, batch and report rules. They mirror the backend checks.

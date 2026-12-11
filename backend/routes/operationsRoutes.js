@@ -1,6 +1,6 @@
 const express = require('express');
 const c = require('../controllers/operationsController');
-const { authenticate, requireRole, requirePermission } = require('../middleware/auth');
+const { authenticate, requireRole, requirePermission, requireProfile } = require('../middleware/auth');
 const { validate } = require('../middleware/validate');
 const { upload, handleUpload } = require('../middleware/upload');
 const { idParam } = require('../validators/applicationValidators');
@@ -12,7 +12,7 @@ const collection = requirePermission('collection.manage');
 // Schedules: donors request and manage their own; staff manage all in scope.
 const schedules = express.Router();
 schedules.use(authenticate());
-schedules.get('/mine', requireRole('Donor'), c.mySchedules);
+schedules.get('/mine', requireProfile('donor'), c.mySchedules);
 schedules.post('/', validate(v.createSchedule), c.createSchedule); // service checks donor vs staff
 schedules.get('/', collection, validate(v.listSchedules, 'query'), c.listSchedules);
 schedules.get('/personnel', collection, c.personnel);
@@ -25,7 +25,7 @@ schedules.post('/:id/missed', id, collection, validate(v.reason), c.missSchedule
 
 const donations = express.Router();
 donations.use(authenticate());
-donations.get('/mine', requireRole('Donor'), c.myDonations);
+donations.get('/mine', requireProfile('donor'), c.myDonations);
 donations.post('/', collection, validate(v.createDonation), c.createDonation);
 donations.get('/', requirePermission('collection.manage', 'storage.manage', 'laboratory.manage', 'donors.manage'), validate(v.listDonations, 'query'), c.listDonations);
 donations.get('/:id', id, requirePermission('collection.manage', 'storage.manage', 'laboratory.manage', 'donors.manage'), c.getDonation);

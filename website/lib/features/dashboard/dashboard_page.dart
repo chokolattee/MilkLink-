@@ -1,5 +1,6 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:milklink_shared/milklink_shared.dart';
+import 'package:milklink_website/ui_kit/ui_kit.dart';
 
 import '../../components/layout.dart';
 import '../../components/records.dart';
@@ -72,7 +73,7 @@ class _NewsPanel extends StatelessWidget {
                   contentPadding: EdgeInsets.zero,
                   leading: const Icon(Icons.event_outlined),
                   title: Text('${e['title']}'),
-                  subtitle: Text([day(e['date']), if (e['time'] != null) '${e['time']}', if (e['venue'] != null) '${e['venue']}'].join(' · ')),
+                  subtitle: Text([day(e['date']), if (e['time'] != null) '${e['time']}', if (e['venue'] != null) '${e['venue']}'].join(' Â· ')),
                   onTap: () => _go(context, Modules.news.path),
                 ),
             ]),
@@ -160,14 +161,14 @@ class _DonorDashboard extends StatelessWidget {
         final upcoming = asMaps(d['upcomingPickups']);
         return PortalPage(
           title: '${_greeting()}, ${auth.user!.fullName}',
-          subtitle: donor.isEmpty ? 'Donor portal' : 'Donor portal · ${donor['donorCode']}',
+          subtitle: donor.isEmpty ? 'Donor portal' : 'Donor portal Â· ${donor['donorCode']}',
           actions: [OutlinedButton.icon(onPressed: reload, icon: const Icon(Icons.refresh), label: const Text('Refresh'))],
           children: [
             if (donor.isEmpty) const InfoBanner('No donor record is linked to this account yet. Contact the Human Milk Bank.'),
             KpiGrid(cards: [
-              KpiCard(label: 'Application', value: app == null ? '—' : statusLabel('${app['status']}'), icon: Icons.description_outlined,
+              KpiCard(label: 'Application', value: app == null ? 'â€”' : statusLabel('${app['status']}'), icon: Icons.description_outlined,
                   tone: app == null ? StatusTone.neutral : statusTone('${app['status']}'), onTap: () => _go(context, Modules.myApplication.path)),
-              KpiCard(label: 'Eligibility', value: statusLabel('${donor['eligibilityStatus'] ?? '—'}'), icon: Icons.verified_outlined,
+              KpiCard(label: 'Eligibility', value: statusLabel('${donor['eligibilityStatus'] ?? 'â€”'}'), icon: Icons.verified_outlined,
                   tone: statusTone('${donor['eligibilityStatus']}'), onTap: () => _go(context, Modules.screening.path)),
               KpiCard(label: 'Total donated', value: ml(totals['volumeMl'] ?? 0), icon: Icons.water_drop_outlined,
                   caption: '${totals['count'] ?? 0} donations', onTap: () => _go(context, Modules.donationHistory.path)),
@@ -263,7 +264,7 @@ class _RecipientDashboard extends StatelessWidget {
         final active = requests.where((r) => !closedRequestStatuses.contains(r['status'])).firstOrNull;
         return PortalPage(
           title: '${_greeting()}, ${auth.user!.fullName}',
-          subtitle: rec.isEmpty ? 'Recipient portal' : 'Recipient portal · ${rec['recipientCode']}',
+          subtitle: rec.isEmpty ? 'Recipient portal' : 'Recipient portal Â· ${rec['recipientCode']}',
           actions: [
             OutlinedButton.icon(onPressed: reload, icon: const Icon(Icons.refresh), label: const Text('Refresh')),
             FilledButton.icon(
@@ -277,12 +278,12 @@ class _RecipientDashboard extends StatelessWidget {
             if (rec.isNotEmpty && rec['status'] != 'Active')
               InfoBanner('Your registration is ${statusLabel('${rec['status']}').toLowerCase()}. You can request milk once it is active.'),
             KpiGrid(cards: [
-              KpiCard(label: 'Registration', value: statusLabel('${rec['status'] ?? '—'}'), icon: Icons.how_to_reg_outlined,
+              KpiCard(label: 'Registration', value: statusLabel('${rec['status'] ?? 'â€”'}'), icon: Icons.how_to_reg_outlined,
                   tone: statusTone('${rec['status']}'), onTap: () => _go(context, Modules.myApplication.path)),
-              KpiCard(label: 'Assessed quantity', value: a.isEmpty ? '—' : ml(a['assessedQuantityMl']), icon: Icons.assignment_turned_in_outlined,
+              KpiCard(label: 'Assessed quantity', value: a.isEmpty ? 'â€”' : ml(a['assessedQuantityMl']), icon: Icons.assignment_turned_in_outlined,
                   caption: a.isEmpty ? 'No assessment yet' : 'Until ${day(a['periodEnd'])}', onTap: () => _go(context, Modules.assessment.path)),
-              KpiCard(label: 'Requested (active)', value: active == null ? '—' : ml(active['requestedQuantityMl']), icon: Icons.local_drink_outlined),
-              KpiCard(label: 'Approved (active)', value: active?['approvedQuantityMl'] == null ? '—' : ml(active!['approvedQuantityMl']),
+              KpiCard(label: 'Requested (active)', value: active == null ? 'â€”' : ml(active['requestedQuantityMl']), icon: Icons.local_drink_outlined),
+              KpiCard(label: 'Approved (active)', value: active?['approvedQuantityMl'] == null ? 'â€”' : ml(active!['approvedQuantityMl']),
                   icon: Icons.check_circle_outline, tone: StatusTone.success),
             ]),
             gap,
@@ -337,8 +338,8 @@ class _RecipientDashboard extends StatelessWidget {
                           ListTile(
                             dense: true,
                             contentPadding: EdgeInsets.zero,
-                            title: Text('${r['requestNumber']} · ${ml(r['requestedQuantityMl'])}'),
-                            subtitle: Text('${r['requestType']} · ${day(r['requestDate'])}'),
+                            title: Text('${r['requestNumber']} Â· ${ml(r['requestedQuantityMl'])}'),
+                            subtitle: Text('${r['requestType']} Â· ${day(r['requestDate'])}'),
                             trailing: StatusBadge(requestLabel(r['status'])),
                             onTap: () => _go(context, '/app/requests/${r['_id']}'),
                           ),
@@ -418,12 +419,12 @@ Widget _activity(String title, List<Map<String, dynamic>> items, {bool showActor
                   dense: true,
                   contentPadding: EdgeInsets.zero,
                   leading: const Icon(Icons.history, size: 20),
-                  title: Text(statusLabel('${a['action']}'.replaceAll('_', ' ').replaceAll('.', ' · '))),
+                  title: Text(statusLabel('${a['action']}'.replaceAll('_', ' ').replaceAll('.', ' Â· '))),
                   subtitle: Text([
                     when(a['createdAt']),
                     if (showActor && a['actor'] is Map) '${a['actor']['fullName']} (${a['actor']['role']})',
                     if (a['entityType'] != null) '${a['entityType']}',
-                  ].join(' · ')),
+                  ].join(' Â· ')),
                 ),
             ]),
     );
@@ -462,7 +463,7 @@ class _StaffDashboard extends StatelessWidget {
         final stock = asMaps(d['stock']);
         return PortalPage(
           title: '${_greeting()}, ${auth.user!.fullName}',
-          subtitle: specs.isEmpty ? 'Staff portal' : 'Staff portal · $specs',
+          subtitle: specs.isEmpty ? 'Staff portal' : 'Staff portal Â· $specs',
           actions: [OutlinedButton.icon(onPressed: reload, icon: const Icon(Icons.refresh), label: const Text('Refresh'))],
           children: [
             if (queues.isEmpty) const InfoBanner('No work queues match your permissions. Ask an administrator if this is unexpected.'),
@@ -506,7 +507,7 @@ class _AdminDashboard extends StatelessWidget {
             KpiCard(label: label, value: '${v ?? 0}', icon: icon, tone: tone, caption: caption, onTap: () => _go(context, path));
         return PortalPage(
           title: 'Administration dashboard',
-          subtitle: 'Pasig City Human Milk Bank · live figures from MilkLink records',
+          subtitle: 'Pasig City Human Milk Bank Â· live figures from MilkLink records',
           actions: [
             OutlinedButton.icon(onPressed: reload, icon: const Icon(Icons.refresh), label: const Text('Refresh')),
             FilledButton.icon(onPressed: () => _go(context, Modules.reports.path), icon: const Icon(Icons.bar_chart), label: const Text('Reports')),
@@ -563,7 +564,7 @@ class _AdminDashboard extends StatelessWidget {
                       numeric: const {2, 3},
                       rows: [
                         for (final u in units)
-                          [Text('${u['facility'] ?? 'Unassigned'}'), Text('${u['storageUnit'] ?? '—'}'), Text('${u['units']}'), Text(ml(u['volumeMl']))],
+                          [Text('${u['facility'] ?? 'Unassigned'}'), Text('${u['storageUnit'] ?? 'â€”'}'), Text('${u['units']}'), Text(ml(u['volumeMl']))],
                       ],
                     ),
             ),
@@ -610,7 +611,7 @@ class _AdminDashboard extends StatelessWidget {
                         headers: const ['When', 'Donor', 'Outpost', 'Status'],
                         rows: [
                           for (final s in upcoming)
-                            [Text(when(s['pickupAt'])), Text('${s['donorName']}'), Text('${s['outpost'] ?? '—'}'), StatusBadge('${s['status']}')],
+                            [Text(when(s['pickupAt'])), Text('${s['donorName']}'), Text('${s['outpost'] ?? 'â€”'}'), StatusBadge('${s['status']}')],
                         ],
                       ),
               ),

@@ -1,6 +1,6 @@
 const express = require('express');
 const c = require('../controllers/requestController');
-const { authenticate, requireRole, requirePermission } = require('../middleware/auth');
+const { authenticate, requireProfile, requirePermission } = require('../middleware/auth');
 const { validate } = require('../middleware/validate');
 const { upload, handleUpload } = require('../middleware/upload');
 const { idParam } = require('../validators/applicationValidators');
@@ -14,7 +14,7 @@ const staffView = requirePermission('requests.manage', 'inventory.manage', 'deli
 
 const r = express.Router();
 r.use(authenticate());
-r.get('/mine', requireRole('Recipient'), c.mine);
+r.get('/mine', requireProfile('recipient'), c.mine);
 r.get('/stock', staffView, c.stock);
 r.get('/couriers', release, c.couriers);
 // Recipients create their own requests; staff with requests.manage may file one for a recipient.

@@ -1,4 +1,4 @@
-import 'package:flutter_test/flutter_test.dart';
+﻿import 'package:flutter_test/flutter_test.dart';
 import 'package:milklink_mobile/app/mobile_pages.dart';
 import 'package:milklink_mobile/components/local_fetch.dart';
 import 'package:milklink_mobile/components/record_list.dart';
@@ -15,7 +15,10 @@ Map<String, dynamic> userJson(String role) => {
       '_id': 'u1',
       'fullName': 'Ana Santos',
       'username': 'asantos1234',
-      'role': role,
+      // Shorthand: 'Donor'/'Recipient' means a User account with that linked profile.
+      'role': role == 'Donor' || role == 'Recipient' ? 'User' : role,
+      if (role == 'Donor') 'donor': 'd1',
+      if (role == 'Recipient') 'recipient': 'r1',
       'accountStatus': 'Active',
       'permissions': const <String>[],
       'mustChangePassword': false,

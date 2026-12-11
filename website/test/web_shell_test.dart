@@ -1,6 +1,7 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:milklink_shared/milklink_shared.dart';
+import 'package:milklink_website/ui_kit/ui_kit.dart';
 import 'package:milklink_website/portal/web_portal_shell.dart';
 
 AuthController signedIn(String role, [List<String> permissions = const []]) =>
@@ -9,7 +10,10 @@ AuthController signedIn(String role, [List<String> permissions = const []]) =>
         '_id': 'u1',
         'fullName': 'Ana Santos',
         'username': 'asantos1234',
-        'role': role,
+        // Shorthand: 'Donor'/'Recipient' means a User account with that linked profile.
+        'role': role == 'Donor' || role == 'Recipient' ? 'User' : role,
+        if (role == 'Donor') 'donor': 'd1',
+        if (role == 'Recipient') 'recipient': 'r1',
         'accountStatus': 'Active',
         'permissions': permissions,
         'mustChangePassword': false,
@@ -32,7 +36,7 @@ void main() {
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.reset);
         await tester.pumpWidget(MaterialApp(
-          theme: MilkLinkTheme.light(),
+          theme: WebTheme.light(),
           home: WebPortalShell(auth: e.value(), location: '/app/home', child: const Text('page body')),
         ));
         await tester.pump();

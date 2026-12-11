@@ -1,4 +1,4 @@
-import 'dart:convert';
+﻿import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -104,7 +104,7 @@ void main() {
       expect(find.text('Request'), findsOneWidget);
       expect(find.text('RQ-1'), findsOneWidget);
       expect(find.text('Approved'), findsOneWidget);
-      expect(find.text('1–20 of 42'), findsOneWidget);
+      expect(find.text('1â€“20 of 42'), findsOneWidget);
       await tester.tap(find.text('Request'));
       await tester.pumpAndSettle();
       expect(q.sortKey, 'requestNumber');

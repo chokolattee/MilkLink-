@@ -1,5 +1,6 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:milklink_shared/milklink_shared.dart';
+import 'package:milklink_website/ui_kit/ui_kit.dart';
 
 import '../../components/filter_toolbar.dart';
 import '../../components/layout.dart';
@@ -138,7 +139,7 @@ class _RequestsPageState extends State<RequestsPage> {
             TableCol.field('Recipient', 'recipientName', sortKey: 'recipientName', flex: 2),
             TableCol.field('Child', 'childName', sortKey: 'childName', flex: 2),
             TableCol('Type', (r) => Text('${r['requestType']}${r['facility'] != null ? '\n${r['facility']}' : ''}', maxLines: 2, overflow: TextOverflow.ellipsis),
-                sortKey: 'requestType', text: (r) => '${r['requestType']}${r['facility'] != null ? ' · ${r['facility']}' : ''}'),
+                sortKey: 'requestType', text: (r) => '${r['requestType']}${r['facility'] != null ? ' Â· ${r['facility']}' : ''}'),
             TableCol('Request date', (r) => Text(day(r['requestDate'])), sortKey: 'requestDate', text: (r) => day(r['requestDate'])),
             TableCol('Requested', (r) => Text(ml(r['requestedQuantityMl'])), sortKey: 'requestedQuantityMl', numeric: true,
                 text: (r) => ml(r['requestedQuantityMl'])),
@@ -358,7 +359,7 @@ class _RequestMilkPageState extends State<RequestMilkPage> {
           key: _form,
           child: PortalPage(
             title: 'Request Donor Milk',
-            subtitle: 'For ${child['name'] ?? 'your child'} · ${rec['recipientCode']}',
+            subtitle: 'For ${child['name'] ?? 'your child'} Â· ${rec['recipientCode']}',
             children: [
               if (_error != null) ErrorBanner(_error!),
               PanelRow(flex: const [2, 1], minWidth: 360, children: [
@@ -469,7 +470,7 @@ class _RequestMilkPageState extends State<RequestMilkPage> {
                           contentPadding: EdgeInsets.zero,
                           leading: Icon(d.file.mimeType == 'application/pdf' ? Icons.picture_as_pdf_outlined : Icons.image_outlined),
                           title: Text(d.file.filename, overflow: TextOverflow.ellipsis),
-                          subtitle: Text('${documentKinds[d.kind]} · ${(d.file.bytes.length / 1024).ceil()} KB${d.error != null ? ' · ${d.error}' : ''}'),
+                          subtitle: Text('${documentKinds[d.kind]} Â· ${(d.file.bytes.length / 1024).ceil()} KB${d.error != null ? ' Â· ${d.error}' : ''}'),
                           trailing: d.state == 'Uploading'
                               ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
                               : d.state == 'Waiting' && !locked
@@ -498,7 +499,7 @@ class _RequestMilkPageState extends State<RequestMilkPage> {
                       FilledButton.icon(
                         onPressed: _submitting ? null : _submit,
                         icon: const Icon(Icons.send),
-                        label: Text(_submitting ? 'Submitting…' : (locked ? 'Retry failed uploads' : 'Submit request')),
+                        label: Text(_submitting ? 'Submittingâ€¦' : (locked ? 'Retry failed uploads' : 'Submit request')),
                       ),
                       if (locked) ...[
                         const SizedBox(height: 8),
@@ -604,7 +605,7 @@ class _RequestWorkspaceState extends State<RequestWorkspace> {
 
   List<Widget> _actions(Map<String, dynamic> r, Map<String, dynamic>? val, Future<void> Function() reload) {
     final st = '${r['status']}';
-    final owner = _u.role == 'Recipient';
+    final owner = _u.isRecipient;
     final review = _u.can(['requests.manage']);
     final inv = _u.can(['inventory.manage']);
     final release = _u.can(['inventory.manage', 'delivery.manage']);
@@ -659,7 +660,7 @@ class _RequestWorkspaceState extends State<RequestWorkspace> {
       },
       builder: (context, data, reload) {
         final (r, val, stock) = data;
-        final owner = _u.role == 'Recipient';
+        final owner = _u.isRecipient;
         final patient = mapOf(r['patientSnapshot']);
         final assess = mapOf(r['assessmentSnapshot']);
         final disp = mapOf(r['dispensing']);
@@ -670,7 +671,7 @@ class _RequestWorkspaceState extends State<RequestWorkspace> {
         final actions = _actions(r, val, reload);
         return DetailWorkspace(
           title: '${r['requestNumber']}',
-          subtitle: '${r['requestType']} request · ${day(r['requestDate'])} · ${r['childName']}',
+          subtitle: '${r['requestType']} request Â· ${day(r['requestDate'])} Â· ${r['childName']}',
           status: '${r['status']}',
           onBack: () => milkLinkGo(context, owner ? Modules.myRequests.path : Modules.requests.path),
           actions: [OutlinedButton.icon(onPressed: reload, icon: const Icon(Icons.refresh), label: const Text('Refresh'))],
@@ -699,7 +700,7 @@ class _RequestWorkspaceState extends State<RequestWorkspace> {
                   ('Child', '${r['childName']}'),
                   ('Parent / guardian', '${r['recipientName']}'),
                   ('Type', '${r['requestType']}'),
-                  ('Facility and ward', r['facility'] == null ? null : '${r['facility']} · ${r['ward'] ?? ''}'),
+                  ('Facility and ward', r['facility'] == null ? null : '${r['facility']} Â· ${r['ward'] ?? ''}'),
                   ('Age at request', patient['ageDays'] == null ? null : '${patient['ageDays']} days'),
                   ('Weight', patient['weightKg'] == null ? null : '${patient['weightKg']} kg'),
                   if (!owner) ('Diagnosis', patient['diagnosis']?.toString()),
@@ -748,8 +749,8 @@ class _RequestWorkspaceState extends State<RequestWorkspace> {
                       dense: true,
                       contentPadding: EdgeInsets.zero,
                       leading: const Icon(Icons.local_drink_outlined),
-                      title: Text('${mapOf(a['inventory'])['inventoryCode'] ?? ''} · batch ${mapOf(a['batch'])['batchNumber'] ?? '—'}'),
-                      subtitle: Text('${mapOf(a['inventory'])['facility'] ?? ''} / ${mapOf(a['inventory'])['storageUnit'] ?? ''} · '
+                      title: Text('${mapOf(a['inventory'])['inventoryCode'] ?? ''} Â· batch ${mapOf(a['batch'])['batchNumber'] ?? 'â€”'}'),
+                      subtitle: Text('${mapOf(a['inventory'])['facility'] ?? ''} / ${mapOf(a['inventory'])['storageUnit'] ?? ''} Â· '
                           'expires ${day(mapOf(a['inventory'])['expirationDate'])}'),
                       trailing: Text(ml(a['quantityMl'])),
                     ),
@@ -787,7 +788,7 @@ class _RequestWorkspaceState extends State<RequestWorkspace> {
                       dense: true,
                       contentPadding: EdgeInsets.zero,
                       title: Text('${h['from'] == null ? '' : '${requestLabel(h['from'])} to '}${requestLabel(h['to'])}'),
-                      subtitle: Text([when(h['at']), if (h['by'] is Map) '${h['by']['fullName']}', if (h['note'] != null) '${h['note']}'].join(' · ')),
+                      subtitle: Text([when(h['at']), if (h['by'] is Map) '${h['by']['fullName']}', if (h['note'] != null) '${h['note']}'].join(' Â· ')),
                     ),
                 ]),
               ),
@@ -830,7 +831,7 @@ class _ApproveDialogState extends State<_ApproveDialog> {
         child: Form(
           key: _form,
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('Requested: ${formatMl(widget.request['requestedQuantityMl'])}${assessed == null ? '' : ' · Assessed: ${formatMl(assessed)}'}'),
+            Text('Requested: ${formatMl(widget.request['requestedQuantityMl'])}${assessed == null ? '' : ' Â· Assessed: ${formatMl(assessed)}'}'),
             const SizedBox(height: 12),
             TextFormField(
               controller: _qty,

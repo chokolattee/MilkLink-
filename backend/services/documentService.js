@@ -4,7 +4,7 @@ const mongoose = require('mongoose');
 const { Donor, Recipient } = require('../models');
 const ApiError = require('../utils/ApiError');
 const { categories } = require('../config/fileCategories');
-const { isAdmin, hasPermission } = require('../utils/permissions');
+const { isAdmin, hasPermission, PROFILE_CHECKS } = require('../utils/permissions');
 const fileService = require('./fileService');
 const fileAccess = require('./fileAccessService');
 const audit = require('./auditService');
@@ -32,7 +32,8 @@ async function uploadDocument(req, { category, relatedId }, file) {
 
   const rule = PROFILE_RULES[category];
   // Owners may omit relatedId: their own linked profile is used.
-  const isOwnerRole = req.user.role === rule.ownerRole;
+  // Ownership comes from the linked profile, not the role name.
+  const isOwnerRole = PROFILE_CHECKS[rule.ownerLink](req.user);
   const targetId = relatedId || (isOwnerRole ? req.user[rule.ownerLink] : null);
   if (!targetId || !mongoose.isValidObjectId(targetId)) throw ApiError.badRequest('relatedId is required');
 

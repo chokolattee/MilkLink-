@@ -2,15 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../api/api_client.dart';
-import '../assets.dart';
 import '../auth/auth_controller.dart';
 import '../auth/token_store.dart';
-import '../theme/milklink_theme.dart';
-import '../forms/donor_application_screen.dart';
-import '../forms/recipient_application_screen.dart';
-import '../ui/screens/activation_screen.dart';
-import '../ui/screens/login_screen.dart';
-import '../ui/widgets.dart';
 import '../rules/modules.dart';
 import '../offline/offline_queue.dart';
 import '../realtime/notification_center.dart';
@@ -57,18 +50,18 @@ String? authRedirect(AuthController auth, String location) {
       if (location.startsWith('/app/accounts') && !user.can(['donors.manage', 'recipients.manage'])) return '/app/home';
       if (location.startsWith('/app/applications/donor') && !user.can(['donors.manage'])) return '/app/home';
       if (location.startsWith('/app/applications/recipient') && !user.can(['recipients.manage'])) return '/app/home';
-      if (location.startsWith('/app/my-application') && user.role != 'Donor' && user.role != 'Recipient') return '/app/home';
-      if (location.startsWith('/app/my-donations') && user.role != 'Donor') return '/app/home';
+      if (location.startsWith('/app/my-application') && !user.isDonor && !user.isRecipient) return '/app/home';
+      if (location.startsWith('/app/my-donations') && !user.isDonor) return '/app/home';
       if (location.startsWith('/app/schedules') && !user.can(['collection.manage'])) return '/app/home';
       if (location.startsWith('/app/collections') && !user.can(['collection.manage'])) return '/app/home';
       if (location.startsWith('/app/donations') && !user.can(donationViewPermissions)) return '/app/home';
-      if (location.startsWith('/app/content') && !user.isAdmin) return '/app/home';
+      if (location.startsWith('/app/content') && !user.can(['content.manage'])) return '/app/home';
       if (location.startsWith('/app/site-settings') && !user.isAdmin) return '/app/home';
       if (location.startsWith('/app/reports') && !user.can(reportViewPermissions)) return '/app/home';
-      if (location.startsWith('/app/my-requests') && user.role != 'Recipient') return '/app/home';
+      if (location.startsWith('/app/my-requests') && !user.isRecipient) return '/app/home';
       // Recipients may open their own request detail; the backend checks ownership.
       if (location == '/app/requests' && !user.can(requestViewPermissions)) return '/app/home';
-      if (location.startsWith('/app/requests/') && user.role != 'Recipient' && !user.can(requestViewPermissions)) return '/app/home';
+      if (location.startsWith('/app/requests/') && !user.isRecipient && !user.can(requestViewPermissions)) return '/app/home';
       if (location == '/app/batches/new' && !user.can(['pasteurization.manage'])) return '/app/home';
       if (location.startsWith('/app/batches') && !user.can(batchViewPermissions)) return '/app/home';
       // Check storage-units before storage: both share the prefix.
@@ -149,8 +142,35 @@ class PageParams {
 /// `/app/my-requests/history`) before `:id` patterns.
 typedef PlatformPages = Map<String, Widget Function(BuildContext context, AuthController auth, PageParams params)>;
 
+typedef EntryPageBuilder = Widget Function(BuildContext context, AuthController auth);
+
+/// The pages outside the signed-in portal. Every app draws its own: shared
+/// holds routing and access rules only, never screens.
+class EntryPages {
+  const EntryPages({
+    required this.splash,
+    required this.notFound,
+    required this.login,
+    required this.activation,
+    required this.applyDonor,
+    required this.applyRecipient,
+  });
+
+  final WidgetBuilder splash;
+
+  /// A link to a page this platform does not have (for example an old notification).
+  final WidgetBuilder notFound;
+  final EntryPageBuilder login;
+  final EntryPageBuilder activation;
+
+  /// Public application forms. [onExit] returns to the landing or login page.
+  final Widget Function(BuildContext context, ApiClient api, VoidCallback onExit) applyDonor;
+  final Widget Function(BuildContext context, ApiClient api, VoidCallback onExit) applyRecipient;
+}
+
 GoRouter buildRouter(
   AuthController auth, {
+  required EntryPages entryPages,
   Widget Function(BuildContext context)? publicLanding,
   Widget Function(BuildContext context, AuthController auth)? publicLandingWithAuth,
   PortalShellBuilder? shellBuilder,
@@ -171,15 +191,15 @@ GoRouter buildRouter(
       return target;
     },
     routes: [
-      GoRoute(path: '/splash', builder: (_, __) => const _Splash()),
-      GoRoute(path: '/', builder: (context, _) => publicLandingWithAuth?.call(context, auth) ?? publicLanding?.call(context) ?? const _Splash()),
-      GoRoute(path: '/login', builder: (_, __) => LoginScreen(auth: auth)),
-      GoRoute(path: '/activate', builder: (_, __) => ActivationScreen(auth: auth)),
-      GoRoute(path: '/apply/donor', builder: (context, _) => DonorApplicationScreen(api: auth.api, onExit: () => milkLinkGo(context, '/'))),
+      GoRoute(path: '/splash', builder: (context, _) => entryPages.splash(context)),
       GoRoute(
-        path: '/apply/recipient',
-        builder: (context, _) => RecipientApplicationScreen(api: auth.api, onExit: () => milkLinkGo(context, '/')),
+        path: '/',
+        builder: (context, _) => publicLandingWithAuth?.call(context, auth) ?? publicLanding?.call(context) ?? entryPages.splash(context),
       ),
+      GoRoute(path: '/login', builder: (context, _) => entryPages.login(context, auth)),
+      GoRoute(path: '/activate', builder: (context, _) => entryPages.activation(context, auth)),
+      GoRoute(path: '/apply/donor', builder: (context, _) => entryPages.applyDonor(context, auth.api, () => milkLinkGo(context, '/'))),
+      GoRoute(path: '/apply/recipient', builder: (context, _) => entryPages.applyRecipient(context, auth.api, () => milkLinkGo(context, '/'))),
       ShellRoute(
         builder: (context, state, child) => shellBuilder?.call(context, auth, state.matchedLocation, child) ?? Scaffold(body: child),
         routes: [
@@ -196,26 +216,8 @@ GoRouter buildRouter(
     ],
     // A link to a page this platform does not have (for example an old
     // notification) lands here instead of a blank screen.
-    errorBuilder: (context, state) => const _NotFound(),
+    errorBuilder: (context, state) => entryPages.notFound(context),
   );
-}
-
-class _NotFound extends StatelessWidget {
-  const _NotFound();
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      body: SafeArea(
-        child: Center(
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            const EmptyState('This page is not available here.', icon: Icons.link_off),
-            TextButton(onPressed: () => milkLinkGo(context, '/app/home'), child: const Text('Go to home')),
-          ]),
-        ),
-      ),
-    );
-  }
 }
 
 /// The complete MilkLink app, shared by the mobile and website entry points.
@@ -224,6 +226,8 @@ class MilkLinkApp extends StatefulWidget {
     super.key,
     required this.apiBaseUrl,
     required this.title,
+    required this.theme,
+    required this.entryPages,
     this.publicLanding,
     this.publicLandingWithAuth,
     this.tokenStore,
@@ -234,8 +238,14 @@ class MilkLinkApp extends StatefulWidget {
 
   final PlatformPages platformPages;
 
-  /// The platform's own portal frame. Without one, the legacy shared shell is used.
+  /// The platform's own portal frame.
   final PortalShellBuilder? shellBuilder;
+
+  /// The platform's own theme (component styling); brand colours and type come from shared.
+  final ThemeData theme;
+
+  /// The platform's own splash, login, activation, not-found and application pages.
+  final EntryPages entryPages;
 
   final String apiBaseUrl;
   final String title;
@@ -266,6 +276,7 @@ class _MilkLinkAppState extends State<MilkLinkApp> {
     _auth.addListener(_onAuthChanged);
     _router = buildRouter(
       _auth,
+      entryPages: widget.entryPages,
       publicLanding: widget.publicLanding,
       publicLandingWithAuth: widget.publicLandingWithAuth,
       shellBuilder: widget.shellBuilder,
@@ -304,25 +315,8 @@ class _MilkLinkAppState extends State<MilkLinkApp> {
     return MaterialApp.router(
       title: widget.title,
       debugShowCheckedModeBanner: false,
-      theme: MilkLinkTheme.light(),
+      theme: widget.theme,
       routerConfig: _router,
-    );
-  }
-}
-
-class _Splash extends StatelessWidget {
-  const _Splash();
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      body: Center(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          MilkLinkAssets.logo(height: 110),
-          const SizedBox(height: 24),
-          const CircularProgressIndicator(),
-        ]),
-      ),
     );
   }
 }

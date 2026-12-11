@@ -1,4 +1,4 @@
-import 'package:milklink_shared/milklink_shared.dart';
+﻿import 'package:milklink_shared/milklink_shared.dart';
 
 /// One labelled group in the website sidebar.
 class NavGroup {

@@ -1,5 +1,6 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:milklink_shared/milklink_shared.dart';
+import 'package:milklink_website/ui_kit/ui_kit.dart';
 
 import '../../components/filter_toolbar.dart';
 import '../../components/layout.dart';
@@ -106,7 +107,7 @@ class _MySchedulePageState extends State<MySchedulePage> {
             TableCol.field('Reference', 'scheduleCode', sortKey: 'scheduleCode'),
             TableCol('Pickup', (r) => Text(when(r['pickupAt'])), sortKey: 'pickupAt', text: (r) => when(r['pickupAt'])),
             TableCol.field('Address', 'pickupAddress', flex: 2),
-            TableCol('Collector', (r) => Text('${mapOf(r['assignedPersonnel'])['fullName'] ?? '—'}'),
+            TableCol('Collector', (r) => Text('${mapOf(r['assignedPersonnel'])['fullName'] ?? 'â€”'}'),
                 text: (r) => '${mapOf(r['assignedPersonnel'])['fullName'] ?? ''}'),
             TableCol.status('Status', 'status', sortKey: 'status'),
           ],

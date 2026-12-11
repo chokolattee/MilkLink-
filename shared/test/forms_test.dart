@@ -53,9 +53,26 @@ void main() {
         'Are you currently residing in Pasig City?\nKasalukuyan ka bang naninirahan sa Lungsod ng Pasig?');
   });
 
-  test('blank signature pad counts as empty', () {
-    final pad = SignatureController();
-    expect(pad.isEmpty, isTrue);
+  test('"None of the above" replaces other choices and vice versa', () {
+    final reasons = loadContract('donor')
+        .sections
+        .expand((s) => s.questions)
+        .firstWhere((q) => q.type == 'multiSelect' && q.exclusiveOption != null, orElse: () => throw StateError('none'));
+    final other = reasons.options.firstWhere((o) => o.value != reasons.exclusiveOption).value;
+    expect(toggleMultiSelect(reasons, [other], reasons.exclusiveOption!, true), [reasons.exclusiveOption]);
+    expect(toggleMultiSelect(reasons, [reasons.exclusiveOption!], other, true), [other]);
+    expect(toggleMultiSelect(reasons, [other], other, false), isEmpty);
+  });
+
+  test('printed name needs two words', () {
+    expect(printedNameValidator('Ana', Lang.en), isNotNull);
+    expect(printedNameValidator('Ana Santos', Lang.en), isNull);
+  });
+
+  test('donor draft builds nothing until signed', () {
+    final draft = DonorApplicationDraft();
+    expect(draft.build(loadContract('donor')), isNull);
+    draft.dispose();
   });
 
   test('idempotency keys are UUID v4', () {
