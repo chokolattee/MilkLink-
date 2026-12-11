@@ -143,7 +143,9 @@ class _ApplicationDetailMobileState extends State<ApplicationDetailMobile> {
           if (_donor && !_owner && donor.isNotEmpty)
             SectionCard(
               title: 'Donor record',
-              trailing: _canReview && donor['verificationStatus'] == 'Verified'
+              // Eligibility is set automatically once approved and screening passed;
+              // the manual control stays only for overrides (Deferred / Ineligible).
+              trailing: _canReview && donor['verificationStatus'] == 'Verified' && donor['eligibilityStatus'] != 'Eligible'
                   ? TextButton(onPressed: _busy ? null : () => _eligibility('${donor['_id']}', reload), child: const Text('Set eligibility'))
                   : null,
               child: FactList([

@@ -139,6 +139,11 @@ class _StaffManagementPageState extends State<StaffManagementPage> {
 
 // ============================================================ outposts
 
+String _hours(Map<String, dynamic> r) =>
+    [((r['operatingDays'] as List?) ?? const []).join(', '), r['operatingHours'] ?? ''].where((x) => '$x'.isNotEmpty).join(' ');
+
+const _weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
 class OutpostsPage extends StatefulWidget {
   const OutpostsPage({super.key, required this.auth});
   final AuthController auth;
@@ -162,8 +167,24 @@ class _OutpostsPageState extends State<OutpostsPage> {
     super.dispose();
   }
 
+  Future<void> _loadSamples() async {
+    final ok = await showDecisionDialog(context,
+        title: 'Add sample collection posts?',
+        message: 'Adds six demo posts across Pasig City, labelled "Sample". Their addresses are not verified and they have no contact numbers. '
+            'Edit them with verified details, or deactivate them, before real use. Posts that already exist are skipped.',
+        confirm: 'Add samples');
+    if (ok == null) return;
+    try {
+      final r = mapOf((await widget.auth.api.post('/outposts/samples')).data);
+      if (mounted) showSnack(context, 'Added ${r['added'] ?? 0} sample post(s); ${r['skipped'] ?? 0} already existed.');
+      await _q.refresh();
+    } catch (e) {
+      if (mounted) showSnack(context, errorText(e));
+    }
+  }
+
   Future<void> _edit([RecordRow? r]) async {
-    final body = await showDialog<Map<String, dynamic>>(context: context, builder: (_) => _OutpostDialog(initial: r));
+    final body = await showDialog<Map<String, dynamic>>(context: context, builder: (_) => _OutpostDialog(initial: r, api: widget.auth.api));
     if (body == null) return;
     try {
       if (r == null) {
@@ -199,9 +220,13 @@ class _OutpostsPageState extends State<OutpostsPage> {
     return PortalPage(
       title: 'Outposts',
       subtitle: 'Milk collection outposts. Totals come from recorded donations and open schedules.',
-      actions: [FilledButton.icon(onPressed: () => _edit(), icon: const Icon(Icons.add_location_alt_outlined), label: const Text('Add outpost'))],
+      actions: [
+        OutlinedButton.icon(onPressed: _loadSamples, icon: const Icon(Icons.playlist_add), label: const Text('Add sample posts')),
+        FilledButton.icon(onPressed: () => _edit(), icon: const Icon(Icons.add_location_alt_outlined), label: const Text('Add outpost')),
+      ],
       children: [
-        const InfoBanner('Outposts are deactivated, never deleted. An outpost that already has schedules or donations keeps its name.'),
+        const InfoBanner('Outposts are deactivated, never deleted. An outpost that already has schedules or donations keeps its name. '
+            'Active outposts appear as collection posts in the donor drop-off form; "Sample" posts are labelled as unverified there.'),
         FilterToolbar(
           query: _q,
           searchHint: 'Name, address or contact person',
@@ -213,16 +238,25 @@ class _OutpostsPageState extends State<OutpostsPage> {
           onRowTap: _edit,
           columns: [
             TableCol.field('Name', 'name', sortKey: 'name', flex: 2),
+            TableCol.field('Barangay', 'barangay', sortKey: 'barangay'),
             TableCol.field('Address', 'address', flex: 3),
-            TableCol('Contact', (r) => Text([r['contactPerson'], r['contactNumber']].where((x) => x != null && '$x'.isNotEmpty).join(' Â· ')),
-                flex: 2, text: (r) => [r['contactPerson'], r['contactNumber']].where((x) => x != null).join(' Â· ')),
+            TableCol('Hours', (r) => Text(_hours(r), overflow: TextOverflow.ellipsis, maxLines: 2), flex: 2, text: _hours),
+            TableCol('Contact', (r) => Text([r['contactPerson'], r['contactNumber']].where((x) => x != null && '$x'.isNotEmpty).join(' · ')),
+                flex: 2, text: (r) => [r['contactPerson'], r['contactNumber']].where((x) => x != null).join(' · ')),
             TableCol('Donations', (r) => Text('${mapOf(r['stats'])['donations'] ?? 0}'), sortKey: 'stats.donations', numeric: true,
                 text: (r) => '${mapOf(r['stats'])['donations'] ?? 0}'),
             TableCol('Volume', (r) => Text(ml(mapOf(r['stats'])['volumeMl'] ?? 0)), sortKey: 'stats.volumeMl', numeric: true,
                 text: (r) => ml(mapOf(r['stats'])['volumeMl'] ?? 0)),
             TableCol('Open schedules', (r) => Text('${mapOf(r['stats'])['openSchedules'] ?? 0}'), numeric: true,
                 text: (r) => '${mapOf(r['stats'])['openSchedules'] ?? 0}'),
-            TableCol('Status', (r) => StatusBadge(r['active'] == true ? 'Active' : 'Inactive'), text: (r) => r['active'] == true ? 'Active' : 'Inactive'),
+            TableCol(
+              'Status',
+              (r) => Wrap(spacing: 4, runSpacing: 4, children: [
+                StatusBadge(r['active'] == true ? 'Active' : 'Inactive'),
+                if (r['isSample'] == true) const StatusBadge('Sample'),
+              ]),
+              text: (r) => [r['active'] == true ? 'Active' : 'Inactive', if (r['isSample'] == true) 'Sample'].join(', '),
+            ),
           ],
           rowActions: [
             RowAction('Edit', Icons.edit_outlined, _edit),
@@ -236,8 +270,9 @@ class _OutpostsPageState extends State<OutpostsPage> {
 }
 
 class _OutpostDialog extends StatefulWidget {
-  const _OutpostDialog({this.initial});
+  const _OutpostDialog({this.initial, required this.api});
   final Map<String, dynamic>? initial;
+  final ApiClient api;
 
   @override
   State<_OutpostDialog> createState() => _OutpostDialogState();
@@ -246,8 +281,23 @@ class _OutpostDialog extends StatefulWidget {
 class _OutpostDialogState extends State<_OutpostDialog> {
   final _form = GlobalKey<FormState>();
   late final Map<String, TextEditingController> _c = {
-    for (final k in const ['name', 'address', 'contactPerson', 'contactNumber', 'notes']) k: TextEditingController(text: '${widget.initial?[k] ?? ''}'),
+    for (final k in const ['name', 'barangay', 'address', 'contactPerson', 'contactNumber', 'operatingHours', 'notes'])
+      k: TextEditingController(text: '${widget.initial?[k] ?? ''}'),
   };
+  late final Set<String> _days = {for (final d in (widget.initial?['operatingDays'] as List?) ?? const []) '$d'};
+  late final Set<String> _personnel = {
+    for (final p in (widget.initial?['assignedPersonnel'] as List?) ?? const []) p is Map ? '${p['_id']}' : '$p',
+  };
+  late bool _sample = widget.initial?['isSample'] == true;
+  List<Map<String, dynamic>> _staff = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    widget.api.get('/schedules/personnel').then((r) {
+      if (mounted) setState(() => _staff = asMaps(r.data));
+    }).catchError((Object _) {});
+  }
 
   @override
   void dispose() {
@@ -276,10 +326,54 @@ class _OutpostDialogState extends State<_OutpostDialog> {
               ),
               span: 2,
             ),
-            FormSpan(TextFormField(controller: _c['address'], maxLength: 300, decoration: const InputDecoration(labelText: 'Address')), span: 2),
+            FormSpan(TextFormField(controller: _c['barangay'], maxLength: 100, decoration: const InputDecoration(labelText: 'Barangay'))),
+            FormSpan(TextFormField(controller: _c['operatingHours'], maxLength: 60, decoration: const InputDecoration(labelText: 'Operating hours (e.g. 8:00 AM - 12:00 PM)'))),
+            FormSpan(TextFormField(controller: _c['address'], maxLength: 300, decoration: const InputDecoration(labelText: 'Complete address')), span: 2),
+            FormSpan(
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                const Text('Operating days'),
+                const SizedBox(height: 6),
+                Wrap(spacing: 6, runSpacing: 6, children: [
+                  for (final d in _weekdays)
+                    FilterChip(
+                      label: Text(d),
+                      selected: _days.contains(d),
+                      onSelected: (v) => setState(() => v ? _days.add(d) : _days.remove(d)),
+                    ),
+                ]),
+              ]),
+              span: 2,
+            ),
             FormSpan(TextFormField(controller: _c['contactPerson'], maxLength: 150, decoration: const InputDecoration(labelText: 'Contact person'))),
             FormSpan(TextFormField(controller: _c['contactNumber'], maxLength: 20, decoration: const InputDecoration(labelText: 'Contact number'))),
+            if (_staff.isNotEmpty)
+              FormSpan(
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  const Text('Assigned collection personnel'),
+                  const SizedBox(height: 6),
+                  Wrap(spacing: 6, runSpacing: 6, children: [
+                    for (final p in _staff)
+                      FilterChip(
+                        label: Text('${p['fullName']}'),
+                        selected: _personnel.contains('${p['_id']}'),
+                        onSelected: (v) => setState(() => v ? _personnel.add('${p['_id']}') : _personnel.remove('${p['_id']}')),
+                      ),
+                  ]),
+                ]),
+                span: 2,
+              ),
             FormSpan(TextFormField(controller: _c['notes'], maxLength: 500, decoration: const InputDecoration(labelText: 'Notes')), span: 2),
+            FormSpan(
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                controlAffinity: ListTileControlAffinity.leading,
+                value: _sample,
+                onChanged: (v) => setState(() => _sample = v ?? false),
+                title: const Text('Sample record (not verified)'),
+                subtitle: const Text('Donors see this post labelled as a sample. Clear it once the address and contact are verified.'),
+              ),
+              span: 2,
+            ),
           ]),
         ),
       ),
@@ -288,7 +382,12 @@ class _OutpostDialogState extends State<_OutpostDialog> {
         FilledButton(
           onPressed: () {
             if (!_form.currentState!.validate()) return;
-            Navigator.pop(context, {for (final e in _c.entries) e.key: e.value.text.trim()});
+            Navigator.pop(context, {
+              for (final e in _c.entries) e.key: e.value.text.trim(),
+              'operatingDays': [for (final d in _weekdays) if (_days.contains(d)) d],
+              'assignedPersonnel': _personnel.toList(),
+              'isSample': _sample,
+            });
           },
           child: const Text('Save'),
         ),

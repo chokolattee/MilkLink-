@@ -12,7 +12,7 @@ String _guardianName(Map<String, dynamic> g) => [g['firstName'], g['middleName']
 
 String _age(dynamic dob) {
   final d = parseDate(dob);
-  if (d == null) return 'â€”';
+  if (d == null) return '—';
   final days = DateTime.now().difference(d).inDays;
   if (days < 60) return '$days days';
   final months = (days / 30.44).floor();
@@ -56,7 +56,7 @@ Widget _assessmentPanel(BuildContext context, Map<String, dynamic> rec, {Widget?
             dense: true,
             contentPadding: EdgeInsets.zero,
             title: Text(ml(h['assessedQuantityMl'])),
-            subtitle: Text('${day(h['periodStart'])} to ${day(h['periodEnd'])}${h['notes'] != null ? ' Â· ${h['notes']}' : ''}'),
+            subtitle: Text('${day(h['periodStart'])} to ${day(h['periodEnd'])}${h['notes'] != null ? ' · ${h['notes']}' : ''}'),
           ),
       ],
     ]),
@@ -73,11 +73,44 @@ class ChildInfoPage extends StatelessWidget {
   Widget build(BuildContext context) {
     return AsyncBody<Map<String, dynamic>>(
       load: () async => mapOf((await auth.api.get('/recipients/me')).data),
-      builder: (context, rec, _) => PortalPage(
-        title: 'Child Information',
-        subtitle: 'As recorded from your signed application. Contact the Human Milk Bank to correct it.',
-        children: [Panel(title: '${mapOf(rec['child'])['name'] ?? 'Child'}', child: FieldList(_childFields(mapOf(rec['child']))))],
-      ),
+      builder: (context, rec, _) {
+        final c = mapOf(rec['child']);
+        return PortalPage(
+          title: 'Child Information',
+          subtitle: 'As recorded from your signed application. Contact the Human Milk Bank to correct it.',
+          children: [
+            MemberGrid(minWidth: 220, maxColumns: 4, children: [
+              _SummaryTile(icon: Icons.child_care, label: 'Age today', value: _age(c['dateOfBirth'])),
+              _SummaryTile(icon: Icons.cake_outlined, label: 'Date of birth', value: day(c['dateOfBirth'])),
+              _SummaryTile(icon: Icons.monitor_weight_outlined, label: 'Birth weight', value: c['birthWeightKg'] == null ? '—' : '${c['birthWeightKg']} kg'),
+              _SummaryTile(icon: Icons.schedule, label: 'Gestation at birth', value: c['gestationWeeks'] == null ? '—' : '${c['gestationWeeks']} weeks'),
+            ]),
+            gap,
+            Panel(title: '${c['name'] ?? 'Child'}', child: FieldList(_childFields(c))),
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// One headline figure on a recipient page: round icon, value, label.
+class _SummaryTile extends StatelessWidget {
+  const _SummaryTile({required this.icon, required this.label, required this.value});
+  final IconData icon;
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return MemberCard(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        CircleAvatar(radius: 22, backgroundColor: MilkLinkColors.primary.withValues(alpha: 0.12), child: Icon(icon, color: MilkLinkColors.primary)),
+        const SizedBox(height: 12),
+        Text(value, style: theme.textTheme.titleLarge?.copyWith(color: MilkLinkColors.heading, fontWeight: FontWeight.w700)),
+        Text(label, style: theme.textTheme.bodySmall),
+      ]),
     );
   }
 }
@@ -93,7 +126,17 @@ class AssessmentPage extends StatelessWidget {
       builder: (context, rec, _) => PortalPage(
         title: 'Assessment',
         subtitle: 'The assessed quantity limits how much milk can be approved for each request.',
-        children: [_assessmentPanel(context, rec)],
+        children: [
+          if (mapOf(rec['assessment']).isNotEmpty) ...[
+            MemberGrid(minWidth: 240, children: [
+              _SummaryTile(icon: Icons.local_drink_outlined, label: 'Assessed quantity', value: ml(mapOf(rec['assessment'])['assessedQuantityMl'])),
+              _SummaryTile(icon: Icons.event_available_outlined, label: 'Valid from', value: day(mapOf(rec['assessment'])['periodStart'])),
+              _SummaryTile(icon: Icons.event_busy_outlined, label: 'Valid until', value: day(mapOf(rec['assessment'])['periodEnd'])),
+            ]),
+            gap,
+          ],
+          _assessmentPanel(context, rec),
+        ],
       ),
     );
   }

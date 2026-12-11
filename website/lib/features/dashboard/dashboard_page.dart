@@ -4,6 +4,7 @@ import 'package:milklink_website/ui_kit/ui_kit.dart';
 
 import '../../components/layout.dart';
 import '../../components/records.dart';
+import '../member/member_home.dart';
 
 /// Website dashboard. One page per portal, all built from real records:
 /// `GET /dashboard` plus the user's own lists where the dashboard needs rows.
@@ -14,10 +15,11 @@ class DashboardPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     switch (portalOf(auth.user!)) {
+      // Donors and recipients get website-style home pages.
       case Portal.donor:
-        return _DonorDashboard(auth: auth);
+        return MemberDonorHome(auth: auth);
       case Portal.recipient:
-        return _RecipientDashboard(auth: auth);
+        return MemberRecipientHome(auth: auth);
       case Portal.admin:
         return _AdminDashboard(auth: auth);
       case Portal.staff:
@@ -28,14 +30,6 @@ class DashboardPage extends StatelessWidget {
 }
 
 void _go(BuildContext context, String path) => milkLinkGo(context, path);
-
-Future<List<Map<String, dynamic>>> _optional(Future<ApiResult> call) async {
-  try {
-    return asMaps((await call).data);
-  } catch (_) {
-    return const []; // a side list never blocks the dashboard
-  }
-}
 
 String _greeting() {
   final h = DateTime.now().hour;
@@ -81,32 +75,6 @@ class _NewsPanel extends StatelessWidget {
   }
 }
 
-class _NotificationsPanel extends StatelessWidget {
-  const _NotificationsPanel(this.items);
-  final List<Map<String, dynamic>> items;
-
-  @override
-  Widget build(BuildContext context) {
-    return Panel(
-      title: 'Recent notifications',
-      trailing: TextButton(onPressed: () => _go(context, Modules.notifications.path), child: const Text('View all')),
-      child: items.isEmpty
-          ? const Text('No notifications.')
-          : Column(children: [
-              for (final n in items)
-                ListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  leading: Icon(n['readAt'] == null ? Icons.circle : Icons.circle_outlined, size: 12, color: MilkLinkColors.primary),
-                  title: Text('${n['title'] ?? ''}', style: n['readAt'] == null ? const TextStyle(fontWeight: FontWeight.w600) : null),
-                  subtitle: Text('${n['body'] ?? ''}\n${when(n['createdAt'])}', maxLines: 3, overflow: TextOverflow.ellipsis),
-                  isThreeLine: true,
-                ),
-            ]),
-    );
-  }
-}
-
 class _MiniTable extends StatelessWidget {
   const _MiniTable({required this.headers, required this.rows, this.numeric = const {}});
   final List<String> headers;
@@ -131,227 +99,6 @@ class _MiniTable extends StatelessWidget {
           child: Row(children: [for (var i = 0; i < row.length; i++) cell(i, row[i])]),
         ),
     ]);
-  }
-}
-
-// ---------------------------------------------------------------- donor
-
-class _DonorDashboard extends StatelessWidget {
-  const _DonorDashboard({required this.auth});
-  final AuthController auth;
-
-  @override
-  Widget build(BuildContext context) {
-    final api = auth.api;
-    return AsyncBody<List<dynamic>>(
-      load: () => Future.wait([
-        api.get('/dashboard').then((r) => mapOf(r.data)),
-        _optional(api.get('/donations/mine')),
-        _optional(api.get('/notifications', query: {'limit': '5'})),
-        _optional(api.get('/donor-applications/mine')),
-      ]),
-      builder: (context, data, reload) {
-        final d = data[0] as Map<String, dynamic>;
-        final donations = data[1] as List<Map<String, dynamic>>;
-        final notes = data[2] as List<Map<String, dynamic>>;
-        final apps = data[3] as List<Map<String, dynamic>>;
-        final donor = mapOf(d['donor']);
-        final totals = mapOf(d['donations']);
-        final app = apps.isEmpty ? null : apps.first;
-        final upcoming = asMaps(d['upcomingPickups']);
-        return PortalPage(
-          title: '${_greeting()}, ${auth.user!.fullName}',
-          subtitle: donor.isEmpty ? 'Donor portal' : 'Donor portal Â· ${donor['donorCode']}',
-          actions: [OutlinedButton.icon(onPressed: reload, icon: const Icon(Icons.refresh), label: const Text('Refresh'))],
-          children: [
-            if (donor.isEmpty) const InfoBanner('No donor record is linked to this account yet. Contact the Human Milk Bank.'),
-            KpiGrid(cards: [
-              KpiCard(label: 'Application', value: app == null ? 'â€”' : statusLabel('${app['status']}'), icon: Icons.description_outlined,
-                  tone: app == null ? StatusTone.neutral : statusTone('${app['status']}'), onTap: () => _go(context, Modules.myApplication.path)),
-              KpiCard(label: 'Eligibility', value: statusLabel('${donor['eligibilityStatus'] ?? 'â€”'}'), icon: Icons.verified_outlined,
-                  tone: statusTone('${donor['eligibilityStatus']}'), onTap: () => _go(context, Modules.screening.path)),
-              KpiCard(label: 'Total donated', value: ml(totals['volumeMl'] ?? 0), icon: Icons.water_drop_outlined,
-                  caption: '${totals['count'] ?? 0} donations', onTap: () => _go(context, Modules.donationHistory.path)),
-              KpiCard(label: 'Last collection', value: day(totals['lastCollectionDate']), icon: Icons.event_available_outlined),
-            ]),
-            gap,
-            PanelRow(children: [
-              Panel(
-                title: 'Application and screening',
-                trailing: TextButton(onPressed: () => _go(context, Modules.screening.path), child: const Text('Details')),
-                child: FieldList([
-                  ('Reference number', app?['referenceNumber']?.toString()),
-                  ('Application status', app == null ? null : statusLabel('${app['status']}')),
-                  ('Verification', donor['verificationStatus']?.toString()),
-                  ('Eligibility', donor['eligibilityStatus'] == null ? null : statusLabel('${donor['eligibilityStatus']}')),
-                  ('Screening results recorded', app == null ? null : '${asMaps(app['screeningResults']).length}'),
-                  ('Submitted', app == null ? null : day(app['submittedAt'])),
-                ], minColumnWidth: 200),
-              ),
-              Panel(
-                title: 'Upcoming donation schedule',
-                trailing: TextButton(onPressed: () => _go(context, Modules.mySchedule.path), child: const Text('Schedule')),
-                child: upcoming.isEmpty
-                    ? const Text('No upcoming pickup is scheduled.')
-                    : Column(children: [
-                        for (final s in upcoming)
-                          ListTile(
-                            dense: true,
-                            contentPadding: EdgeInsets.zero,
-                            leading: const Icon(Icons.local_shipping_outlined),
-                            title: Text(when(s['pickupAt'])),
-                            subtitle: Text('${s['scheduleCode']}'),
-                            trailing: StatusBadge('${s['status']}'),
-                          ),
-                      ]),
-              ),
-            ]),
-            gap,
-            Panel(
-              title: 'Recent donations',
-              trailing: TextButton(onPressed: () => _go(context, Modules.donationHistory.path), child: const Text('Full history')),
-              child: donations.isEmpty
-                  ? const Text('No donations recorded yet.')
-                  : _MiniTable(
-                      headers: const ['Reference', 'Collection date', 'Bags', 'Volume', 'Collection', 'Screening'],
-                      numeric: const {2, 3},
-                      rows: [
-                        for (final x in donations.take(5))
-                          [
-                            Text('${x['donationCode']}'),
-                            Text(day(x['collectionDate'])),
-                            Text('${x['bagCount'] ?? 0}'),
-                            Text(ml(x['totalVolumeMl'])),
-                            StatusBadge('${x['collectionStatus']}'),
-                            StatusBadge('${x['screeningStatus']}'),
-                          ],
-                      ],
-                    ),
-            ),
-            gap,
-            PanelRow(children: [_NewsPanel(mapOf(d['news'])), _NotificationsPanel(notes)]),
-          ],
-        );
-      },
-    );
-  }
-}
-
-// ---------------------------------------------------------------- recipient
-
-class _RecipientDashboard extends StatelessWidget {
-  const _RecipientDashboard({required this.auth});
-  final AuthController auth;
-
-  @override
-  Widget build(BuildContext context) {
-    final api = auth.api;
-    return AsyncBody<List<dynamic>>(
-      load: () => Future.wait([
-        api.get('/dashboard').then((r) => mapOf(r.data)),
-        api.get('/recipients/me').then((r) => mapOf(r.data)).catchError((_) => <String, dynamic>{}),
-        _optional(api.get('/requests/mine')),
-        _optional(api.get('/notifications', query: {'limit': '5'})),
-      ]),
-      builder: (context, data, reload) {
-        final d = data[0] as Map<String, dynamic>;
-        final rec = data[1] as Map<String, dynamic>;
-        final requests = data[2] as List<Map<String, dynamic>>;
-        final notes = data[3] as List<Map<String, dynamic>>;
-        final g = mapOf(rec['guardian']);
-        final child = mapOf(rec['child']);
-        final a = mapOf(rec['assessment']);
-        final active = requests.where((r) => !closedRequestStatuses.contains(r['status'])).firstOrNull;
-        return PortalPage(
-          title: '${_greeting()}, ${auth.user!.fullName}',
-          subtitle: rec.isEmpty ? 'Recipient portal' : 'Recipient portal Â· ${rec['recipientCode']}',
-          actions: [
-            OutlinedButton.icon(onPressed: reload, icon: const Icon(Icons.refresh), label: const Text('Refresh')),
-            FilledButton.icon(
-              onPressed: active != null || rec['status'] != 'Active' ? null : () => _go(context, Modules.requestMilk.path),
-              icon: const Icon(Icons.add),
-              label: const Text('Request donor milk'),
-            ),
-          ],
-          children: [
-            if (rec.isEmpty) const InfoBanner('No recipient record is linked to this account yet. Contact the Human Milk Bank.'),
-            if (rec.isNotEmpty && rec['status'] != 'Active')
-              InfoBanner('Your registration is ${statusLabel('${rec['status']}').toLowerCase()}. You can request milk once it is active.'),
-            KpiGrid(cards: [
-              KpiCard(label: 'Registration', value: statusLabel('${rec['status'] ?? 'â€”'}'), icon: Icons.how_to_reg_outlined,
-                  tone: statusTone('${rec['status']}'), onTap: () => _go(context, Modules.myApplication.path)),
-              KpiCard(label: 'Assessed quantity', value: a.isEmpty ? 'â€”' : ml(a['assessedQuantityMl']), icon: Icons.assignment_turned_in_outlined,
-                  caption: a.isEmpty ? 'No assessment yet' : 'Until ${day(a['periodEnd'])}', onTap: () => _go(context, Modules.assessment.path)),
-              KpiCard(label: 'Requested (active)', value: active == null ? 'â€”' : ml(active['requestedQuantityMl']), icon: Icons.local_drink_outlined),
-              KpiCard(label: 'Approved (active)', value: active?['approvedQuantityMl'] == null ? 'â€”' : ml(active!['approvedQuantityMl']),
-                  icon: Icons.check_circle_outline, tone: StatusTone.success),
-            ]),
-            gap,
-            PanelRow(children: [
-              Panel(
-                title: 'Parent / guardian',
-                child: FieldList([
-                  ('Name', [g['firstName'], g['middleName'], g['lastName']].where((x) => x != null && '$x'.isNotEmpty).join(' ')),
-                  ('Relationship', g['relationship']?.toString()),
-                  ('Contact number', g['contactNumber']?.toString()),
-                  ('Email', g['email']?.toString() ?? 'Not provided'),
-                ], minColumnWidth: 200),
-              ),
-              Panel(
-                title: 'Child',
-                trailing: TextButton(onPressed: () => _go(context, Modules.childInfo.path), child: const Text('Details')),
-                child: FieldList([
-                  ('Name', child['name']?.toString()),
-                  ('Date of birth', day(child['dateOfBirth'])),
-                  ('Sex', child['sex']?.toString()),
-                  ('Gestation at birth', child['gestationWeeks'] == null ? null : '${child['gestationWeeks']} weeks'),
-                ], minColumnWidth: 200),
-              ),
-            ]),
-            gap,
-            PanelRow(flex: const [3, 2], children: [
-              Panel(
-                title: active == null ? 'Active milk request' : 'Active request ${active['requestNumber']}',
-                trailing: active == null ? null : TextButton(onPressed: () => _go(context, '/app/requests/${active['_id']}'), child: const Text('Open')),
-                child: active == null
-                    ? const Text('You have no open milk request.')
-                    : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                        StatLine([
-                          ('Type', '${active['requestType']}'),
-                          ('Requested', ml(active['requestedQuantityMl'])),
-                          ('Approved', ml(active['approvedQuantityMl'])),
-                          ('Willing to wait', active['willingToWait'] == true ? 'Yes' : 'No'),
-                        ]),
-                        if (active['status'] == 'WaitingForMilkAvailability')
-                          const InfoBanner('Your request is approved and waiting for milk to become available. You will be notified.'),
-                        gap,
-                        StatusTimeline(requestTimeline(active)),
-                      ]),
-              ),
-              Panel(
-                title: 'Recent requests',
-                trailing: TextButton(onPressed: () => _go(context, Modules.myRequestHistory.path), child: const Text('History')),
-                child: requests.isEmpty
-                    ? const Text('No requests yet.')
-                    : Column(children: [
-                        for (final r in requests.take(5))
-                          ListTile(
-                            dense: true,
-                            contentPadding: EdgeInsets.zero,
-                            title: Text('${r['requestNumber']} Â· ${ml(r['requestedQuantityMl'])}'),
-                            subtitle: Text('${r['requestType']} Â· ${day(r['requestDate'])}'),
-                            trailing: StatusBadge(requestLabel(r['status'])),
-                            onTap: () => _go(context, '/app/requests/${r['_id']}'),
-                          ),
-                      ]),
-              ),
-            ]),
-            gap,
-            PanelRow(children: [_NewsPanel(mapOf(d['news'])), _NotificationsPanel(notes)]),
-          ],
-        );
-      },
-    );
   }
 }
 

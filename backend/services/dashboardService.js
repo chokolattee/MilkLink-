@@ -3,7 +3,7 @@
 // see their own work queues.
 const {
   Donor, Recipient, DonorApplication, RecipientApplication, Schedule, Donation, Inventory, MilkBatch, Request, User,
-  Announcement, Event, AuditLog,
+  Announcement, Article, Event, AuditLog,
 } = require('../models');
 const { hasPermission, isAdmin, isDonorAccount, isRecipientAccount } = require('../utils/permissions');
 const { applyScope } = require('../utils/scope');
@@ -13,37 +13,90 @@ const startOfDay = () => new Date(new Date().setHours(0, 0, 0, 0));
 const endOfDay = () => new Date(new Date().setHours(23, 59, 59, 999));
 const OPEN_SCHEDULE = ['Requested', 'Scheduled', 'Assigned', 'Rescheduled'];
 const OPEN_REQUEST = { $nin: ['Completed', 'Rejected', 'Cancelled'] };
+const countMap = (rows) => Object.fromEntries(rows.map((r) => [r._id, r.count]));
 
 async function news(user) {
   const now = new Date();
-  const [annFilter, eventFilter] = await Promise.all([content.visibleFor('announcements', user, now), content.visibleFor('events', user, now)]);
-  const [announcements, events] = await Promise.all([
-    Announcement.find(annFilter).sort({ publicationDate: -1 }).limit(3).select('title publicationDate'),
-    Event.find({ ...eventFilter, date: { $gte: startOfDay() } }).sort({ date: 1 }).limit(3).select('title date time venue'),
+  const [annFilter, eventFilter, articleFilter] = await Promise.all([
+    content.visibleFor('announcements', user, now),
+    content.visibleFor('events', user, now),
+    content.visibleFor('articles', user, now),
   ]);
-  return { announcements, events };
+  const [announcements, events, articles] = await Promise.all([
+    Announcement.find(annFilter).sort({ publicationDate: -1 }).limit(3).select('title publicationDate category'),
+    Event.find({ ...eventFilter, date: { $gte: startOfDay() } }).sort({ date: 1 }).limit(3).select('title date time venue'),
+    Article.find(articleFilter).sort({ publicationDate: -1 }).limit(3).select('title summary publicationDate category'),
+  ]);
+  return { announcements, events, articles };
 }
+
+// Donor portal figures. A donation counts toward the donated volume only when it
+// was not cancelled and did not fail screening. "Completed" means received at the
+// milk bank and cleared by screening; anything else still open is "pending".
+const VALID_DONATION = { collectionStatus: { $ne: 'Cancelled' }, screeningStatus: { $ne: 'Failed' } };
 
 async function donorPortal(user) {
   const donor = user.donor ? await Donor.findById(user.donor).select('donorCode eligibilityStatus verificationStatus') : null;
   if (!donor) return { donor: null };
-  const [upcoming, totals] = await Promise.all([
-    Schedule.find({ donor: donor._id, status: { $in: OPEN_SCHEDULE } }).sort({ pickupAt: 1 }).limit(3).select('scheduleCode pickupAt status'),
-    Donation.aggregate([{ $match: { donor: donor._id } }, { $group: { _id: null, count: { $sum: 1 }, volumeMl: { $sum: '$totalVolumeMl' }, last: { $max: '$collectionDate' } } }]),
+  const [upcoming, totals, all] = await Promise.all([
+    Schedule.find({ donor: donor._id, status: { $in: OPEN_SCHEDULE } }).sort({ pickupAt: 1 }).limit(3).select('scheduleCode pickupAt status outpost'),
+    Donation.aggregate([
+      { $match: { donor: donor._id, ...VALID_DONATION } },
+      {
+        $group: {
+          _id: null,
+          count: { $sum: 1 },
+          volumeMl: { $sum: '$totalVolumeMl' },
+          last: { $max: '$collectionDate' },
+          completed: { $sum: { $cond: [{ $and: [{ $eq: ['$collectionStatus', 'Received'] }, { $eq: ['$screeningStatus', 'Cleared'] }] }, 1, 0] } },
+        },
+      },
+    ]),
+    Donation.countDocuments({ donor: donor._id }),
   ]);
-  const t = totals[0] || { count: 0, volumeMl: 0, last: null };
-  return { donor, upcomingPickups: upcoming, donations: { count: t.count, volumeMl: t.volumeMl, lastCollectionDate: t.last } };
+  const t = totals[0] || { count: 0, volumeMl: 0, last: null, completed: 0 };
+  return {
+    donor,
+    upcomingPickups: upcoming,
+    donations: {
+      count: t.count,
+      volumeMl: t.volumeMl,
+      lastCollectionDate: t.last,
+      completed: t.completed,
+      pending: t.count - t.completed,
+      recordedTotal: all,
+    },
+  };
 }
+
+// Request groups shown on the recipient portal.
+const REQUEST_GROUPS = {
+  pending: ['Submitted', 'UnderReview', 'ForCorrection'],
+  approved: ['Approved', 'WaitingForMilkAvailability', 'ForPreparation', 'ReadyForRelease', 'ForPickupOrDelivery'],
+  fulfilled: ['Completed'],
+};
 
 async function recipientPortal(user) {
   const recipient = user.recipient ? await Recipient.findById(user.recipient).select('recipientCode status child.name assessment') : null;
   if (!recipient) return { recipient: null };
-  const latest = await Request.findOne({ recipient: recipient._id }).sort({ requestDate: -1 }).select('requestNumber status requestedQuantityMl approvedQuantityMl requestDate');
+  const [latest, byStatus] = await Promise.all([
+    Request.findOne({ recipient: recipient._id }).sort({ requestDate: -1 }).select('requestNumber status requestedQuantityMl approvedQuantityMl requestDate'),
+    Request.aggregate([{ $match: { recipient: recipient._id } }, { $group: { _id: '$status', count: { $sum: 1 } } }]),
+  ]);
+  const counts = countMap(byStatus);
+  const sum = (list) => list.reduce((n, s) => n + (counts[s] || 0), 0);
   const a = recipient.assessment;
   return {
     recipient: { recipientCode: recipient.recipientCode, status: recipient.status, childName: recipient.child.name },
     assessment: a ? { assessedQuantityMl: a.assessedQuantityMl, periodStart: a.periodStart, periodEnd: a.periodEnd } : null,
     latestRequest: latest,
+    requestStats: {
+      total: Object.values(counts).reduce((n, c) => n + c, 0),
+      pending: sum(REQUEST_GROUPS.pending),
+      approved: sum(REQUEST_GROUPS.approved),
+      fulfilled: sum(REQUEST_GROUPS.fulfilled),
+      byStatus: counts,
+    },
   };
 }
 
@@ -121,8 +174,6 @@ async function stockSummary() {
 // Stock still physically held: everything except used-up, expired or disposed units.
 const HELD_STATUSES = ['PendingScreening', 'Quarantine', 'AwaitingPasteurization', 'Processing', 'PasteurizedStorage', 'PendingApproval', 'Released'];
 const ACTIVE_BATCH = ['Draft', 'PrePasteurizationTesting', 'Pasteurization', 'PostPasteurizationTesting', 'Cooling', 'PendingApproval'];
-
-const countMap = (rows) => Object.fromEntries(rows.map((r) => [r._id, r.count]));
 
 /** UI-3: the admin overview. Every value is computed from stored records. */
 async function adminPortal() {

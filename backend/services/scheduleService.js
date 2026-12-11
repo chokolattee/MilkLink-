@@ -1,14 +1,56 @@
 // Donation pickup scheduling: requests, confirmation, assignment, rescheduling.
-const { Schedule, Donor, User, Counter } = require('../models');
+const { Schedule, Donor, User, Counter, Outpost } = require('../models');
 const ApiError = require('../utils/ApiError');
 const { paginate, searchRegex, sortFrom } = require('../utils/query');
 const { hasPermission } = require('../utils/permissions');
 const { applyScope, assertInScope } = require('../utils/scope');
 const audit = require('./auditService');
 const notifications = require('./notificationService');
+const addressBook = require('./addressBookService');
 
 const OPEN = ['Requested', 'Scheduled', 'Assigned', 'Rescheduled'];
 const isStaff = (user) => hasPermission(user, 'collection.manage');
+
+// One collector cannot be at two pickups within this window.
+const PICKUP_GAP_MS = 60 * 60 * 1000;
+
+function dayBounds(at) {
+  const d = new Date(at);
+  const start = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  return { $gte: start, $lt: new Date(start.getTime() + 24 * 60 * 60 * 1000) };
+}
+
+/** A donor may have one open collection request per day. */
+async function assertNoDuplicate(donorId, at, excludeId = null) {
+  const filter = { donor: donorId, status: { $in: OPEN }, pickupAt: dayBounds(at) };
+  if (excludeId) filter._id = { $ne: excludeId };
+  if (await Schedule.exists(filter)) {
+    throw ApiError.conflict('You already have an open collection request on this day. Reschedule or cancel it instead.');
+  }
+}
+
+/** Assigned collection personnel cannot hold two pickups less than an hour apart. */
+async function assertPersonnelFree(personnelId, at, excludeId) {
+  if (!personnelId) return;
+  const t = new Date(at).getTime();
+  const clash = await Schedule.findOne({
+    _id: { $ne: excludeId },
+    assignedPersonnel: personnelId,
+    collectionMethod: { $ne: 'DropOff' },
+    status: { $in: OPEN },
+    pickupAt: { $gt: new Date(t - PICKUP_GAP_MS), $lt: new Date(t + PICKUP_GAP_MS) },
+  }).select('scheduleCode pickupAt');
+  if (clash) {
+    throw ApiError.conflict(`This collector already has pickup ${clash.scheduleCode} within an hour of that time. Choose another collector or time.`);
+  }
+}
+
+async function loadActiveOutpost(name) {
+  if (!name) throw ApiError.badRequest('Choose a collection post for drop-off', [{ field: 'outpost', message: 'Choose a collection post' }]);
+  const outpost = await Outpost.findOne({ name, active: true });
+  if (!outpost) throw ApiError.badRequest('This collection post is not available. Choose another one.', [{ field: 'outpost', message: 'Not available' }]);
+  return outpost;
+}
 
 /** Only verified, eligible, active donors can schedule or donate. */
 async function loadEligibleDonor(donorId) {
@@ -51,6 +93,30 @@ async function create(req, input, idempotencyKey = null) {
   const donor = await loadEligibleDonor(donorId);
   const open = await Schedule.countDocuments({ donor: donor._id, status: { $in: OPEN } });
   if (open >= 3) throw ApiError.conflict('This donor already has 3 open pickup schedules');
+  await assertNoDuplicate(donor._id, input.pickupAt);
+
+  const method = input.collectionMethod || 'Pickup';
+  let pickupAddress;
+  let snapshot;
+  let outpostName = input.outpost;
+  if (method === 'DropOff') {
+    const outpost = await loadActiveOutpost(input.outpost);
+    outpostName = outpost.name;
+    pickupAddress = [outpost.address, outpost.barangay].filter(Boolean).join(', ') || outpost.name;
+  } else {
+    if (input.addressId) {
+      // Copy the chosen address now so later address book edits leave this request unchanged.
+      snapshot = addressBook.snapshot(donor, input.addressId);
+      pickupAddress = [addressBook.formatLine(snapshot), snapshot.landmark && `Landmark: ${snapshot.landmark}`].filter(Boolean).join(' · ');
+    } else {
+      pickupAddress = input.pickupAddress || formatAddress(donor);
+    }
+    if (!pickupAddress || !pickupAddress.trim()) {
+      throw ApiError.badRequest('Enter the complete pickup address', [{ field: 'pickupAddress', message: 'Required' }]);
+    }
+  }
+  const contactNumber = snapshot?.contactNumber || input.contactNumber || donor.contactNumber;
+  if (!contactNumber) throw ApiError.badRequest('Enter a contact number', [{ field: 'contactNumber', message: 'Required' }]);
 
   let schedule;
   try {
@@ -59,12 +125,18 @@ async function create(req, input, idempotencyKey = null) {
       scheduleCode: await Counter.next('SC'),
       donor: donor._id,
       donorName: donor.fullName,
-      contactNumber: donor.contactNumber,
-      pickupAddress: input.pickupAddress || formatAddress(donor),
+      contactNumber,
+      collectionMethod: method,
+      pickupAddress: pickupAddress.slice(0, 300),
       pickupAt: input.pickupAt,
-      outpost: input.outpost,
-      contactPerson: input.contactPerson,
+      outpost: outpostName,
+      contactPerson: snapshot?.contactPerson || input.contactPerson,
+      pickupAddressSnapshot: snapshot,
       notes: input.notes,
+      estimatedBags: input.estimatedBags || [],
+      // Total computed here, never trusted from the client.
+      estimatedVolumeMl: (input.estimatedBags || []).reduce((sum, b) => sum + b.volumeMl, 0),
+      // Donor requests wait for staff confirmation; staff-created ones are confirmed.
       status: staff ? 'Scheduled' : 'Requested',
     });
   } catch (err) {
@@ -72,7 +144,17 @@ async function create(req, input, idempotencyKey = null) {
     throw err;
   }
   await audit.log({ req, action: 'schedule.created', entityType: 'Schedule', entityId: schedule._id, details: { by: staff ? 'staff' : 'donor' } });
-  if (staff) await notifyDonor(schedule, 'Pickup scheduled', 'A milk pickup was scheduled for you. Open MilkLink for the date and time.');
+  if (staff) {
+    await notifyDonor(schedule, 'Collection scheduled', 'A milk collection was scheduled for you. Open MilkLink for the date and time.');
+  } else {
+    await notifications.notifyMany(await notifications.staffWith('collection.manage'), {
+      type: 'schedule.requested',
+      title: 'New collection request',
+      body: `${schedule.collectionMethod === 'DropOff' ? 'Drop-off' : 'Pickup'} request ${schedule.scheduleCode} is waiting for confirmation.`,
+      link: { entityType: 'Schedule', entityId: schedule._id },
+      dedupeKey: `schedule-new:${schedule._id}`,
+    });
+  }
   return schedule;
 }
 
@@ -81,6 +163,9 @@ async function list(req, query, pagination) {
   if (query.status) filter.status = query.status;
   if (query.donor) filter.donor = query.donor;
   if (query.outpost) filter.outpost = query.outpost;
+  if (query.collectionMethod === 'DropOff') filter.collectionMethod = 'DropOff';
+  // Older records have no collectionMethod and are pickups.
+  if (query.collectionMethod === 'Pickup') filter.collectionMethod = { $ne: 'DropOff' };
   if (query.assignedToMe === 'true') filter.assignedPersonnel = req.user._id;
   if (query.from || query.to) {
     filter.pickupAt = {};
@@ -115,10 +200,41 @@ function assertOpen(s) {
 async function confirm(req, id) {
   const { s } = await load(req, id);
   if (s.status !== 'Requested') throw ApiError.conflict('Only requested pickups can be confirmed');
+  if (s.collectionMethod === 'DropOff') await loadActiveOutpost(s.outpost);
   s.status = 'Scheduled';
   await s.save();
   await audit.log({ req, action: 'schedule.confirmed', entityType: 'Schedule', entityId: s._id });
-  await notifyDonor(s, 'Pickup confirmed', 'Your pickup request was confirmed. Open MilkLink for details.');
+  await notifyDonor(
+    s,
+    s.collectionMethod === 'DropOff' ? 'Drop-off confirmed' : 'Pickup confirmed',
+    `Your ${s.collectionMethod === 'DropOff' ? `drop-off at ${s.outpost}` : 'pickup request'} was confirmed. Open MilkLink for details.`
+  );
+  return s;
+}
+
+/** Staff decline a request that cannot proceed (e.g. no collection team available). */
+async function reject(req, id, reason) {
+  const { s } = await load(req, id);
+  if (!isStaff(req.user)) throw ApiError.forbidden();
+  if (s.status !== 'Requested') throw ApiError.conflict('Only requests pending confirmation can be rejected');
+  s.status = 'Rejected';
+  s.notes = [s.notes, `Rejected: ${reason}`].filter(Boolean).join('\n').slice(0, 2000);
+  await s.save();
+  await audit.log({ req, action: 'schedule.rejected', entityType: 'Schedule', entityId: s._id, details: { reason } });
+  await notifyDonor(s, 'Collection request not approved', `Request ${s.scheduleCode} could not be scheduled: ${reason}`);
+  return s;
+}
+
+/** Staff finalize a collected request once the milk is recorded. */
+async function complete(req, id) {
+  const { s } = await load(req, id);
+  if (!isStaff(req.user)) throw ApiError.forbidden();
+  if (s.status !== 'Collected') throw ApiError.conflict('Only collected requests can be completed');
+  if (!s.donation) throw ApiError.conflict('Record the donation before completing this request');
+  s.status = 'Completed';
+  await s.save();
+  await audit.log({ req, action: 'schedule.completed', entityType: 'Schedule', entityId: s._id });
+  await notifyDonor(s, 'Donation collection completed', `Collection ${s.scheduleCode} is complete. Thank you for donating milk.`);
   return s;
 }
 
@@ -155,6 +271,8 @@ async function assign(req, id, personnelId) {
   if (!person || person.accountStatus !== 'Active' || !hasPermission(person, 'collection.manage')) {
     throw ApiError.badRequest('Choose active staff with collection permission');
   }
+  if (s.status === 'Requested') throw ApiError.conflict('Confirm the request before assigning collection personnel');
+  if (s.collectionMethod !== 'DropOff') await assertPersonnelFree(person._id, s.pickupAt, s._id);
   s.assignedPersonnel = person._id;
   s.assignmentHistory.push({ personnel: person._id, by: req.user._id });
   s.status = 'Assigned';
@@ -174,6 +292,8 @@ async function assign(req, id, personnelId) {
 async function reschedule(req, id, { pickupAt, reason }) {
   const { s, owner } = await load(req, id);
   assertOpen(s);
+  await assertNoDuplicate(s.donor, pickupAt, s._id);
+  if (s.collectionMethod !== 'DropOff') await assertPersonnelFree(s.assignedPersonnel, pickupAt, s._id);
   s.rescheduleHistory.push({ from: s.pickupAt, to: pickupAt, reason, by: req.user._id });
   s.pickupAt = pickupAt;
   // A donor's change needs staff confirmation again.
@@ -206,4 +326,6 @@ async function markMissed(req, id, reason) {
   return s;
 }
 
-module.exports = { OPEN, loadEligibleDonor, create, list, mine, confirm, eligibleDonors, personnel, assign, reschedule, cancel, markMissed };
+module.exports = {
+  OPEN, loadEligibleDonor, create, list, mine, confirm, reject, complete, eligibleDonors, personnel, assign, reschedule, cancel, markMissed,
+};

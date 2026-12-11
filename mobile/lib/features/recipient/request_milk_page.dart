@@ -30,7 +30,7 @@ class _Upload {
 
 class _RequestMilkMobileState extends State<RequestMilkMobile> {
   final _key = uuidV4();
-  late final Future<(Map<String, dynamic>, Map<String, dynamic>?)> _gate = _loadGate();
+  late final Future<Map<String, dynamic>> _gate = _loadGate();
 
   String _type = 'Outpatient';
   final _qty = TextEditingController();
@@ -57,11 +57,17 @@ class _RequestMilkMobileState extends State<RequestMilkMobile> {
     super.dispose();
   }
 
-  /// The recipient record and any open request (one open request at a time).
-  Future<(Map<String, dynamic>, Map<String, dynamic>?)> _loadGate() async {
-    final r = await Future.wait([_api.get('/recipients/me'), _api.get('/requests/mine')]);
-    final open = asMaps(r[1].data).where((x) => !closedRequestStatuses.contains(x['status'])).firstOrNull;
-    return (mapOf(r[0].data), open);
+  /// Eligibility from the server: recipient and child, current assessment,
+  /// any open request and released-milk availability. Submit repeats the checks.
+  Future<Map<String, dynamic>> _loadGate() async {
+    final el = mapOf((await _api.get('/requests/eligibility')).data);
+    final a = mapOf(el['assessment']);
+    if (_qty.text.isEmpty && a['assessedQuantityMl'] != null) _qty.text = '${a['assessedQuantityMl']}';
+    // Defaults from the approved registration (hospital admission); the family can change them.
+    final p = mapOf(el['prefill']);
+    if (p['requestType'] == 'Inpatient') _type = 'Inpatient';
+    if (_facility.text.isEmpty && p['facility'] != null) _facility.text = '${p['facility']}';
+    return el;
   }
 
   Future<void> _uploadAll() async {
@@ -123,12 +129,13 @@ class _RequestMilkMobileState extends State<RequestMilkMobile> {
 
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<(Map<String, dynamic>, Map<String, dynamic>?)>(
+    return FutureBuilder<Map<String, dynamic>>(
       future: _gate,
       builder: (context, snap) {
         if (snap.hasError) return ListView(padding: const EdgeInsets.all(16), children: [ErrorBanner(errorText(snap.error!))]);
         if (!snap.hasData) return const Center(child: CircularProgressIndicator());
-        final (rec, open) = snap.data!;
+        final el = snap.data!;
+        final open = el['openRequest'] is Map ? mapOf(el['openRequest']) : null;
         if (_createdId == null && open != null) {
           return ListView(children: [
             StatusCard(
@@ -136,22 +143,27 @@ class _RequestMilkMobileState extends State<RequestMilkMobile> {
               status: requestLabel(open['status']),
               tone: statusTone('${open['status']}'),
               message: 'Request ${open['requestNumber']} is still open. You can have one open request at a time.',
-              action: 'Open my request',
-              onAction: () => milkLinkGo(context, myRequestPath(open['_id'])),
+              action: 'Track my request',
+              onAction: () => milkLinkGo(context, Modules.myRequests.path),
             ),
           ]);
         }
-        if (rec['status'] != 'Active') {
+        if (_createdId == null && el['canRequest'] != true) {
           return ListView(children: [
             StatusCard(
-              title: 'Registration not active yet',
-              status: '${rec['status'] ?? 'Pending'}',
-              message: 'You can request milk once the Human Milk Bank has approved your registration.',
+              title: 'You cannot request milk yet',
+              icon: Icons.lock_outline,
+              message: [
+                for (final r in (el['reasons'] as List? ?? const [])) '• $r.',
+                'Walk-in requests are not accepted. Contact the Human Milk Bank if you think this is a mistake.',
+              ].join('\n'),
+              action: 'View my assessment',
+              onAction: () => milkLinkGo(context, Modules.assessment.path),
             ),
           ]);
         }
         if (_createdId != null) return _afterSubmit();
-        return _form(rec);
+        return _form(el);
       },
     );
   }
@@ -186,9 +198,13 @@ class _RequestMilkMobileState extends State<RequestMilkMobile> {
     ]);
   }
 
-  Widget _form(Map<String, dynamic> rec) {
-    final a = mapOf(rec['assessment']);
+  Widget _form(Map<String, dynamic> el) {
+    final rec = mapOf(el['recipient']);
+    final a = mapOf(el['assessment']);
     final child = mapOf(rec['child']);
+    final g = mapOf(rec['guardian']);
+    final available = (el['availableMl'] as num?) ?? 0;
+    final sufficient = el['sufficient'] == true;
     return StepForm(
       submitLabel: 'Submit request',
       submitting: _submitting,
@@ -196,8 +212,27 @@ class _RequestMilkMobileState extends State<RequestMilkMobile> {
       onSubmit: _submit,
       steps: [
         FormStep(
+          title: 'Your details',
+          subtitle: 'From your recipient record. Contact the Human Milk Bank to correct them.',
+          builder: (_) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            FactList([
+              ('Recipient code', rec['recipientCode']?.toString()),
+              ('Parent / guardian', [g['firstName'], g['middleName'], g['lastName']].where((x) => x != null && '$x'.isNotEmpty).join(' ')),
+              ('Contact number', g['contactNumber']?.toString()),
+              ('Child', child['name']?.toString()),
+              ('Date of birth', day(child['dateOfBirth'])),
+              ('Assessed quantity', ml(a['assessedQuantityMl'])),
+              ('Assessment period', '${day(a['periodStart'])} to ${day(a['periodEnd'])}'),
+              ('Released milk available now', formatMl(available)),
+            ]),
+            if (!sufficient)
+              const InfoBanner('Available milk is below your assessed quantity. You can still submit and choose "I am willing to wait".',
+                  icon: Icons.hourglass_bottom),
+          ]),
+        ),
+        FormStep(
           title: 'Request type',
-          subtitle: 'For ${child['name'] ?? 'your child'} Â· ${rec['recipientCode']}',
+          subtitle: 'For ${child['name'] ?? 'your child'} · ${rec['recipientCode']}',
           builder: (_) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             RadioGroup<String>(
               groupValue: _type,
@@ -255,12 +290,15 @@ class _RequestMilkMobileState extends State<RequestMilkMobile> {
               decoration: const InputDecoration(labelText: 'Diagnosis or reason, as written by the doctor (optional)', alignLabelWithHint: true),
             ),
             TextFormField(controller: _notes, maxLength: 1000, decoration: const InputDecoration(labelText: 'Notes for the Human Milk Bank (optional)')),
-            SwitchListTile(
+            CheckboxListTile(
               contentPadding: EdgeInsets.zero,
-              title: const Text('Willing to wait'),
-              subtitle: const Text('If approved milk is not available right away, keep my request waiting instead of refusing it.'),
+              controlAffinity: ListTileControlAffinity.leading,
+              title: const Text('I am willing to wait'),
+              subtitle: Text(sufficient
+                  ? 'If milk runs short before approval, keep my request waiting instead of refusing it.'
+                  : 'Milk is short right now. Tick this to keep your request waiting until milk is available.'),
               value: _wait,
-              onChanged: (v) => setState(() => _wait = v),
+              onChanged: (v) => setState(() => _wait = v ?? false),
             ),
           ]),
           check: () => requestFormError(type: _type, quantity: _qty.text, facility: _facility.text, ward: _ward.text),

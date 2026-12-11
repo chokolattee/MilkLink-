@@ -4,7 +4,8 @@
   "eligibilityStatuses": ["Pending", "Eligible", "Deferred", "Ineligible"],
   "verificationStatuses": ["Unverified", "Verified"],
   "recipientStatuses": ["Pending", "Active", "Inactive", "Archived"],
-  "scheduleStatuses": ["Requested", "Scheduled", "Assigned", "Rescheduled", "Collected", "Cancelled", "Missed"],
+  "scheduleStatuses": ["Requested", "Scheduled", "Assigned", "Rescheduled", "Collected", "Completed", "Rejected", "Cancelled", "Missed"],
+  "collectionMethods": ["Pickup", "DropOff"],
   "collectionStatuses": ["Recorded", "Received", "Cancelled"],
   "screeningStatuses": ["Pending", "Cleared", "Failed"],
   "inventoryStatuses": [

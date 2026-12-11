@@ -25,6 +25,7 @@ bool _staffWith(AppUser u, List<String> p) => u.can(p);
 // Linked profiles decide donor/recipient modules, not the role name.
 bool _donor(AppUser u) => u.isDonor;
 bool _recipient(AppUser u) => u.isRecipient;
+bool _member(AppUser u) => u.isDonor || u.isRecipient;
 
 /// Keys are stable identifiers used by each platform's navigation configuration.
 class Modules {
@@ -34,7 +35,7 @@ class Modules {
   static final myApplication = MilkModule('my-application', '/app/my-application', 'My Application', Icons.description_outlined,
       visible: (u) => _donor(u) || _recipient(u));
   static final myDonations = MilkModule('my-donations', '/app/my-donations', 'My Donations', Icons.water_drop_outlined, visible: _donor);
-  static final myRequests = MilkModule('my-requests', '/app/my-requests', 'My Milk Requests', Icons.baby_changing_station_outlined,
+  static final myRequests = MilkModule('my-requests', '/app/my-requests', 'Track My Request', Icons.track_changes_outlined,
       visible: _recipient);
   static final schedules = MilkModule('schedules', '/app/schedules', 'Collection Schedules', Icons.event_note_outlined,
       visible: (u) => _staffWith(u, ['collection.manage']));
@@ -57,6 +58,12 @@ class Modules {
   static final reports = MilkModule('reports', '/app/reports', 'Reports', Icons.bar_chart_outlined,
       visible: (u) => u.isAdmin || (u.isStaff && u.permissions.isNotEmpty), platform: _web);
   static const news = MilkModule('news', '/app/news', 'News and Events', Icons.campaign_outlined);
+  // Donor and recipient portals list each content type on its own page.
+  // Staff keep the combined News and Events page.
+  static final announcements = MilkModule('announcements', '/app/announcements', 'Announcements', Icons.campaign_outlined, visible: _member);
+  static final articles = MilkModule('articles', '/app/articles', 'Articles', Icons.menu_book_outlined, visible: _member);
+  static final events = MilkModule('events', '/app/events', 'Events', Icons.event_outlined, visible: _member);
+  static final myEvents = MilkModule('my-events', '/app/my-events', 'My Events', Icons.event_available_outlined, visible: _member);
   static final content = MilkModule('content', '/app/content', 'Content Management', Icons.edit_note,
       visible: (u) => _staffWith(u, ['content.manage']), platform: _web);
   static const notifications = MilkModule('notifications', '/app/notifications', 'Notifications', Icons.notifications_outlined);
@@ -78,7 +85,8 @@ class Modules {
   // Donor (mobile screens added in UI-5a)
   static final screening = MilkModule('screening', '/app/screening', 'Eligibility and Screening', Icons.verified_user_outlined,
       visible: _donor);
-  static final mySchedule = MilkModule('my-schedule', '/app/my-schedule', 'Donation Schedule', Icons.event_available_outlined,
+  // Donate Milk: instructions, collection locations and the pickup request workflow.
+  static final mySchedule = MilkModule('my-schedule', '/app/my-schedule', 'Donate Milk', Icons.volunteer_activism_outlined,
       visible: _donor);
   static final donationHistory = MilkModule('donation-history', '/app/my-donations/history', 'Donation History', Icons.history,
       visible: _donor);
@@ -118,7 +126,8 @@ class Modules {
 
   static final all = <MilkModule>[
     home, myApplication, myDonations, myRequests, schedules, donations, requests, batches, storage, storageUnits,
-    donorApplications, recipientApplications, accounts, users, reports, news, content, notifications, sync, account,
+    donorApplications, recipientApplications, accounts, users, reports, news, announcements, articles, events, myEvents,
+    content, notifications, sync, account,
     profile, more, approvals, siteSettings,
     screening, mySchedule, donationHistory, childInfo, assessment, requestMilk, myRequestHistory,
     recipients, donors, requestHistory, laboratory, pasteurization, transfers, dispensing, deliveries, staff, outposts, auditLogs,

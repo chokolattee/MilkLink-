@@ -279,7 +279,9 @@ class _ApplicationWorkspaceState extends State<ApplicationWorkspace> {
             if (_donor && donor.isNotEmpty)
               Panel(
                 title: 'Donor record',
-                trailing: _canReview && donor['verificationStatus'] == 'Verified'
+                // Eligibility is set automatically once approved and screening passed;
+                // the manual control stays only for overrides (Deferred / Ineligible).
+                trailing: _canReview && donor['verificationStatus'] == 'Verified' && donor['eligibilityStatus'] != 'Eligible'
                     ? TextButton(onPressed: _busy ? null : () => _eligibility('${donor['_id']}', reload), child: const Text('Set eligibility'))
                     : null,
                 child: FieldList([
@@ -507,6 +509,18 @@ class _ApplicationWorkspaceState extends State<ApplicationWorkspace> {
       const SizedBox(height: 8),
       if (results.isEmpty)
         const Text('No results recorded yet.')
+      else if (MemberSite.of(context))
+        // Donor's own view: one row per test, no data table.
+        Column(children: [
+          for (final r in results)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.science_outlined, color: MilkLinkColors.primary),
+              title: Text('${r['test'] ?? ''}'),
+              subtitle: Text('Tested ${day(r['date'])}'),
+              trailing: StatusBadge('${r['result'] ?? 'Pending'}'),
+            ),
+        ])
       else
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,

@@ -151,7 +151,11 @@ async function mine(user) {
   return Donation.find({ donor: user.donor })
     .sort({ collectionDate: -1 })
     .limit(100)
-    .select('donationCode collectionDate collectionOutpost totalVolumeMl bagCount collectionStatus screeningStatus bags.bagCode bags.volumeMl bags.collectionDate');
+    // Status steps without staff notes or names: the donor sees progress, not internal remarks.
+    .select('donationCode schedule collectionDate collectionTime collectionOutpost collectionDetails.location collectionDetails.pickupPersonnel collectionDetails.recordedAt totalVolumeMl bagCount collectionStatus screeningStatus createdAt updatedAt bags.bagCode bags.volumeMl bags.label bags.collectionDate statusHistory.from statusHistory.to statusHistory.at')
+    // Staff-verified record plus the donor's own estimate from the linked request, so both can be compared.
+    .populate('collectionDetails.pickupPersonnel', 'fullName')
+    .populate('schedule', 'scheduleCode collectionMethod outpost pickupAt estimatedBags estimatedVolumeMl');
 }
 
 /**
@@ -203,6 +207,9 @@ async function receive(req, id, { storageUnitId, remarks }) {
       { session, ordered: true }
     );
     await audit.log({ req, action: 'donation.received', entityType: 'Donation', entityId: donation._id, details: { storageUnit: unit.code, bags: donation.bagCount }, session });
+    return donation;
+  }).then(async (donation) => {
+    await notifyDonor(donation.donor, 'donation.received', 'Donation received', `Donation ${donation.donationCode} was received at the milk bank and is awaiting screening.`, donation._id, `donation:${donation._id}:received`);
     return donation;
   });
 }

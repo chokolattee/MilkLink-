@@ -11,9 +11,17 @@ const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use 24-hour HH:MM');
 
 const createSchedule = z.object({
   donorId: objectId.optional(), // staff only; donors schedule for themselves
+  collectionMethod: z.enum(statuses.collectionMethods).default('Pickup'),
   pickupAt: futureDate,
   pickupAddress: z.string().trim().max(300).optional(),
+  // Donor pickups: 'profile' or a saved address id; the server snapshots that address.
+  addressId: z.string().regex(/^(profile|[0-9a-f]{24})$/, 'Invalid address id').optional(),
+  contactNumber: z.string().trim().max(20).optional(),
   outpost: z.string().trim().max(100).optional(),
+  estimatedBags: z
+    .array(z.object({ volumeMl: z.coerce.number().positive('Volume must be greater than 0').max(5000), label: z.string().trim().max(100).optional() }))
+    .max(100)
+    .optional(),
   contactPerson: z.string().trim().max(150).optional(),
   notes: z.string().trim().max(2000).optional(),
 });
@@ -21,6 +29,7 @@ const createSchedule = z.object({
 const listSchedules = z.object({
   ...pagination,
   status: z.enum(statuses.scheduleStatuses).optional(),
+  collectionMethod: z.enum(statuses.collectionMethods).optional(),
   from: z.coerce.date().optional(),
   to: z.coerce.date().optional(),
   outpost: z.string().max(100).optional(),

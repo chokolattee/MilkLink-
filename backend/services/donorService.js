@@ -155,6 +155,7 @@ async function reviewApplication(req, id, { status, note }) {
   await donor.save();
 
   await audit.log({ req, action: 'donor_application.reviewed', entityType: 'DonorApplication', entityId: app._id, details: { from, to: status } });
+  await promoteIfEligible(req, app, donor);
   if (donor.user) {
     await notifications.notify(donor.user, {
       type: 'application.status',
@@ -172,7 +173,48 @@ async function addScreeningResult(req, id, input) {
   app.screeningResults.push({ ...input, recordedBy: req.user._id });
   await app.save();
   await audit.log({ req, action: 'donor_application.screening_recorded', entityType: 'DonorApplication', entityId: app._id, details: { test: input.test, result: input.result } });
+  if (await promoteIfEligible(req, app)) return loadApplication(id);
   return app;
+}
+
+/**
+ * True when screening is complete and passed: at least one result is recorded,
+ * and the latest result for every test is Passed (none Pending or Failed).
+ */
+function screeningPassed(results) {
+  if (!results || results.length === 0) return false;
+  const latest = new Map();
+  for (const r of results) {
+    const key = String(r.test).trim().toLowerCase();
+    const prev = latest.get(key);
+    const at = new Date(r.date).getTime();
+    if (!prev || at >= new Date(prev.date).getTime()) latest.set(key, r);
+  }
+  return [...latest.values()].every((r) => r.result === 'Passed');
+}
+
+/**
+ * Moves a donor from Pending to Eligible once the application is Approved
+ * (donor Verified) and screening has passed. Never overrides a staff decision
+ * of Deferred or Ineligible. Returns true when the donor was promoted.
+ */
+async function promoteIfEligible(req, app, donorDoc) {
+  if (app.status !== 'Approved' || !screeningPassed(app.screeningResults)) return false;
+  const donor = donorDoc || (await Donor.findById(app.donor._id || app.donor));
+  if (!donor || donor.archivedAt) return false;
+  if (donor.verificationStatus !== 'Verified' || donor.eligibilityStatus !== 'Pending') return false;
+  donor.eligibilityStatus = 'Eligible';
+  await donor.save();
+  await audit.log({ req, action: 'donor.eligibility_decided', entityType: 'Donor', entityId: donor._id, details: { from: 'Pending', to: 'Eligible', automatic: true, application: app._id } });
+  if (donor.user) {
+    await notifications.notify(donor.user, {
+      type: 'donor.eligibility',
+      title: 'Eligibility update',
+      body: 'Your donor eligibility status was updated. Open MilkLink for details.',
+      link: { entityType: 'Donor', entityId: donor._id },
+    });
+  }
+  return true;
 }
 
 // ---------- Donor records ----------

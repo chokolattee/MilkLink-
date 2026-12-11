@@ -6,6 +6,7 @@ import '../features/admin/user_pages.dart';
 import '../features/applications/application_pages.dart';
 import '../features/collection/collection_pages.dart';
 import '../features/content/content_pages.dart';
+import '../features/content/reader_pages.dart';
 import '../features/dashboard/dashboard_page.dart';
 import '../features/donor/donor_pages.dart';
 import '../features/donors/donor_management.dart';
@@ -31,7 +32,7 @@ final PlatformPages webPages = {
   Modules.myApplication.path: (_, auth, __) => MyApplicationPage(auth: auth),
   Modules.screening.path: (_, auth, __) => ScreeningPage(auth: auth),
   Modules.mySchedule.path: (_, auth, __) => MySchedulePage(auth: auth),
-  Modules.donationHistory.path: (_, auth, __) => MyDonationsPage(auth: auth, history: true),
+  Modules.donationHistory.path: (_, auth, p) => MyDonationsPage(auth: auth, history: true, openId: p.query['id']),
   Modules.myDonations.path: (_, auth, __) => MyDonationsPage(auth: auth),
 
   // Recipient
@@ -73,6 +74,11 @@ final PlatformPages webPages = {
 
   // Information
   Modules.news.path: (_, auth, p) => NewsPage(auth: auth, type: p.query['type']),
+  // Donor and recipient readers: one page per content type.
+  Modules.announcements.path: (_, auth, p) => ContentReaderPage(auth: auth, type: 'announcements', openId: p.query['id']),
+  Modules.articles.path: (_, auth, p) => ContentReaderPage(auth: auth, type: 'articles', openId: p.query['id']),
+  Modules.events.path: (_, auth, p) => ContentReaderPage(auth: auth, type: 'events', openId: p.query['id']),
+  Modules.myEvents.path: (_, auth, __) => MyEventsPage(auth: auth),
   Modules.content.path: (_, auth, p) => ContentManagementPage(auth: auth, type: p.query['type']),
   Modules.reports.path: (_, auth, __) => ReportsPage(auth: auth),
 

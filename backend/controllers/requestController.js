@@ -19,6 +19,9 @@ module.exports = {
   async stock(req, res) {
     ok(res, await s.stock());
   },
+  async eligibility(req, res) {
+    ok(res, await s.eligibility(req.user));
+  },
   async couriers(req, res) {
     ok(res, await s.couriers());
   },

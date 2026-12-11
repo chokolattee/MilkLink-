@@ -156,7 +156,9 @@ class _RequestsPageState extends State<RequestsPage> {
 
 // ============================================================ recipient lists
 
-/// Recipient's own requests. [history] shows closed ones; otherwise open ones.
+/// Recipient's own requests.
+/// Without [history]: Track My Request, the open request with its timeline,
+/// staff remarks and last update. With [history]: every request, filterable.
 class MyRequestsPage extends StatefulWidget {
   const MyRequestsPage({super.key, required this.auth, this.history = false});
   final AuthController auth;
@@ -167,58 +169,303 @@ class MyRequestsPage extends StatefulWidget {
 }
 
 class _MyRequestsPageState extends State<MyRequestsPage> {
-  late final LocalQuery _q = LocalQuery(
-    api: widget.auth.api,
-    path: '/requests/mine',
-    searchKeys: const ['requestNumber', 'facility'],
-    sortKey: 'requestDate',
-    keep: (r) => closedRequestStatuses.contains(r['status']) == widget.history,
-  )..load();
+  DateTimeRange? _range;
+
+  // History lists every request; the date range is applied in memory.
+  LocalQuery? _history;
+  LocalQuery get _q => _history!;
 
   @override
-  void dispose() {
-    _q.dispose();
-    super.dispose();
+  void initState() {
+    super.initState();
+    if (widget.history) {
+      _history = LocalQuery(
+        api: widget.auth.api,
+        path: '/requests/mine',
+        searchKeys: const ['requestNumber', 'facility', 'requestType'],
+        sortKey: 'requestDate',
+        keep: (r) => inDateRange(r['requestDate'], _range?.start, _range?.end),
+      )..load();
+    }
   }
 
   @override
-  Widget build(BuildContext context) {
+  void dispose() {
+    _history?.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickRange() async {
+    final r = await showDateRangePicker(context: context, firstDate: DateTime(2024), lastDate: DateTime.now(), initialDateRange: _range);
+    if (r == null) return;
+    setState(() => _range = r);
+    await _q.load();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.history ? _historyPage(context) : _trackPage(context);
+
+  // ---------------------------------------------------------------- track
+
+  Widget _trackPage(BuildContext context) {
+    return AsyncBody<List<Map<String, dynamic>>>(
+      load: () async => asMaps((await widget.auth.api.get('/requests/mine')).data),
+      builder: (context, all, reload) {
+        final open = all.where((r) => !closedRequestStatuses.contains(r['status'])).toList();
+        final latestClosed = all.where((r) => closedRequestStatuses.contains(r['status'])).firstOrNull;
+        return PortalPage(
+          title: 'Track My Request',
+          subtitle: 'Follow your request from submission to release. You can have one open request at a time.',
+          actions: [
+            OutlinedButton.icon(onPressed: reload, icon: const Icon(Icons.refresh), label: const Text('Refresh')),
+          ],
+          children: [
+            if (open.isEmpty) ...[
+              MemberCard(
+                child: Column(children: [
+                  const EmptyState('You have no open request.', icon: Icons.track_changes_outlined),
+                  FilledButton.icon(
+                    onPressed: () => milkLinkGo(context, Modules.requestMilk.path),
+                    icon: const Icon(Icons.add),
+                    label: const Text('Request donor milk'),
+                  ),
+                ]),
+              ),
+              if (latestClosed != null) ...[
+                const SizedBox(height: MilkLinkSpacing.xl),
+                Text('Your latest request',
+                    style: Theme.of(context).textTheme.headlineSmall?.copyWith(color: MilkLinkColors.heading, fontWeight: FontWeight.w700)),
+                const SizedBox(height: MilkLinkSpacing.md),
+                _tracker(context, latestClosed),
+              ],
+            ] else
+              for (final r in open) ...[_tracker(context, r), const SizedBox(height: MilkLinkSpacing.xl)],
+          ],
+        );
+      },
+    );
+  }
+
+  /// One request as a tracking view: a status summary card with a step
+  /// progress bar and key figures, then the dated timeline beside staff remarks.
+  Widget _tracker(BuildContext context, Map<String, dynamic> r) {
+    final theme = Theme.of(context);
+    final remarks = requestRemarks(r);
+    final steps = requestTimeline(r);
+    final done = steps.where((s) => s.done).length;
+    final failed = steps.any((s) => s.failed);
+    final current = steps.where((s) => s.current).firstOrNull ?? (steps.isEmpty ? null : steps.last);
+    final fulfilled = requestFulfilledAt(r);
+    Widget figure(IconData icon, String label, String value) => MemberCard(
+          padding: const EdgeInsets.all(MilkLinkSpacing.md),
+          child: Row(children: [
+            CircleAvatar(radius: 20, backgroundColor: MilkLinkColors.primary.withValues(alpha: 0.12), child: Icon(icon, color: MilkLinkColors.primary, size: 20)),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(value, style: theme.textTheme.titleMedium?.copyWith(color: MilkLinkColors.heading, fontWeight: FontWeight.w700)),
+                Text(label, style: theme.textTheme.bodySmall),
+              ]),
+            ),
+          ]),
+        );
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      // Status summary.
+      MemberCard(
+        color: failed ? MilkLinkColors.error.withValues(alpha: 0.05) : MilkLinkColors.paleBlue.withValues(alpha: 0.4),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Wrap(spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            Text('Request ${r['requestNumber']}', style: theme.textTheme.titleMedium?.copyWith(color: MilkLinkColors.heading)),
+            StatusBadge(requestLabel(r['status'])),
+          ]),
+          const SizedBox(height: 8),
+          Text(current?.label ?? requestLabel(r['status']),
+              style: theme.textTheme.headlineSmall?.copyWith(color: failed ? MilkLinkColors.error : MilkLinkColors.heading, fontWeight: FontWeight.w800)),
+          const SizedBox(height: 4),
+          Text('Step $done of ${steps.length} · last update ${formatDateTime(requestLastUpdate(r))}', style: theme.textTheme.bodyMedium),
+          const SizedBox(height: 16),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(6),
+            child: LinearProgressIndicator(
+              value: steps.isEmpty ? 0 : done / steps.length,
+              minHeight: 10,
+              color: failed ? MilkLinkColors.error : MilkLinkColors.primary,
+              backgroundColor: Colors.white,
+              semanticsLabel: 'Request progress: step $done of ${steps.length}',
+            ),
+          ),
+          if (r['status'] == 'WaitingForMilkAvailability') ...[
+            const SizedBox(height: 16),
+            const InfoBanner('Your request is approved and waiting for milk to become available. You will be notified.', icon: Icons.hourglass_bottom),
+          ],
+          if (r['status'] == 'ForCorrection') ...[
+            const SizedBox(height: 16),
+            const InfoBanner('Staff asked for a correction. Open the full details to update and resubmit your request.', icon: Icons.edit_note),
+          ],
+          const SizedBox(height: 12),
+          FilledButton.icon(
+            onPressed: () => milkLinkGo(context, '/app/requests/${r['_id']}'),
+            icon: const Icon(Icons.open_in_new),
+            label: Text(r['status'] == 'ForCorrection' ? 'Open and correct' : 'View full details'),
+          ),
+        ]),
+      ),
+      gap,
+      // Key figures.
+      MemberGrid(minWidth: 220, maxColumns: 4, gap: 16, children: [
+        figure(Icons.event_note_outlined, 'Submitted', day(r['requestDate'])),
+        figure(r['requestType'] == 'Inpatient' ? Icons.local_hospital_outlined : Icons.home_outlined, 'Request type', '${r['requestType'] ?? '—'}'),
+        figure(Icons.local_drink_outlined, 'Requested', ml(r['requestedQuantityMl'])),
+        figure(fulfilled != null ? Icons.task_alt : Icons.verified_outlined, fulfilled != null ? 'Fulfilled' : 'Approved',
+            fulfilled != null ? formatDate(fulfilled) : ml(r['approvedQuantityMl'])),
+      ]),
+      gap,
+      // Timeline beside staff remarks.
+      PanelRow(flex: const [3, 2], minWidth: 380, children: [
+        Panel(title: 'Status timeline', child: StatusTimeline(steps)),
+        Panel(
+          title: 'Messages from the milk bank',
+          child: remarks.isEmpty
+              ? const Row(children: [
+                  Icon(Icons.forum_outlined, color: MilkLinkColors.primary),
+                  SizedBox(width: 12),
+                  Expanded(child: Text('No remarks from the Human Milk Bank yet. Instructions appear here.')),
+                ])
+              : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  for (final m in remarks)
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 10),
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: MilkLinkColors.paleBlue.withValues(alpha: 0.4),
+                        borderRadius: BorderRadius.circular(MilkLinkRadii.lg),
+                      ),
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text(m.text),
+                        const SizedBox(height: 4),
+                        Text('${requestLabel(m.status)} · ${formatDateTime(m.at)}', style: theme.textTheme.bodySmall),
+                      ]),
+                    ),
+                ]),
+        ),
+      ]),
+    ]);
+  }
+
+  // ---------------------------------------------------------------- history
+
+  Widget _historyPage(BuildContext context) {
     return PortalPage(
-      title: widget.history ? 'Request History' : 'My Milk Requests',
-      subtitle: widget.history ? 'Completed, rejected and cancelled requests.' : 'Your open request and its progress. You can have one open request at a time.',
-      actions: [
-        if (!widget.history)
-          FilledButton.icon(onPressed: () => milkLinkGo(context, Modules.requestMilk.path), icon: const Icon(Icons.add), label: const Text('Request donor milk')),
-      ],
+      title: 'Request History',
+      subtitle: 'All your milk requests, current and past.',
       children: [
         FilterToolbar(
           query: _q,
-          searchHint: 'Request number or facility',
+          searchHint: 'Request ID, type or facility',
           filters: [
-            FilterOption('status', 'Status', widget.history ? _viewStatuses[RequestView.history]! : _viewStatuses[RequestView.active]!,
-                labels: requestStatusLabels),
+            FilterOption('status', 'Status', requestStatusLabels.keys.toList(), labels: requestStatusLabels),
             const FilterOption('requestType', 'Request type', ['Inpatient', 'Outpatient']),
           ],
-          actions: [OutlinedButton.icon(onPressed: _q.refresh, icon: const Icon(Icons.refresh), label: const Text('Refresh'))],
-        ),
-        PortalTable(
-          query: _q,
-          emptyMessage: widget.history ? 'No closed requests.' : 'You have no open request.',
-          onRowTap: (r) => milkLinkGo(context, '/app/requests/${r['_id']}'),
-          columns: [
-            TableCol.field('Request no.', 'requestNumber', sortKey: 'requestNumber'),
-            TableCol('Request date', (r) => Text(day(r['requestDate'])), sortKey: 'requestDate', text: (r) => day(r['requestDate'])),
-            TableCol.field('Type', 'requestType', sortKey: 'requestType'),
-            TableCol('Requested', (r) => Text(ml(r['requestedQuantityMl'])), sortKey: 'requestedQuantityMl', numeric: true,
-                text: (r) => ml(r['requestedQuantityMl'])),
-            TableCol('Approved', (r) => Text(ml(r['approvedQuantityMl'])), sortKey: 'approvedQuantityMl', numeric: true,
-                text: (r) => ml(r['approvedQuantityMl'])),
-            _statusCol(),
+          actions: [
+            OutlinedButton.icon(
+              onPressed: _pickRange,
+              icon: const Icon(Icons.date_range),
+              label: Text(_range == null ? 'Submission date' : '${formatDate(_range!.start)} to ${formatDate(_range!.end)}'),
+            ),
+            if (_range != null)
+              IconButton(
+                tooltip: 'Clear dates',
+                icon: const Icon(Icons.close),
+                onPressed: () {
+                  setState(() => _range = null);
+                  _q.load();
+                },
+              ),
+            OutlinedButton.icon(onPressed: _q.refresh, icon: const Icon(Icons.refresh), label: const Text('Refresh')),
           ],
+        ),
+        ListenableBuilder(
+          listenable: _q,
+          builder: (context, _) {
+            if (_q.error != null) return ErrorBanner(_q.error!);
+            if (_q.loading && _q.rows.isEmpty) return const Center(child: Padding(padding: EdgeInsets.all(32), child: CircularProgressIndicator()));
+            if (_q.rows.isEmpty) return const MemberCard(child: EmptyState('No requests match.', icon: Icons.local_drink_outlined));
+            return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              MemberGrid(minWidth: 320, children: [for (final r in _q.rows) RequestSummaryCard(request: r)]),
+              if (_q.pages > 1)
+                Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+                  Text('Page ${_q.page} of ${_q.pages}'),
+                  IconButton(tooltip: 'Previous page', onPressed: _q.page > 1 ? () => _q.setPage(_q.page - 1) : null, icon: const Icon(Icons.chevron_left)),
+                  IconButton(tooltip: 'Next page', onPressed: _q.page < _q.pages ? () => _q.setPage(_q.page + 1) : null, icon: const Icon(Icons.chevron_right)),
+                ]),
+            ]);
+          },
         ),
       ],
     );
   }
+}
+
+/// A recipient's request as an activity card: status, quantities and a
+/// progress bar through the request steps. Opens the full request.
+class RequestSummaryCard extends StatelessWidget {
+  const RequestSummaryCard({super.key, required this.request});
+  final Map<String, dynamic> request;
+
+  @override
+  Widget build(BuildContext context) {
+    final r = request;
+    final theme = Theme.of(context);
+    final steps = requestTimeline(r);
+    final done = steps.where((s) => s.done).length;
+    final failed = steps.any((s) => s.failed);
+    final fulfilled = requestFulfilledAt(r);
+    return MemberCard(
+      onTap: () => milkLinkGo(context, '/app/requests/${r['_id']}'),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          CircleAvatar(
+            radius: 20,
+            backgroundColor: MilkLinkColors.primary.withValues(alpha: 0.12),
+            child: Icon(r['requestType'] == 'Inpatient' ? Icons.local_hospital_outlined : Icons.home_outlined, color: MilkLinkColors.primary),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('${r['requestNumber']}', style: theme.textTheme.titleMedium?.copyWith(color: MilkLinkColors.heading, fontWeight: FontWeight.w700)),
+              Text('${r['requestType']} · submitted ${day(r['requestDate'])}', style: theme.textTheme.bodySmall),
+            ]),
+          ),
+          StatusBadge(requestLabel(r['status'])),
+        ]),
+        const SizedBox(height: 16),
+        Wrap(spacing: 32, runSpacing: 8, children: [
+          _figure(context, 'Requested', ml(r['requestedQuantityMl'])),
+          _figure(context, 'Approved', ml(r['approvedQuantityMl'])),
+          if (fulfilled != null) _figure(context, 'Fulfilled', formatDate(fulfilled)),
+        ]),
+        const SizedBox(height: 16),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(4),
+          child: LinearProgressIndicator(
+            value: steps.isEmpty ? 0 : done / steps.length,
+            minHeight: 6,
+            color: failed ? MilkLinkColors.error : MilkLinkColors.primary,
+            backgroundColor: MilkLinkColors.paleBlue,
+            semanticsLabel: 'Request progress: $done of ${steps.length} steps',
+          ),
+        ),
+        const SizedBox(height: 6),
+        Text('Last update ${formatDateTime(requestLastUpdate(r))}', style: theme.textTheme.bodySmall),
+      ]),
+    );
+  }
+
+  Widget _figure(BuildContext context, String label, String value) => Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+        Text(value, style: Theme.of(context).textTheme.titleMedium?.copyWith(color: MilkLinkColors.primary, fontWeight: FontWeight.w700)),
+        Text(label, style: Theme.of(context).textTheme.bodySmall),
+      ]);
 }
 
 // ============================================================ request donor milk (recipient)
@@ -257,6 +504,16 @@ class _RequestMilkPageState extends State<RequestMilkPage> {
   bool _submitting = false;
   String? _error;
   String? _createdId;
+  bool _prefilled = false;
+
+  /// Fills the form once from the recipient's assessment and approved registration.
+  void _applyPrefill(Map<String, dynamic> p) {
+    if (_prefilled || _createdId != null) return;
+    _prefilled = true;
+    if (p['requestType'] == 'Inpatient') _type = 'Inpatient';
+    if (_facility.text.isEmpty && p['facility'] != null) _facility.text = '${p['facility']}';
+    if (_qty.text.isEmpty && p['requestedQuantityMl'] != null) _qty.text = '${p['requestedQuantityMl']}';
+  }
 
   @override
   void dispose() {
@@ -328,60 +585,96 @@ class _RequestMilkPageState extends State<RequestMilkPage> {
 
   @override
   Widget build(BuildContext context) {
-    return AsyncBody<List<dynamic>>(
-      load: () => Future.wait([
-        _api.get('/recipients/me').then((r) => mapOf(r.data)),
-        _api.get('/requests/mine').then((r) => asMaps(r.data)),
-      ]),
-      builder: (context, data, _) {
-        final rec = data[0] as Map<String, dynamic>;
-        final open = (data[1] as List<Map<String, dynamic>>).where((r) => !closedRequestStatuses.contains(r['status'])).firstOrNull;
-        final a = mapOf(rec['assessment']);
+    return AsyncBody<Map<String, dynamic>>(
+      // One call returns the recipient's record, assessment, open request and
+      // released-milk availability; the server repeats every check on submit.
+      load: () async => mapOf((await _api.get('/requests/eligibility')).data),
+      builder: (context, el, _) {
+        final rec = mapOf(el['recipient']);
+        final open = el['openRequest'] is Map ? mapOf(el['openRequest']) : null;
+        final a = mapOf(el['assessment']);
         final child = mapOf(rec['child']);
+        final g = mapOf(rec['guardian']);
+        final available = (el['availableMl'] as num?) ?? 0;
+        final sufficient = el['sufficient'] == true;
         if (_createdId == null && open != null) {
           return PortalPage(title: 'Request Donor Milk', children: [
-            InfoBanner('You already have an open request (${open['requestNumber']}). You can have one open request at a time.'),
-            const SizedBox(height: 12),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: FilledButton(onPressed: () => milkLinkGo(context, '/app/requests/${open['_id']}'), child: const Text('Open my request')),
+            _NoticeCard(
+              icon: Icons.track_changes_outlined,
+              color: MilkLinkColors.primary,
+              title: 'You already have an open request',
+              body: 'Request ${open['requestNumber']} is ${requestLabel(open['status']).toLowerCase()}. You can have one open request at a time.',
+              actions: [FilledButton(onPressed: () => milkLinkGo(context, '/app/requests/${open['_id']}'), child: const Text('Track my request'))],
             ),
           ]);
         }
-        if (rec['status'] != 'Active') {
-          return PortalPage(title: 'Request Donor Milk', children: [
-            InfoBanner('Your recipient registration is ${statusLabel('${rec['status'] ?? 'Pending'}').toLowerCase()}. '
-                'You can request milk once the Human Milk Bank has approved it.'),
+        if (_createdId == null && el['canRequest'] != true) {
+          return PortalPage(title: 'Request Donor Milk', subtitle: 'Only registered recipients with a current assessment can request milk.', children: [
+            _NoticeCard(
+              icon: Icons.info_outline,
+              color: MilkLinkColors.warning,
+              title: 'You cannot request milk yet',
+              body: [
+                for (final reason in (el['reasons'] as List? ?? const [])) '• $reason.',
+                'The Human Milk Bank assesses your child and sets the quantity you may request. '
+                    'Contact the milk bank if you think this is a mistake. Walk-in requests are not accepted.',
+              ].join('\n'),
+              actions: [
+                OutlinedButton(onPressed: () => milkLinkGo(context, Modules.assessment.path), child: const Text('View my assessment')),
+                OutlinedButton(onPressed: () => milkLinkGo(context, Modules.myApplication.path), child: const Text('View my application')),
+              ],
+            ),
           ]);
         }
+        _applyPrefill(mapOf(el['prefill']));
+        if (_qty.text.isEmpty && a['assessedQuantityMl'] != null && _createdId == null) _qty.text = '${a['assessedQuantityMl']}';
         final locked = _createdId != null; // fields are fixed once the request exists
         return Form(
           key: _form,
           child: PortalPage(
             title: 'Request Donor Milk',
-            subtitle: 'For ${child['name'] ?? 'your child'} Â· ${rec['recipientCode']}',
+            subtitle: 'For ${child['name'] ?? 'your child'} · ${rec['recipientCode']}',
             children: [
-              if (_error != null) ErrorBanner(_error!),
+              if (_error != null) ...[ErrorBanner(_error!), const SizedBox(height: 12)],
+              // At-a-glance band: what was assessed and what the milk bank holds now.
+              MemberGrid(minWidth: 220, maxColumns: 3, gap: 16, children: [
+                _GlanceTile(icon: Icons.child_care_outlined, label: 'Child', value: '${child['name'] ?? '—'}',
+                    note: child['dateOfBirth'] == null ? null : 'Born ${day(child['dateOfBirth'])}'),
+                _GlanceTile(icon: Icons.assignment_turned_in_outlined, label: 'Assessed quantity', value: ml(a['assessedQuantityMl']),
+                    note: '${day(a['periodStart'])} to ${day(a['periodEnd'])}'),
+                _GlanceTile(
+                  icon: sufficient ? Icons.check_circle_outline : Icons.hourglass_bottom,
+                  label: 'Released milk available now',
+                  value: formatMl(available),
+                  note: sufficient ? 'Enough for your assessed quantity' : 'Below your assessed quantity',
+                  color: sufficient ? MilkLinkColors.success : MilkLinkColors.warning,
+                ),
+              ]),
+              const SizedBox(height: MilkLinkSpacing.xl),
               PanelRow(flex: const [2, 1], minWidth: 360, children: [
                 Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  Panel(
+                  _StepCard(
+                    number: 1,
+                    title: 'Where will your baby receive the milk?',
+                    child: MemberGrid(minWidth: 220, maxColumns: 2, gap: 12, children: [
+                      for (final t in const [
+                        ('Outpatient', 'At home', 'You collect the milk from the milk bank for your baby at home.', Icons.home_outlined),
+                        ('Inpatient', 'In hospital', 'Your baby is admitted; the milk goes to the hospital ward.', Icons.local_hospital_outlined),
+                      ])
+                        _ChoiceTile(
+                          icon: t.$4,
+                          title: '${t.$1} (${t.$2.toLowerCase()})',
+                          body: t.$3,
+                          selected: _type == t.$1,
+                          onTap: locked ? null : () => setState(() => _type = t.$1),
+                        ),
+                    ]),
+                  ),
+                  gap,
+                  _StepCard(
+                    number: 2,
                     title: 'Request details',
                     child: FormGrid(maxColumns: 2, children: [
-                      FormSpan(
-                        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                          const Text('Request type'),
-                          const SizedBox(height: 6),
-                          SegmentedButton<String>(
-                            segments: const [
-                              ButtonSegment(value: 'Outpatient', label: Text('Outpatient (at home)'), icon: Icon(Icons.home_outlined)),
-                              ButtonSegment(value: 'Inpatient', label: Text('Inpatient (in hospital)'), icon: Icon(Icons.local_hospital_outlined)),
-                            ],
-                            selected: {_type},
-                            onSelectionChanged: locked ? null : (s) => setState(() => _type = s.first),
-                          ),
-                        ]),
-                        span: 2,
-                      ),
                       FormSpan(TextFormField(
                         controller: _qty,
                         enabled: !locked,
@@ -438,19 +731,23 @@ class _RequestMilkPageState extends State<RequestMilkPage> {
                         span: 2,
                       ),
                       FormSpan(
-                        SwitchListTile(
+                        CheckboxListTile(
                           contentPadding: EdgeInsets.zero,
-                          title: const Text('Willing to wait'),
-                          subtitle: const Text('If approved milk is not available right away, keep my request waiting instead of refusing it.'),
+                          controlAffinity: ListTileControlAffinity.leading,
+                          title: const Text('I am willing to wait'),
+                          subtitle: Text(sufficient
+                              ? 'If milk runs short before your request is approved, keep it waiting instead of refusing it.'
+                              : 'Released milk is below your assessed quantity right now. Tick this to keep your request waiting until milk is available.'),
                           value: _wait,
-                          onChanged: locked ? null : (v) => setState(() => _wait = v),
+                          onChanged: locked ? null : (v) => setState(() => _wait = v ?? false),
                         ),
                         span: 2,
                       ),
                     ]),
                   ),
                   gap,
-                  Panel(
+                  _StepCard(
+                    number: 3,
                     title: 'Supporting documents',
                     child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                       const Text('Attach the doctor\'s prescription. Staff need it to approve the request. PDF, JPG, PNG or WEBP, up to 10 MB each.'),
@@ -464,42 +761,79 @@ class _RequestMilkPageState extends State<RequestMilkPage> {
                           ),
                       ]),
                       const SizedBox(height: 8),
-                      for (final d in _docs)
-                        ListTile(
-                          dense: true,
-                          contentPadding: EdgeInsets.zero,
-                          leading: Icon(d.file.mimeType == 'application/pdf' ? Icons.picture_as_pdf_outlined : Icons.image_outlined),
-                          title: Text(d.file.filename, overflow: TextOverflow.ellipsis),
-                          subtitle: Text('${documentKinds[d.kind]} Â· ${(d.file.bytes.length / 1024).ceil()} KB${d.error != null ? ' Â· ${d.error}' : ''}'),
-                          trailing: d.state == 'Uploading'
-                              ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
-                              : d.state == 'Waiting' && !locked
-                                  ? IconButton(tooltip: 'Remove', icon: const Icon(Icons.close), onPressed: () => setState(() => _docs.remove(d)))
-                                  : StatusBadge(d.state),
-                        ),
+                      const SizedBox(height: 4),
+                      MemberGrid(minWidth: 260, maxColumns: 2, gap: 12, children: [
+                        for (final d in _docs)
+                          Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: MilkLinkColors.paleBlue.withValues(alpha: 0.5),
+                              borderRadius: BorderRadius.circular(MilkLinkRadii.lg),
+                            ),
+                            child: Row(children: [
+                              Icon(d.file.mimeType == 'application/pdf' ? Icons.picture_as_pdf_outlined : Icons.image_outlined, color: MilkLinkColors.primary),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                  Text(d.file.filename, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
+                                  Text('${documentKinds[d.kind]} · ${(d.file.bytes.length / 1024).ceil()} KB${d.error != null ? ' · ${d.error}' : ''}',
+                                      style: Theme.of(context).textTheme.bodySmall),
+                                ]),
+                              ),
+                              if (d.state == 'Uploading')
+                                const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                              else if (d.state == 'Waiting' && !locked)
+                                IconButton(tooltip: 'Remove', icon: const Icon(Icons.close), onPressed: () => setState(() => _docs.remove(d)))
+                              else
+                                StatusBadge(d.state),
+                            ]),
+                          ),
+                      ]),
                     ]),
                   ),
                 ]),
                 Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  Panel(
-                    title: 'Current assessment',
-                    child: a.isEmpty
-                        ? const Text('No assessment is on record yet. Staff assess your child before approving a request.')
-                        : FieldList([
-                            ('Assessed quantity', ml(a['assessedQuantityMl'])),
-                            ('Period', '${day(a['periodStart'])} to ${day(a['periodEnd'])}'),
-                          ], minColumnWidth: 160),
+                  MemberCard(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                      Text('From your record', style: Theme.of(context).textTheme.titleMedium?.copyWith(color: MilkLinkColors.heading, fontWeight: FontWeight.w700)),
+                      const SizedBox(height: 8),
+                      FieldList([
+                        ('Parent / guardian', [g['firstName'], g['middleName'], g['lastName']].where((x) => x != null && '$x'.isNotEmpty).join(' ')),
+                        ('Contact number', g['contactNumber']?.toString()),
+                        ('Child', child['name']?.toString()),
+                        ('Date of birth', day(child['dateOfBirth'])),
+                        ('Gestation at birth', child['gestationWeeks'] == null ? null : '${child['gestationWeeks']} weeks'),
+                      ], minColumnWidth: 160),
+                    ]),
                   ),
                   gap,
-                  Panel(
-                    title: 'Submit',
+                  if (!sufficient) ...[
+                    const InfoBanner('Available milk is below your assessed quantity. You may still submit and choose "I am willing to wait".',
+                        icon: Icons.hourglass_bottom),
+                    gap,
+                  ],
+                  MemberCard(
+                    color: MilkLinkColors.paleBlue.withValues(alpha: 0.45),
                     child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                      Text('4. Review and submit',
+                          style: Theme.of(context).textTheme.titleMedium?.copyWith(color: MilkLinkColors.heading, fontWeight: FontWeight.w700)),
+                      const SizedBox(height: 8),
                       const Text('Staff review the request against the current assessment. The approved quantity cannot be more than the assessed quantity.'),
+                      const SizedBox(height: 12),
+                      for (final s in const ['Submitted', 'Reviewed by staff', 'Prepared and released', 'Received by you'])
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 4),
+                          child: Row(children: [
+                            const Icon(Icons.radio_button_unchecked, size: 16, color: MilkLinkColors.primary),
+                            const SizedBox(width: 8),
+                            Text(s, style: Theme.of(context).textTheme.bodySmall),
+                          ]),
+                        ),
                       const SizedBox(height: 12),
                       FilledButton.icon(
                         onPressed: _submitting ? null : _submit,
                         icon: const Icon(Icons.send),
-                        label: Text(_submitting ? 'Submittingâ€¦' : (locked ? 'Retry failed uploads' : 'Submit request')),
+                        label: Text(_submitting ? 'Submitting…' : (locked ? 'Retry failed uploads' : 'Submit request')),
                       ),
                       if (locked) ...[
                         const SizedBox(height: 8),
@@ -513,6 +847,135 @@ class _RequestMilkPageState extends State<RequestMilkPage> {
           ),
         );
       },
+    );
+  }
+}
+
+/// Numbered section of the guided request form.
+class _StepCard extends StatelessWidget {
+  const _StepCard({required this.number, required this.title, required this.child});
+  final int number;
+  final String title;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return MemberCard(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          CircleAvatar(radius: 16, backgroundColor: MilkLinkColors.primary,
+              child: Text('$number', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700))),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(title,
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(color: MilkLinkColors.heading, fontWeight: FontWeight.w700)),
+          ),
+        ]),
+        const SizedBox(height: 16),
+        child,
+      ]),
+    );
+  }
+}
+
+/// Selectable card for the request type. Null [onTap] once the request exists.
+class _ChoiceTile extends StatelessWidget {
+  const _ChoiceTile({required this.icon, required this.title, required this.body, required this.selected, required this.onTap});
+  final IconData icon;
+  final String title;
+  final String body;
+  final bool selected;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Material(
+      color: selected ? MilkLinkColors.paleBlue : Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(MilkLinkRadii.lg),
+        side: BorderSide(color: selected ? MilkLinkColors.primary : MilkLinkColors.paleBlue, width: selected ? 2 : 1),
+      ),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(MilkLinkRadii.lg),
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Icon(icon, color: MilkLinkColors.primary, size: 28),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(title, style: theme.textTheme.titleSmall?.copyWith(color: MilkLinkColors.heading, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 4),
+                Text(body, style: theme.textTheme.bodySmall),
+              ]),
+            ),
+            Icon(selected ? Icons.check_circle : Icons.radio_button_unchecked, color: MilkLinkColors.primary),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+/// One figure in the at-a-glance band above the request form.
+class _GlanceTile extends StatelessWidget {
+  const _GlanceTile({required this.icon, required this.label, required this.value, this.note, this.color = MilkLinkColors.primary});
+  final IconData icon;
+  final String label;
+  final String value;
+  final String? note;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return MemberCard(
+      padding: const EdgeInsets.all(MilkLinkSpacing.md),
+      child: Row(children: [
+        CircleAvatar(radius: 22, backgroundColor: color.withValues(alpha: 0.12), child: Icon(icon, color: color)),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(label, style: theme.textTheme.bodySmall),
+            Text(value, style: theme.textTheme.titleLarge?.copyWith(color: MilkLinkColors.heading, fontWeight: FontWeight.w700),
+                overflow: TextOverflow.ellipsis),
+            if (note != null) Text(note!, style: theme.textTheme.bodySmall?.copyWith(color: color)),
+          ]),
+        ),
+      ]),
+    );
+  }
+}
+
+/// Full-width notice with an icon, text and actions (open request, not eligible).
+class _NoticeCard extends StatelessWidget {
+  const _NoticeCard({required this.icon, required this.color, required this.title, required this.body, required this.actions});
+  final IconData icon;
+  final Color color;
+  final String title;
+  final String body;
+  final List<Widget> actions;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return MemberCard(
+      color: color.withValues(alpha: 0.08),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Icon(icon, color: color, size: 36),
+        const SizedBox(width: 16),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(title, style: theme.textTheme.titleLarge?.copyWith(color: MilkLinkColors.heading, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 8),
+            Text(body),
+            const SizedBox(height: 16),
+            Wrap(spacing: 8, runSpacing: 8, children: actions),
+          ]),
+        ),
+      ]),
     );
   }
 }

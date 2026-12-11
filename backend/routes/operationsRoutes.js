@@ -18,6 +18,8 @@ schedules.get('/', collection, validate(v.listSchedules, 'query'), c.listSchedul
 schedules.get('/personnel', collection, c.personnel);
 schedules.get('/donors', collection, validate(v.donorLookup, 'query'), c.eligibleDonors);
 schedules.post('/:id/confirm', id, collection, c.confirmSchedule);
+schedules.post('/:id/reject', id, collection, validate(v.reason), c.rejectSchedule);
+schedules.post('/:id/complete', id, collection, c.completeSchedule);
 schedules.post('/:id/assign', id, collection, validate(v.assign), c.assignSchedule);
 schedules.post('/:id/reschedule', id, validate(v.reschedule), c.rescheduleSchedule);
 schedules.post('/:id/cancel', id, validate(v.reason), c.cancelSchedule);

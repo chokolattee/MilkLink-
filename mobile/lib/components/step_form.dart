@@ -110,8 +110,9 @@ class StepFormState extends State<StepForm> {
                 value: (_index + 1) / widget.steps.length,
                 minHeight: 6,
                 backgroundColor: MilkLinkColors.paleBlue,
+                // The "Step N of M" text above is read out; newer Flutter only
+                // accepts a number for a progress bar's semantics value.
                 semanticsLabel: 'Form progress',
-                semanticsValue: 'Step ${_index + 1} of ${widget.steps.length}',
               ),
             ),
           ]),

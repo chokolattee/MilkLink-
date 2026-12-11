@@ -31,6 +31,12 @@ module.exports = {
   async confirmSchedule(req, res) {
     ok(res, await schedules.confirm(req, req.params.id));
   },
+  async rejectSchedule(req, res) {
+    ok(res, await schedules.reject(req, req.params.id, req.valid.body.reason));
+  },
+  async completeSchedule(req, res) {
+    ok(res, await schedules.complete(req, req.params.id));
+  },
   async assignSchedule(req, res) {
     ok(res, await schedules.assign(req, req.params.id, req.valid.body.personnelId));
   },

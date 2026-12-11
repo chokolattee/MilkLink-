@@ -2,7 +2,7 @@
 // milk, requests or schedules on their own. Every notice uses a dedupeKey,
 // so repeated runs (or a restart) never send the same notice twice.
 // Run on one server instance only (JOBS_ENABLED).
-const { Schedule, Event, Inventory, Request, Announcement, User, Donor } = require('../models');
+const { Schedule, Event, Inventory, Request, Announcement, Article, User, Donor } = require('../models');
 const notifications = require('./notificationService');
 const { audienceQueries } = require('../utils/notificationRules');
 
@@ -126,7 +126,36 @@ async function announcementFanOut(now = new Date()) {
   return due.length;
 }
 
-const JOBS = { pickupReminders, eventReminders, expiryAlerts, waitingRequestAlerts, announcementFanOut };
+/**
+ * Notifies the audience of newly published articles. Articles published before
+ * this job existed (more than 7 days ago) are only marked, never announced late.
+ */
+async function articleFanOut(now = new Date()) {
+  const due = await Article.find({
+    status: 'Published',
+    notifiedAt: null,
+    $or: [{ publicationDate: null }, { publicationDate: { $lte: now } }],
+  }).select('title targetAudience publicationDate createdAt');
+  const stale = new Date(now.getTime() - 7 * 24 * HOUR);
+  for (const a of due) {
+    const published = a.publicationDate || a.createdAt;
+    const queries = audienceQueries(a.targetAudience);
+    if (queries.length && published && published >= stale) {
+      const users = await User.find({ $or: queries }).select('_id');
+      await notifications.notifyMany(users.map((u) => u._id), {
+        type: 'article.published',
+        title: 'New article',
+        body: a.title.slice(0, 300),
+        link: { entityType: 'Article', entityId: a._id },
+        dedupeKey: `article:${a._id}`,
+      });
+    }
+    await Article.updateOne({ _id: a._id }, { $set: { notifiedAt: now } });
+  }
+  return due.length;
+}
+
+const JOBS = { pickupReminders, eventReminders, expiryAlerts, waitingRequestAlerts, announcementFanOut, articleFanOut };
 
 let timer = null;
 let running = false;

@@ -3,6 +3,7 @@ import 'package:milklink_shared/milklink_shared.dart';
 import 'package:milklink_website/ui_kit/ui_kit.dart';
 
 import '../navigation/web_nav.dart';
+import 'member_site_shell.dart';
 
 /// Desktop portal frame: collapsible grouped sidebar, top bar with breadcrumb,
 /// notifications and profile menu, and a content workspace.
@@ -25,6 +26,12 @@ class _WebPortalShellState extends State<WebPortalShell> {
   @override
   Widget build(BuildContext context) {
     final user = widget.auth.user!;
+    // Donors and recipients get the website frame (header links, no sidebar);
+    // staff and admins keep the workspace below.
+    final portal = portalOf(user);
+    if (portal == Portal.donor || portal == Portal.recipient) {
+      return MemberSiteShell(auth: widget.auth, location: widget.location, child: widget.child);
+    }
     final groups = webNav(user);
     final current = Modules.forLocation(widget.location);
     final size = Breakpoints.ofContext(context);

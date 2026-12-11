@@ -6,8 +6,15 @@ import 'ui_kit.dart';
 
 /// Pickers and snack messages for this app.
 
-void showSnack(BuildContext context, String message) =>
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+/// Donor and recipient website: a corner toast. Staff portal: a plain snackbar.
+void showSnack(BuildContext context, String message) {
+  if (MemberSite.of(context)) {
+    // Used for both confirmations and errors, so a neutral icon.
+    showMemberToast(context, title: message, icon: Icons.info_outline);
+    return;
+  }
+  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+}
 
 /// Picks a date and a time. Returns null when cancelled.
 Future<DateTime?> pickDateTime(BuildContext context, {DateTime? initial, bool future = true}) async {

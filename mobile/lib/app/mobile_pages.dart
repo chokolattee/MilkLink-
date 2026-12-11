@@ -3,6 +3,7 @@ import 'package:milklink_shared/milklink_shared.dart';
 
 import '../features/account/account_mobile.dart';
 import '../features/common/application_view.dart';
+import '../features/content/content_reader_mobile.dart';
 import '../features/donor/donor_pages.dart';
 import '../features/hub/hub_page.dart';
 import '../features/operations/batch_mobile.dart';
@@ -14,29 +15,15 @@ import '../features/staff/recipient_records.dart';
 import '../features/staff/staff_home.dart';
 import '../features/staff/staff_request_pages.dart';
 
-/// Home for each portal (mobile is exclusively for Staff, Admin, and SuperAdmin).
+/// Home for each portal, chosen from the signed-in account's linked profiles.
 Widget mobileHome(AuthController auth) {
   final u = auth.user;
   if (u == null) return const SizedBox.shrink();
   return switch (portalOf(u)) {
     Portal.admin => AdminHome(auth: auth),
     Portal.staff || Portal.specializedStaff => StaffHome(auth: auth),
-    Portal.donor || Portal.recipient => Scaffold(
-        body: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              const Icon(Icons.lock_outline, size: 48, color: MilkLinkColors.error),
-              const SizedBox(height: 16),
-              const Text('Staff & Admin Access Only', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-              const SizedBox(height: 8),
-              const Text('Donor and Recipient accounts must use the MilkLink website.', textAlign: TextAlign.center),
-              const SizedBox(height: 20),
-              FilledButton(onPressed: auth.logout, child: const Text('Log out')),
-            ]),
-          ),
-        ),
-      ),
+    Portal.donor => DonorHome(auth: auth),
+    Portal.recipient => RecipientHome(auth: auth),
   };
 }
 
@@ -52,7 +39,7 @@ final PlatformPages mobilePages = {
   Modules.myApplication.path: (_, auth, __) => MyApplicationMobile(auth: auth),
 
   // Donor
-  Modules.donationHistory.path: (_, auth, __) => MyDonationsMobile(auth: auth, history: true),
+  Modules.donationHistory.path: (_, auth, p) => MyDonationsMobile(auth: auth, history: true, openId: p['id']),
   Modules.myDonations.path: (_, auth, __) => MyDonationsMobile(auth: auth),
   Modules.mySchedule.path: (_, auth, __) => MyScheduleMobile(auth: auth),
   Modules.screening.path: (_, auth, __) => ScreeningMobile(auth: auth),
@@ -98,6 +85,11 @@ final PlatformPages mobilePages = {
   Modules.notifications.path: (_, auth, __) => NotificationsMobile(auth: auth),
   Modules.sync.path: (_, auth, __) => SyncMobile(auth: auth),
   Modules.news.path: (_, auth, __) => NewsMobile(auth: auth),
+  // Donor and recipient readers: one screen per content type.
+  Modules.announcements.path: (_, auth, p) => ContentListMobile(auth: auth, type: 'announcements', openId: p['id']),
+  Modules.articles.path: (_, auth, p) => ContentListMobile(auth: auth, type: 'articles', openId: p['id']),
+  Modules.events.path: (_, auth, p) => ContentListMobile(auth: auth, type: 'events', openId: p['id']),
+  Modules.myEvents.path: (_, auth, __) => MyEventsMobile(auth: auth),
   Modules.account.path: (_, auth, __) => AccountMobile(auth: auth),
 
   // Website-only modules: a link to one (for example from a notification)

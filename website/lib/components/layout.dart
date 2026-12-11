@@ -12,6 +12,17 @@ class PortalPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Donor and recipient website: photo banner, a full-width section, footer.
+    if (MemberSite.of(context)) {
+      return ListView(padding: EdgeInsets.zero, children: [
+        MemberHero(title: title, subtitle: subtitle, actions: actions),
+        MemberSection(
+          top: MilkLinkSpacing.xl,
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
+        ),
+        const MemberFooter(),
+      ]);
+    }
     final compact = Breakpoints.ofContext(context) == WindowClass.compact;
     final pad = compact ? MilkLinkSpacing.md : MilkLinkSpacing.lg;
     return ListView(padding: EdgeInsets.all(pad), children: [
@@ -44,28 +55,31 @@ class Panel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Card(
-      margin: EdgeInsets.zero,
-      child: Padding(
-        padding: padding,
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-          if (title != null) ...[
-            Wrap(
-              alignment: WrapAlignment.spaceBetween,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                Text(title!, style: Theme.of(context).textTheme.titleMedium),
-                if (trailing != null) trailing!,
-              ],
-            ),
-            const SizedBox(height: 12),
+    final member = MemberSite.of(context);
+    final body = Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+      if (title != null) ...[
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            Text(title!,
+                style: member
+                    ? Theme.of(context).textTheme.titleLarge?.copyWith(color: MilkLinkColors.heading, fontWeight: FontWeight.w700)
+                    : Theme.of(context).textTheme.titleMedium),
+            if (trailing != null) trailing!,
           ],
-          child,
-        ]),
-      ),
-    );
+        ),
+        SizedBox(height: member ? 16 : 12),
+      ],
+      child,
+    ]);
+    // Member website: rounded card with a soft shadow and roomier padding.
+    if (member) {
+      return MemberCard(padding: padding == const EdgeInsets.all(MilkLinkSpacing.md) ? const EdgeInsets.all(MilkLinkSpacing.lg) : padding, child: body);
+    }
+    return Card(margin: EdgeInsets.zero, child: Padding(padding: padding, child: body));
   }
 }
 
@@ -88,7 +102,7 @@ class FieldList extends StatelessWidget {
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(label, style: theme.textTheme.bodySmall),
               const SizedBox(height: 2),
-              SelectableText(value == null || value.isEmpty ? 'â€”' : value, style: theme.textTheme.bodyLarge),
+              SelectableText(value == null || value.isEmpty ? '—' : value, style: theme.textTheme.bodyLarge),
             ]),
           ),
       ]);
@@ -121,6 +135,32 @@ class DetailWorkspace extends StatelessWidget {
   Widget build(BuildContext context) {
     final wide = Breakpoints.ofContext(context).index >= WindowClass.expanded.index;
     final pad = wide ? MilkLinkSpacing.lg : MilkLinkSpacing.md;
+    Widget column(List<Widget> items) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          for (var i = 0; i < items.length; i++) ...[if (i > 0) const SizedBox(height: MilkLinkSpacing.md), items[i]],
+        ]);
+    // Member website: the record's title, status and actions sit in the banner.
+    if (MemberSite.of(context)) {
+      return ListView(padding: EdgeInsets.zero, children: [
+        MemberHero(
+          title: title,
+          subtitle: subtitle,
+          actions: actions,
+          badge: status == null ? null : StatusBadge(status!),
+          leading: onBack == null ? null : IconButton(tooltip: 'Back', onPressed: onBack, icon: const Icon(Icons.arrow_back)),
+        ),
+        MemberSection(
+          top: MilkLinkSpacing.xl,
+          child: wide && side.isNotEmpty
+              ? Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Expanded(flex: 2, child: column(main)),
+                  const SizedBox(width: MilkLinkSpacing.lg),
+                  Expanded(child: column(side)),
+                ])
+              : column([...main, ...side]),
+        ),
+        const MemberFooter(),
+      ]);
+    }
     final header = Wrap(
       alignment: WrapAlignment.spaceBetween,
       crossAxisAlignment: WrapCrossAlignment.center,
@@ -143,9 +183,6 @@ class DetailWorkspace extends StatelessWidget {
         if (actions.isNotEmpty) Wrap(spacing: 8, runSpacing: 8, children: actions),
       ],
     );
-    Widget column(List<Widget> items) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          for (var i = 0; i < items.length; i++) ...[if (i > 0) const SizedBox(height: MilkLinkSpacing.md), items[i]],
-        ]);
     return ListView(padding: EdgeInsets.all(pad), children: [
       header,
       SizedBox(height: pad),
@@ -202,6 +239,20 @@ class KpiCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final color = toneColor(tone);
     final theme = Theme.of(context);
+    // Member website: an open summary tile with a round icon and a large figure.
+    if (MemberSite.of(context)) {
+      return MemberCard(
+        onTap: onTap,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          CircleAvatar(radius: 24, backgroundColor: color.withValues(alpha: 0.12), child: Icon(icon, color: color)),
+          const SizedBox(height: 14),
+          Text(value, style: theme.textTheme.headlineMedium?.copyWith(color: MilkLinkColors.heading, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 2),
+          Text(label, style: theme.textTheme.titleSmall, maxLines: 2, overflow: TextOverflow.ellipsis),
+          if (caption != null) Text(caption!, style: theme.textTheme.bodySmall),
+        ]),
+      );
+    }
     return Card(
       margin: EdgeInsets.zero,
       clipBehavior: Clip.antiAlias,
@@ -273,8 +324,9 @@ class BarCompare extends StatelessWidget {
                   minHeight: 14,
                   color: color,
                   backgroundColor: MilkLinkColors.paleBlue,
-                  semanticsLabel: label,
-                  semanticsValue: '$value$unit',
+                  // Newer Flutter only accepts a number for a progress bar's
+                  // semantics value, so the amount goes in the label.
+                  semanticsLabel: '$label: $value$unit',
                 ),
               ),
             ),

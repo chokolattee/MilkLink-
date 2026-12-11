@@ -28,9 +28,12 @@ const maxTabs = 5;
 const mobileTabLabels = {
   'home': 'Home',
   'my-donations': 'Donations',
-  'my-schedule': 'Schedule',
-  'my-requests': 'Requests',
+  'my-schedule': 'Donate',
+  'donation-history': 'History',
+  'my-requests': 'Track',
   'request-milk': 'Request',
+  'my-request-history': 'History',
+  'events': 'Events',
   'news': 'Learn',
   'profile': 'Profile',
   'more': 'More',
@@ -70,19 +73,20 @@ final _specializedSlots = <(List<String>, _Slot)>[
 
 List<_Slot> _slotsFor(AppUser user) {
   switch (portalOf(user)) {
+    // Donors: donate and history up front. Recipients: track, request (centre) and history.
     case Portal.donor:
       return [
         [Modules.home],
-        [Modules.myDonations],
         [Modules.mySchedule],
-        [Modules.news],
+        [Modules.donationHistory],
+        [Modules.events],
       ];
     case Portal.recipient:
       return [
         [Modules.home],
         [Modules.myRequests],
         [Modules.requestMilk],
-        [Modules.news],
+        [Modules.myRequestHistory],
       ];
     case Portal.staff:
       return [
@@ -148,6 +152,10 @@ const _sectionOf = {
   'audit-logs': 'Administration',
   'content': 'Administration',
   'news': 'Information',
+  'events': 'Information',
+  'my-events': 'Information',
+  'announcements': 'Information',
+  'articles': 'Information',
   'notifications': 'Account',
   'sync': 'Account',
   'account': 'Account',
@@ -168,8 +176,11 @@ MobileNav mobileNav(AppUser user) {
   }
   tabs.add(hub);
 
+  // Donors and recipients read Events, Announcements and Articles on their own
+  // screens, so the combined staff News page is not listed for them.
+  final member = user.isDonor || user.isRecipient;
   final rest = Modules.forPlatform(ModulePlatform.mobile)
-      .where((m) => m.visibleTo(user) && !tabs.contains(m) && m != Modules.profile && m != Modules.more)
+      .where((m) => m.visibleTo(user) && !tabs.contains(m) && m != Modules.profile && m != Modules.more && !(member && m == Modules.news))
       .toList();
   final grouped = <String, List<MilkModule>>{};
   for (final m in rest) {

@@ -40,7 +40,7 @@ const _error = {
 const _info = {
   'UnderReview', 'Processing', 'PrePasteurizationTesting', 'Pasteurization', 'PostPasteurizationTesting', 'Cooling',
   'ForPreparation', 'ReadyForRelease', 'ForPickupOrDelivery', 'InProgress', 'Syncing', 'AwaitingPasteurization',
-  'PasteurizedStorage',
+  'PasteurizedStorage', 'Assigned', 'Collected',
 };
 const _neutral = {'Draft', 'Unverified', 'Inactive', 'Recorded'};
 
@@ -68,6 +68,15 @@ Color toneColor(StatusTone tone) {
   }
 }
 
+/// Display names that differ from the stored value. Donation collection
+/// requests keep their stored statuses (Requested, Scheduled); donors and
+/// staff see them as "Pending Confirmation" and "Confirmed".
+const _statusDisplay = {
+  'Requested': 'Pending Confirmation',
+  'Scheduled': 'Confirmed',
+};
+
 /// "ReadyForRelease" -> "Ready For Release"; labels already containing spaces are unchanged.
 String statusLabel(String status) =>
-    status.contains(' ') ? status : status.replaceAllMapped(RegExp(r'(?<=[a-z])(?=[A-Z])'), (_) => ' ');
+    _statusDisplay[status] ??
+    (status.contains(' ') ? status : status.replaceAllMapped(RegExp(r'(?<=[a-z])(?=[A-Z])'), (_) => ' '));

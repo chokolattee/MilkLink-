@@ -50,6 +50,8 @@ const articleSchema = new Schema(
     ...shared,
     author: { type: ObjectId, ref: 'User', required: true },
     attachments: [{ type: ObjectId, ref: 'File' }],
+    // Set by the background job once the audience has been told about the article.
+    notifiedAt: { type: Date, default: null },
   },
   { timestamps: true }
 );

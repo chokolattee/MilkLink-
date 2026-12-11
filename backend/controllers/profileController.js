@@ -2,6 +2,7 @@
 const donorService = require('../services/donorService');
 const recipientService = require('../services/recipientService');
 const accountService = require('../services/accountService');
+const addressBook = require('../services/addressBookService');
 const { ok, created } = require('../utils/response');
 const { parsePagination } = require('../utils/query');
 
@@ -16,6 +17,22 @@ module.exports = {
   },
   async updateMyDonor(req, res) {
     ok(res, await donorService.updateDonor(req, req.user.donor, req.valid.body));
+  },
+  // Pickup address book
+  async myAddresses(req, res) {
+    ok(res, await addressBook.list(req.user));
+  },
+  async addAddress(req, res) {
+    created(res, await addressBook.add(req, req.valid.body));
+  },
+  async updateAddress(req, res) {
+    ok(res, await addressBook.update(req, req.valid.params.addressId, req.valid.body));
+  },
+  async setDefaultAddress(req, res) {
+    ok(res, await addressBook.setDefault(req, req.valid.params.addressId));
+  },
+  async removeAddress(req, res) {
+    ok(res, await addressBook.remove(req, req.valid.params.addressId));
   },
   async getDonor(req, res) {
     ok(res, await donorService.getDonor(req.params.id));

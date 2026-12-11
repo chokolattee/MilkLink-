@@ -59,4 +59,33 @@ async function update(req, id, input) {
   return outpost;
 }
 
-module.exports = { list, create, update };
+// Demo collection posts across Pasig City districts. Addresses are barangay-level
+// placeholders and no contact numbers are invented: admins replace them with
+// verified details (and clear "Sample") or deactivate them.
+const SAMPLE_OUTPOSTS = [
+  { name: 'Sample Post - Kapitolyo', barangay: 'Kapitolyo', operatingDays: ['Mon', 'Wed', 'Fri'], operatingHours: '8:00 AM - 12:00 PM' },
+  { name: 'Sample Post - Caniogan', barangay: 'Caniogan', operatingDays: ['Tue', 'Thu'], operatingHours: '8:00 AM - 12:00 PM' },
+  { name: 'Sample Post - Manggahan', barangay: 'Manggahan', operatingDays: ['Mon', 'Thu'], operatingHours: '1:00 PM - 4:00 PM' },
+  { name: 'Sample Post - Rosario', barangay: 'Rosario', operatingDays: ['Tue', 'Fri'], operatingHours: '8:00 AM - 12:00 PM' },
+  { name: 'Sample Post - Santolan', barangay: 'Santolan', operatingDays: ['Wed', 'Sat'], operatingHours: '9:00 AM - 1:00 PM' },
+  { name: 'Sample Post - Pinagbuhatan', barangay: 'Pinagbuhatan', operatingDays: ['Mon', 'Fri'], operatingHours: '1:00 PM - 4:00 PM' },
+].map((o) => ({
+  ...o,
+  address: `Barangay ${o.barangay}, Pasig City (sample location - not verified)`,
+  contactPerson: 'To be assigned',
+  isSample: true,
+  active: true,
+  notes: 'Sample record for setup. Replace with a verified location and contact, or deactivate.',
+}));
+
+async function createSamples(req) {
+  const added = [];
+  for (const s of SAMPLE_OUTPOSTS) {
+    if (await Outpost.exists(sameName(s.name))) continue;
+    added.push(await Outpost.create({ ...s, createdBy: req.user._id }));
+  }
+  await audit.log({ req, action: 'outpost.samples_created', entityType: 'Outpost', details: { count: added.length } });
+  return { added: added.length, skipped: SAMPLE_OUTPOSTS.length - added.length };
+}
+
+module.exports = { list, create, update, createSamples, SAMPLE_OUTPOSTS };

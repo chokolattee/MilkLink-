@@ -137,16 +137,24 @@ String? notificationRoute(Map<String, dynamic> n, {required AppUser? user}) {
   final id = link['entityId'];
   switch (type) {
     case 'Schedule':
-      return donor ? '/app/my-donations' : '/app/schedules';
+      return donor ? '/app/my-schedule' : '/app/schedules';
     case 'Donation':
-      return donor ? '/app/my-donations' : (id == null ? '/app/donations' : '/app/donations/$id');
+      if (donor) return id == null ? '/app/my-donations/history' : '/app/my-donations/history?id=$id';
+      return id == null ? '/app/donations' : '/app/donations/$id';
     case 'Request':
       return id == null ? null : '/app/requests/$id';
     case 'MilkBatch':
       return id == null ? '/app/batches' : '/app/batches/$id';
+    // Donors and recipients have one page per content type; staff use News and Events.
     case 'Announcement':
-    case 'Event':
+      if (donor || recipient) return id == null ? '/app/announcements' : '/app/announcements?id=$id';
       return '/app/news';
+    case 'Article':
+      if (donor || recipient) return id == null ? '/app/articles' : '/app/articles?id=$id';
+      return '/app/news?type=articles';
+    case 'Event':
+      if (donor || recipient) return id == null ? '/app/events' : '/app/events?id=$id';
+      return '/app/news?type=events';
     case 'DonorApplication':
     case 'RecipientApplication':
       return donor || recipient ? '/app/my-application' : null;

@@ -5,7 +5,7 @@ import 'package:milklink_website/ui_kit/ui_kit.dart';
 /// Date text for an API value.
 String day(dynamic v) => formatDate(parseDate(v));
 String when(dynamic v) => formatDateTime(parseDate(v));
-String ml(dynamic v) => v == null ? 'â€”' : formatMl(v);
+String ml(dynamic v) => v == null ? '—' : formatMl(v);
 Map<String, dynamic> mapOf(dynamic v) => v is Map ? Map<String, dynamic>.from(v) : <String, dynamic>{};
 
 /// Loads data once and shows loading, error (with retry) and content states.

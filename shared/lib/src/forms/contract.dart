@@ -135,7 +135,8 @@ class ApplicationContract {
     if (value == null) return lang == Lang.en ? 'Not applicable' : 'Hindi naaangkop';
     String label(String v) {
       final matches = q.options.where((o) => o.value == v);
-      final text = matches.isEmpty ? v : matches.first.label.of(lang);
+      // A formatted answer is in one language, like Yes/No above.
+      final text = matches.isEmpty ? v : matches.first.label.only(lang);
       final other = answers['${q.id}Other'];
       return v == q.otherOption && other != null ? '$text: $other' : text;
     }

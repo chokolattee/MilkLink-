@@ -23,7 +23,7 @@ Iterable<String> keys(List<NavGroup> g) => g.expand((e) => e.modules).map((m) =>
 void main() {
   test('donor sidebar is grouped and has no staff modules', () {
     final nav = webNav(user('Donor'));
-    expect(titles(nav), ['Overview', 'My Record', 'Donations', 'Information', 'Account']);
+    expect(titles(nav), ['Overview', 'Donations', 'Information', 'Profile', 'Account']);
     expect(keys(nav), isNot(contains('requests')));
   });
 

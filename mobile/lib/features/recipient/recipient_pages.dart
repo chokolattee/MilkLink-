@@ -6,6 +6,7 @@ import '../../components/cards.dart';
 import '../../components/local_fetch.dart';
 import '../../components/mobile_dialogs.dart';
 import '../../components/mobile_records.dart';
+import '../../components/portal_widgets.dart';
 import '../../components/record_list.dart';
 
 /// Mobile path of a recipient's own request (the website and staff use `/app/requests/:id`).
@@ -45,15 +46,23 @@ class RecipientHome extends StatelessWidget {
         optionalList(api.get('/requests/mine')),
       ]),
       builder: (context, data, _) {
+        final d = data[0] as Map<String, dynamic>;
         final rec = data[1] as Map<String, dynamic>;
         final requests = data[2] as List<Map<String, dynamic>>;
+        final stats = mapOf(d['requestStats']);
+        final news = mapOf(d['news']);
         final child = mapOf(rec['child']);
         final a = mapOf(rec['assessment']);
         final active = requests.where((r) => !closedRequestStatuses.contains(r['status'])).firstOrNull;
         final canRequest = active == null && rec['status'] == 'Active';
+        // Recipient home leads with the open request, then figures and shortcuts.
         return [
-          Inset(Text('Hello, ${auth.user!.fullName}', style: Theme.of(context).textTheme.titleLarge)),
-          if (rec.isNotEmpty) Inset(Text('Recipient ${rec['recipientCode']}', style: Theme.of(context).textTheme.bodySmall)),
+          PortalHeader(
+            greeting: 'Welcome, ${auth.user!.fullName}',
+            caption: rec.isEmpty ? 'Recipient' : 'Recipient ${rec['recipientCode']}${child['name'] == null ? '' : ' · ${child['name']}'}',
+            figure: '${stats['total'] ?? 0}',
+            figureLabel: 'Milk requests made',
+          ),
           if (rec.isEmpty) const Inset(InfoBanner('No recipient record is linked to this account yet. Contact the Human Milk Bank.')),
           if (active != null)
             StatusCard(
@@ -67,8 +76,8 @@ class RecipientHome extends StatelessWidget {
                       ? 'Staff asked for a correction. Open the request to fix and resubmit it.'
                       : '${active['requestType']} Â· requested ${ml(active['requestedQuantityMl'])}'
                           '${active['approvedQuantityMl'] == null ? '' : ' Â· approved ${ml(active['approvedQuantityMl'])}'}',
-              action: 'Open request',
-              onAction: () => milkLinkGo(context, myRequestPath(active['_id'])),
+              action: 'Track my request',
+              onAction: () => milkLinkGo(context, Modules.myRequests.path),
             )
           else if (rec.isNotEmpty)
             StatusCard(
@@ -82,12 +91,22 @@ class RecipientHome extends StatelessWidget {
               onAction: canRequest ? () => milkLinkGo(context, Modules.requestMilk.path) : null,
             ),
           FigureGrid(tiles: [
-            FigureTile(label: 'Assessed quantity', value: a.isEmpty ? 'â€”' : ml(a['assessedQuantityMl']), icon: Icons.assignment_turned_in_outlined,
+            FigureTile(label: 'Pending', value: '${stats['pending'] ?? 0}', icon: Icons.pending_actions,
+                onTap: () => milkLinkGo(context, Modules.myRequests.path)),
+            FigureTile(label: 'Approved', value: '${stats['approved'] ?? 0}', icon: Icons.check_circle_outline,
+                onTap: () => milkLinkGo(context, Modules.myRequests.path)),
+            FigureTile(label: 'Fulfilled', value: '${stats['fulfilled'] ?? 0}', icon: Icons.task_alt,
+                onTap: () => milkLinkGo(context, Modules.myRequestHistory.path)),
+            FigureTile(label: 'Assessed quantity', value: a.isEmpty ? '-' : ml(a['assessedQuantityMl']), icon: Icons.assignment_turned_in_outlined,
                 onTap: () => milkLinkGo(context, Modules.assessment.path)),
-            FigureTile(label: 'Assessment valid until', value: a.isEmpty ? 'â€”' : day(a['periodEnd']), icon: Icons.event_outlined),
-            FigureTile(label: 'Requested (open)', value: active == null ? 'â€”' : ml(active['requestedQuantityMl']), icon: Icons.local_drink_outlined),
-            FigureTile(label: 'Approved (open)', value: active?['approvedQuantityMl'] == null ? 'â€”' : ml(active!['approvedQuantityMl']),
-                icon: Icons.check_circle_outline),
+          ]),
+          QuickActionGrid(actions: [
+            QuickAction('Request Donor Milk', Icons.add_circle_outline, Modules.requestMilk.path, primary: true),
+            QuickAction('Track My Request', Icons.track_changes_outlined, Modules.myRequests.path),
+            QuickAction('Request History', Icons.history, Modules.myRequestHistory.path),
+            QuickAction('Events', Icons.event_outlined, Modules.events.path),
+            QuickAction('Announcements', Icons.campaign_outlined, Modules.announcements.path),
+            QuickAction('Articles', Icons.menu_book_outlined, Modules.articles.path),
           ]),
           if (child.isNotEmpty)
             SectionCard(
@@ -114,6 +133,8 @@ class RecipientHome extends StatelessWidget {
                       ),
                   ]),
           ),
+          NewsSection(title: 'Latest announcements', items: asMaps(news['announcements']), type: 'announcements'),
+          NewsSection(title: 'Articles for families', items: asMaps(news['articles']), type: 'articles'),
         ];
       },
     );
@@ -122,7 +143,8 @@ class RecipientHome extends StatelessWidget {
 
 // ============================================================ requests
 
-/// Open requests, or (with [history]) completed, rejected and cancelled ones.
+/// Without [history]: Track My Request, the open request as a vertical
+/// tracker with staff remarks. With [history]: every request as cards.
 class MyRequestsMobile extends StatefulWidget {
   const MyRequestsMobile({super.key, required this.auth, this.history = false});
   final AuthController auth;
@@ -133,11 +155,11 @@ class MyRequestsMobile extends StatefulWidget {
 }
 
 class _MyRequestsMobileState extends State<MyRequestsMobile> {
+  // `_group` lets the filter sheet filter by Pending / Approved / Fulfilled.
   late final MobileListQuery _q = MobileListQuery(
     fetch: localFetch(
-      () async => (await widget.auth.api.get('/requests/mine')).data,
-      searchKeys: const ['requestNumber', 'facility'],
-      keep: (r) => closedRequestStatuses.contains(r['status']) == widget.history,
+      () async => asMaps((await widget.auth.api.get('/requests/mine')).data).map((r) => {...r, '_group': requestGroupOf(r['status'])}).toList(),
+      searchKeys: const ['requestNumber', 'facility', 'requestType'],
     ),
     sortKey: 'requestDate',
   );
@@ -149,41 +171,110 @@ class _MyRequestsMobileState extends State<MyRequestsMobile> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    final statuses = widget.history
-        ? closedRequestStatuses
-        : requestStatusLabels.keys.where((s) => !closedRequestStatuses.contains(s)).toList();
+  Widget build(BuildContext context) => widget.history ? _history(context) : _track(context);
+
+  Widget _track(BuildContext context) {
+    return MobileAsync<List<Map<String, dynamic>>>(
+      load: () async => asMaps((await widget.auth.api.get('/requests/mine')).data),
+      builder: (context, all, _) {
+        final open = all.where((r) => !closedRequestStatuses.contains(r['status'])).toList();
+        if (open.isEmpty) {
+          return [
+            const StatusCard(
+              title: 'No open request',
+              message: 'You have no milk request in progress. You can have one open request at a time.',
+              icon: Icons.track_changes_outlined,
+            ),
+            Inset(FilledButton.icon(
+              style: wideButton,
+              onPressed: () => milkLinkGo(context, Modules.requestMilk.path),
+              icon: const Icon(Icons.add),
+              label: const Text('Request donor milk'),
+            )),
+            Inset(OutlinedButton(style: wideOutlined, onPressed: () => milkLinkGo(context, Modules.myRequestHistory.path), child: const Text('Request history'))),
+          ];
+        }
+        return [for (final r in open) ...trackerCards(context, r)];
+      },
+    );
+  }
+
+  Widget _history(BuildContext context) {
     return RecordList(
       query: _q,
-      searchHint: widget.history ? 'Request number or facility' : null,
-      emptyMessage: widget.history ? 'No closed requests.' : 'You have no open request.',
-      header: [
-        if (!widget.history)
-          Inset(Row(children: [
-            const Expanded(child: Text('You can have one open request at a time.')),
-            TextButton(onPressed: () => milkLinkGo(context, Modules.myRequestHistory.path), child: const Text('History')),
-          ])),
-      ],
+      searchHint: 'Request ID, type or facility',
+      emptyMessage: 'No requests yet.',
       filters: [
-        MobileFilter('status', 'Status', statuses, labels: requestStatusLabels),
+        MobileFilter('_group', 'Status group', requestGroups.keys.toList(), labels: requestGroupLabels),
+        MobileFilter('status', 'Exact status', requestStatusLabels.keys.toList(), labels: requestStatusLabels),
         const MobileFilter('requestType', 'Request type', ['Inpatient', 'Outpatient']),
       ],
       sorts: const [
         MobileSort('requestDate', 'Newest first'),
         MobileSort('requestDate', 'Oldest first', ascending: true),
+        MobileSort('requestedQuantityMl', 'Largest quantity'),
       ],
-      itemBuilder: (context, r) => RecordCard(
-        title: '${r['requestNumber']}',
-        status: requestLabel(r['status']),
-        lines: [
-          (Icons.event, '${r['requestType']} Â· ${day(r['requestDate'])}'),
-          (Icons.local_drink_outlined,
-              'Requested ${ml(r['requestedQuantityMl'])}${r['approvedQuantityMl'] == null ? '' : ' Â· approved ${ml(r['approvedQuantityMl'])}'}'),
-        ],
-        onTap: () => milkLinkGo(context, myRequestPath(r['_id'])),
-      ),
+      itemBuilder: (context, r) {
+        final fulfilled = requestFulfilledAt(r);
+        return RecordCard(
+          title: '${r['requestNumber']}',
+          status: requestLabel(r['status']),
+          lines: [
+            (Icons.event, 'Submitted ${day(r['requestDate'])} · ${r['requestType']}'),
+            (Icons.local_drink_outlined, 'Requested ${ml(r['requestedQuantityMl'])} · approved ${ml(r['approvedQuantityMl'])}'),
+            if (fulfilled != null) (Icons.task_alt, 'Fulfilled ${formatDate(fulfilled)}'),
+          ],
+          onTap: () => milkLinkGo(context, myRequestPath(r['_id'])),
+        );
+      },
     );
   }
+}
+
+/// The tracker for one request: key facts, timeline and staff remarks.
+List<Widget> trackerCards(BuildContext context, Map<String, dynamic> r) {
+  final remarks = requestRemarks(r);
+  return [
+    StatusCard(
+      title: 'Request ${r['requestNumber']}',
+      status: requestLabel(r['status']),
+      tone: statusTone('${r['status']}'),
+      icon: Icons.local_drink_outlined,
+      message: r['status'] == 'WaitingForMilkAvailability'
+          ? 'Approved and waiting for milk to become available. You will be notified.'
+          : r['status'] == 'ForCorrection'
+              ? 'Staff asked for a correction. Open the details to fix and resubmit.'
+              : 'Last update ${formatDateTime(requestLastUpdate(r))}.',
+      action: 'Full details',
+      onAction: () => milkLinkGo(context, myRequestPath(r['_id'])),
+    ),
+    SectionCard(
+      title: 'Summary',
+      child: FactList([
+        ('Request ID', '${r['requestNumber']}'),
+        ('Submitted', day(r['requestDate'])),
+        ('Requested quantity', ml(r['requestedQuantityMl'])),
+        ('Approved quantity', ml(r['approvedQuantityMl'])),
+        ('Current status', requestLabel(r['status'])),
+        ('Last update', formatDateTime(requestLastUpdate(r))),
+      ]),
+    ),
+    SectionCard(title: 'Status timeline', child: ProgressTimeline(requestTimeline(r))),
+    SectionCard(
+      title: 'Staff remarks and instructions',
+      child: remarks.isEmpty
+          ? const Text('No remarks from the Human Milk Bank yet.')
+          : Column(children: [
+              for (final m in remarks)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.chat_bubble_outline),
+                  title: Text(m.text),
+                  subtitle: Text('${requestLabel(m.status)} · ${formatDateTime(m.at)}'),
+                ),
+            ]),
+    ),
+  ];
 }
 
 /// A recipient's own request: status, progress, documents, and the owner's
@@ -275,7 +366,21 @@ class _MyRequestDetailMobileState extends State<MyRequestDetailMobile> {
               ('Reviewer note', mapOf(r['approval'])['decisionReason']?.toString()),
             ]),
           ),
+          Inset(Text('Last update ${formatDateTime(requestLastUpdate(r))}', style: Theme.of(context).textTheme.bodySmall)),
           SectionCard(title: 'Progress', child: ProgressTimeline(requestTimeline(r))),
+          if (requestRemarks(r).isNotEmpty)
+            SectionCard(
+              title: 'Staff remarks and instructions',
+              child: Column(children: [
+                for (final m in requestRemarks(r))
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.chat_bubble_outline),
+                    title: Text(m.text),
+                    subtitle: Text('${requestLabel(m.status)} · ${formatDateTime(m.at)}'),
+                  ),
+              ]),
+            ),
           if (disp['method'] != null)
             SectionCard(
               title: 'Release and hand-over',

@@ -1,6 +1,6 @@
 // Phase 7: milk requests, approval, allocation, dispensing and delivery.
 // MilkLink checks records and quantities; authorized staff make every decision.
-const { Request, Recipient, Inventory, User, Counter, File } = require('../models');
+const { Request, Recipient, RecipientApplication, Inventory, User, Counter, File } = require('../models');
 const ApiError = require('../utils/ApiError');
 const { paginate, searchRegex, sortFrom } = require('../utils/query');
 const { withTransaction } = require('../utils/transaction');
@@ -95,6 +95,11 @@ async function create(req, input, idempotencyKey) {
   const recipient = await Recipient.findById(recipientId);
   if (!recipient || recipient.archivedAt) throw ApiError.notFound('Recipient not found');
   if (recipient.status !== 'Active') throw ApiError.conflict('Only active recipients can request milk');
+  // Families need a current assessment before asking; staff filing for a recipient
+  // keep the existing flow, where the reviewer's validation blocks approval instead.
+  if (!staff && !rules.assessmentCurrent(recipient.assessment)) {
+    throw ApiError.conflict('A current milk assessment from the Human Milk Bank is required before requesting milk');
+  }
   const open = await Request.exists({ recipient: recipient._id, status: { $nin: rules.CLOSED } });
   if (open) throw ApiError.conflict('This recipient already has an open request');
 
@@ -139,6 +144,7 @@ async function create(req, input, idempotencyKey) {
       await audit.log({ req, action: 'request.created', entityType: 'Request', entityId: created._id, details: { quantityMl: created.requestedQuantityMl, type: created.requestType }, session });
       return created;
     });
+    await notifyRecipient(request, 'Milk request submitted', `Request ${request.requestNumber} was submitted and is waiting for staff review.`);
     return { request, replayed: false };
   } catch (err) {
     if (err && err.code === 11000 && err.keyPattern && err.keyPattern.idempotencyKey) {
@@ -510,7 +516,54 @@ async function stock() {
   return { availableMl: await availableMl() };
 }
 
+/**
+ * What the signed-in recipient needs before requesting milk: whether they may
+ * request now (and why not), their current assessment, any open request, and
+ * how much released milk is available. Read-only; create() repeats every check.
+ */
+async function eligibility(user) {
+  const recipient = user.recipient ? await Recipient.findById(user.recipient).select('recipientCode status archivedAt assessment child guardian') : null;
+  if (!recipient || recipient.archivedAt) throw ApiError.notFound('No recipient profile is linked to this account');
+  const [open, available, app] = await Promise.all([
+    Request.findOne({ recipient: recipient._id, status: { $nin: rules.CLOSED } }).select('requestNumber status requestedQuantityMl requestDate'),
+    availableMl(),
+    // The approved registration supplies form defaults (hospital admission).
+    RecipientApplication.findOne({ recipient: recipient._id, status: 'Approved' })
+      .sort({ submittedAt: -1 })
+      .select('referenceNumber hospitalAdmitted hospitalName whenNeeded'),
+  ]);
+  const reasons = [];
+  if (recipient.status !== 'Active') reasons.push('Your recipient registration is not active yet');
+  if (!rules.assessmentCurrent(recipient.assessment)) reasons.push('You need a current milk assessment from the Human Milk Bank');
+  if (open) reasons.push(`You already have an open request (${open.requestNumber})`);
+  const a = recipient.assessment;
+  return {
+    canRequest: reasons.length === 0,
+    reasons,
+    recipient: {
+      recipientCode: recipient.recipientCode,
+      status: recipient.status,
+      child: recipient.child,
+      guardian: recipient.guardian,
+    },
+    assessment: a
+      ? { assessedQuantityMl: a.assessedQuantityMl, periodStart: a.periodStart, periodEnd: a.periodEnd, current: rules.assessmentCurrent(a) }
+      : null,
+    openRequest: open,
+    availableMl: available,
+    // Defaults for the request form; the family can still change them.
+    prefill: {
+      requestType: app && app.hospitalAdmitted ? 'Inpatient' : 'Outpatient',
+      facility: (app && app.hospitalAdmitted && app.hospitalName) || null,
+      requestedQuantityMl: a ? a.assessedQuantityMl : null,
+      applicationReference: app ? app.referenceNumber : null,
+    },
+    // Enough released milk now for the assessed quantity; otherwise the family may choose to wait.
+    sufficient: a ? available >= a.assessedQuantityMl : false,
+  };
+}
+
 module.exports = {
   create, list, mine, get, validation, update, attachDocument, review, recheck,
-  suggestion, allocate, deallocate, prepare, dispense, complete, cancel, couriers, stock,
+  suggestion, allocate, deallocate, prepare, dispense, complete, cancel, couriers, stock, eligibility,
 };

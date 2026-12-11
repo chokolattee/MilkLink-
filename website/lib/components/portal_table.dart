@@ -133,6 +133,8 @@ class _PortalTableState extends State<PortalTable> {
 
   @override
   Widget build(BuildContext context) {
+    // Donor and recipient website: records as cards, never a data table.
+    if (MemberSite.of(context)) return _memberCards(context);
     return Card(
       margin: EdgeInsets.zero,
       clipBehavior: Clip.antiAlias,
@@ -150,6 +152,53 @@ class _PortalTableState extends State<PortalTable> {
         _pager(context),
       ]),
     );
+  }
+
+  /// Member website layout: a responsive grid of rounded activity cards. The
+  /// first column is the card title; a status column becomes a badge; other
+  /// columns are label and value lines. Paging stays at the bottom.
+  Widget _memberCards(BuildContext context) {
+    final theme = Theme.of(context);
+    // The status column (by its heading) becomes a badge under the title.
+    final statusCol = widget.columns.where((c) => c.label == 'Status' || c.label == 'Collection').firstOrNull;
+    final rest = widget.columns.skip(1).where((c) => c != statusCol).toList();
+    Widget card(RecordRow r) {
+      return MemberCard(
+        onTap: widget.onRowTap == null ? null : () => widget.onRowTap!(r),
+        padding: const EdgeInsets.all(MilkLinkSpacing.md + 4),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Expanded(
+              child: DefaultTextStyle.merge(
+                style: theme.textTheme.titleMedium?.copyWith(color: MilkLinkColors.heading, fontWeight: FontWeight.w700),
+                child: widget.columns.first.cell(r),
+              ),
+            ),
+            if (widget.rowActions.isNotEmpty) _actionsMenu(r),
+          ]),
+          if (statusCol != null) ...[const SizedBox(height: 8), statusCol.cell(r)],
+          const SizedBox(height: 12),
+          for (final c in rest)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                SizedBox(width: 110, child: Text(c.label, style: theme.textTheme.bodySmall)),
+                Expanded(child: DefaultTextStyle.merge(style: theme.textTheme.bodyMedium, child: c.cell(r))),
+              ]),
+            ),
+        ]),
+      );
+    }
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (q.loading) const LinearProgressIndicator(minHeight: 2),
+      if (q.error != null) ErrorBanner(q.error!),
+      if (!q.loading && q.rows.isEmpty && q.error == null)
+        MemberCard(child: EmptyState(widget.emptyMessage, icon: Icons.inbox_outlined))
+      else
+        MemberGrid(minWidth: 320, children: [for (final r in q.rows) card(r)]),
+      if (q.total > q.pageSize) ...[const SizedBox(height: 12), _pager(context)],
+    ]);
   }
 
   Widget _bulkBar(BuildContext context) => Container(

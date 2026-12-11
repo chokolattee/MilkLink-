@@ -33,17 +33,26 @@ void main() {
   test('donors end on Profile, which holds their application, alerts and sync', () {
     final nav = mobileNav(user('Donor'));
     expect(keys(nav.tabs).first, 'home');
-    expect(keys(nav.tabs), ['home', 'my-donations', 'my-schedule', 'news', 'profile']);
+    expect(keys(nav.tabs), ['home', 'my-schedule', 'donation-history', 'events', 'profile']);
     expect(nav.hub, Modules.profile);
-    expect(keys(nav.hubModules), containsAll(['my-application', 'screening', 'donation-history', 'notifications', 'sync', 'account']));
+    expect(keys(nav.hubModules),
+        containsAll(['my-application', 'screening', 'my-donations', 'my-events', 'announcements', 'articles', 'notifications', 'sync', 'account']));
     expect(keys(nav.hubModules), isNot(contains('requests')));
+    expect(keys(nav.hubModules), isNot(contains('news')));
   });
 
   test('recipients end on Profile and put their requests up front', () {
     final nav = mobileNav(user('Recipient'));
-    expect(keys(nav.tabs), ['home', 'my-requests', 'request-milk', 'news', 'profile']);
+    expect(keys(nav.tabs), ['home', 'my-requests', 'request-milk', 'my-request-history', 'profile']);
     expect(centreActionKeys, contains(nav.tabs[2].key));
-    expect(keys(nav.hubModules), containsAll(['my-application', 'child', 'assessment', 'my-request-history']));
+    expect(keys(nav.hubModules), containsAll(['my-application', 'child', 'assessment', 'events', 'my-events', 'announcements', 'articles']));
+    expect(keys(nav.hubModules), isNot(contains('donation-history')));
+  });
+
+  test('staff keep the combined News page and never see the member readers', () {
+    final k = keys(mobileNav(user('Staff', ['requests.manage'])).hubModules);
+    expect(k, contains('news'));
+    expect(k, isNot(contains('announcements')));
   });
 
   test('staff and admins end on More', () {

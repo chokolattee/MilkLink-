@@ -15,6 +15,7 @@ const staffView = requirePermission('requests.manage', 'inventory.manage', 'deli
 const r = express.Router();
 r.use(authenticate());
 r.get('/mine', requireProfile('recipient'), c.mine);
+r.get('/eligibility', requireProfile('recipient'), c.eligibility); // recipient's own checks before Request Donor Milk
 r.get('/stock', staffView, c.stock);
 r.get('/couriers', release, c.couriers);
 // Recipients create their own requests; staff with requests.manage may file one for a recipient.

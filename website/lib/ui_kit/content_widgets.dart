@@ -130,16 +130,31 @@ class ContentCard extends StatelessWidget {
     final theme = Theme.of(context);
     final cover = coverUrl(item);
     final summary = contentSummary(item);
+    // Member website: every card has a picture (the cover, or brand artwork)
+    // and sits in a rounded card like the landing page's news cards.
+    final member = MemberSite.of(context);
+    final art = MemberArtwork(
+        icon: switch (type) { 'events' => Icons.event_outlined, 'articles' => Icons.menu_book_outlined, _ => Icons.campaign_outlined }, height: 170);
     return Card(
       margin: EdgeInsets.zero,
       clipBehavior: Clip.antiAlias,
+      elevation: member ? 0 : null,
+      shape: member
+          ? RoundedRectangleBorder(borderRadius: BorderRadius.circular(MilkLinkRadii.xl), side: const BorderSide(color: Color(0xFFE3EAF4)))
+          : null,
       child: InkWell(
         onTap: onOpen,
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
           if (cover != null)
-            Image.network(cover, height: 160, fit: BoxFit.cover, semanticLabel: 'Cover image', errorBuilder: (_, __, ___) => const SizedBox.shrink()),
+            Image.network(cover,
+                height: member ? 170 : 160,
+                fit: BoxFit.cover,
+                semanticLabel: 'Cover image',
+                errorBuilder: (_, __, ___) => member ? art : const SizedBox.shrink())
+          else if (member)
+            art,
           Padding(
-            padding: const EdgeInsets.all(12),
+            padding: EdgeInsets.all(member ? 18 : 12),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
               ContentTaxonomyChips(item, onCategory: onCategory, onTag: onTag, maxTags: 3),
               const SizedBox(height: 6),

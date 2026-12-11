@@ -7,6 +7,7 @@ const ApiError = require('../utils/ApiError');
 const { paginate, searchRegex, sortFrom, escapeRegex } = require('../utils/query');
 const audit = require('./auditService');
 const fileService = require('./fileService');
+const notifications = require('./notificationService');
 const {
   audiencesFor, visibleFilter, registrationError, manageFilter, audienceError, canCreateTaxonomy,
   taxonomyKey, statusAction, sameSet, isStaffAccount,
@@ -275,7 +276,11 @@ async function create(req, type, input) {
 async function update(req, type, id, input) {
   const { entity } = typeOf(type);
   const item = await managedItem(type, req.user, id);
-  const before = { status: item.status, targetAudience: [...(item.targetAudience || [])] };
+  const before = {
+    status: item.status,
+    targetAudience: [...(item.targetAudience || [])],
+    schedule: type === 'events' ? scheduleKey(item) : null,
+  };
 
   if (input.targetAudience !== undefined) {
     const err = audienceError(req.user, input.targetAudience);
@@ -309,7 +314,30 @@ async function update(req, type, id, input) {
   if (change) {
     await audit.log({ req, action: `${name}.${change}`, entityType: entity, entityId: item._id, details: { from: before.status, to: item.status } });
   }
+  if (type === 'events') await notifyEventChange(item, before);
   return item;
+}
+
+// Event fields whose change registered participants must hear about.
+const EVENT_SCHEDULE_FIELDS = ['date', 'time', 'endTime', 'venue'];
+const scheduleKey = (e) => EVENT_SCHEDULE_FIELDS.map((f) => (e[f] instanceof Date ? e[f].getTime() : e[f] ?? '')).join('|');
+
+/** Tells registered participants when a published event moves or is withdrawn. */
+async function notifyEventChange(item, before) {
+  const users = (item.participants || []).filter((p) => p.status === 'Registered').map((p) => p.user);
+  if (!users.length || before.status !== 'Published') return;
+  const withdrawn = item.status !== 'Published';
+  const moved = before.schedule !== scheduleKey(item);
+  if (!withdrawn && !moved) return;
+  await notifications.notifyMany(users, {
+    type: 'event.updated',
+    title: withdrawn ? 'Event withdrawn' : 'Event schedule changed',
+    body: withdrawn
+      ? `"${item.title}" is no longer scheduled.`.slice(0, 500)
+      : `"${item.title}" has a new date, time or venue. Open MilkLink for the details.`.slice(0, 500),
+    link: { entityType: 'Event', entityId: item._id },
+    dedupeKey: `event:${item._id}:${withdrawn ? 'withdrawn' : `moved:${scheduleKey(item)}`}`,
+  });
 }
 
 async function publish(req, type, id) {
@@ -381,6 +409,14 @@ async function register(req, id) {
   const res = await Event.updateOne({ _id: id, ...limitGuard }, update, existing ? { arrayFilters: [{ 'p.user': req.user._id }] } : {});
   if (res.modifiedCount !== 1) throw ApiError.conflict('This event is full');
   await audit.log({ req, action: 'event.registered', entityType: 'Event', entityId: event._id });
+  await notifications.notify(req.user._id, {
+    type: 'event.registered',
+    title: 'Event registration confirmed',
+    body: `You are registered for "${event.title}".`.slice(0, 500),
+    link: { entityType: 'Event', entityId: event._id },
+    // A new key per registration, so re-registering after a cancellation confirms again.
+    dedupeKey: `event:${event._id}:registered:${req.user._id}:${Date.now()}`,
+  });
   return getVisible('events', req.user, id);
 }
 

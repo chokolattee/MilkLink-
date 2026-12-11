@@ -8,7 +8,7 @@ import '../../components/mobile_records.dart';
 import '../../components/record_list.dart';
 import '../../components/step_form.dart';
 
-const scheduleStatuses = [...openScheduleStatuses, 'Collected', 'Cancelled', 'Missed'];
+const scheduleStatuses = scheduleStatusFlow;
 
 /// Path of the collection form, optionally for a scheduled pickup.
 String collectionFormPath({String? scheduleId, String? donorId}) {
@@ -124,18 +124,24 @@ class _SchedulesMobileState extends State<SchedulesMobile> {
   }
 
   Future<void> _actions(Map<String, dynamic> s) async {
-    final choice = await showActionSheet<String>(context, title: '${s['scheduleCode']} Â· ${s['donorName']}', actions: [
-      if (s['status'] == 'Requested') const SheetAction('confirm', 'Confirm pickup', Icons.check),
-      const SheetAction('collect', 'Record collection', Icons.add_task),
-      const SheetAction('assign', 'Assign personnel', Icons.person_add_alt),
-      const SheetAction('reschedule', 'Reschedule', Icons.event_repeat),
-      const SheetAction('missed', 'Mark missed', Icons.event_busy, destructive: true),
-      const SheetAction('cancel', 'Cancel pickup', Icons.cancel_outlined, destructive: true),
+    final status = s['status'];
+    final open = openScheduleStatuses.contains(status);
+    final choice = await showActionSheet<String>(context, title: '${s['scheduleCode']} · ${s['donorName']}', actions: [
+      if (status == 'Requested') const SheetAction('confirm', 'Confirm schedule', Icons.check),
+      if (status == 'Requested') const SheetAction('reject', 'Reject request', Icons.block, destructive: true),
+      if (open) const SheetAction('collect', 'Record collection', Icons.add_task),
+      if (open && status != 'Requested') const SheetAction('assign', 'Assign personnel', Icons.person_add_alt),
+      if (open) const SheetAction('reschedule', 'Reschedule', Icons.event_repeat),
+      if (status == 'Collected') const SheetAction('complete', 'Mark completed', Icons.task_alt),
+      if (open) const SheetAction('missed', 'Mark missed', Icons.event_busy, destructive: true),
+      if (open) const SheetAction('cancel', 'Cancel request', Icons.cancel_outlined, destructive: true),
     ]);
     if (!mounted || choice == null) return;
     switch (choice) {
       case 'confirm':
-        await _run(() => _api.post('/schedules/${s['_id']}/confirm'), 'Pickup confirmed.');
+        await _run(() => _api.post('/schedules/${s['_id']}/confirm'), 'Request confirmed. The donor was notified.');
+      case 'complete':
+        await _run(() => _api.post('/schedules/${s['_id']}/complete'), 'Collection completed. The donor was notified.');
       case 'collect':
         milkLinkGo(context, collectionFormPath(scheduleId: '${s['_id']}', donorId: '${s['donor']}'));
       case 'assign':
@@ -148,8 +154,8 @@ class _SchedulesMobileState extends State<SchedulesMobile> {
         await _run(() => _api.post('/schedules/${s['_id']}/reschedule', body: {'pickupAt': at.toUtc().toIso8601String(), 'reason': reason}),
             'Pickup rescheduled.');
       default:
-        final title = choice == 'missed' ? 'Mark missed' : 'Cancel pickup';
-        final reason = await showReasonSheet(context, title: title, message: '${s['scheduleCode']} Â· ${s['donorName']}', confirm: title, destructive: true);
+        final title = {'missed': 'Mark missed', 'reject': 'Reject request'}[choice] ?? 'Cancel request';
+        final reason = await showReasonSheet(context, title: title, message: '${s['scheduleCode']} · ${s['donorName']}', confirm: title, destructive: true);
         if (reason == null || !mounted) return;
         await _run(() => _api.post('/schedules/${s['_id']}/$choice', body: {'reason': reason}), 'Schedule updated.');
     }
@@ -178,11 +184,11 @@ class _SchedulesMobileState extends State<SchedulesMobile> {
         ],
         sorts: const [MobileSort('pickupAt', 'Soonest first', ascending: true), MobileSort('pickupAt', 'Latest first')],
         itemBuilder: (context, s) {
-          final open = openScheduleStatuses.contains(s['status']);
+          final actionable = openScheduleStatuses.contains(s['status']) || s['status'] == 'Collected';
           final who = mapOf(s['assignedPersonnel'])['fullName'];
           return RecordCard(
             title: '${s['donorName']}',
-            subtitle: '${s['scheduleCode']} Â· ${when(s['pickupAt'])}',
+            subtitle: '${s['scheduleCode']} · ${collectionMethodOf(s) == 'DropOff' ? 'Drop-off' : 'Pickup'} · ${when(s['pickupAt'])}',
             status: '${s['status']}',
             lines: [
               (Icons.place_outlined, '${s['pickupAddress'] ?? ''}'),
@@ -190,7 +196,7 @@ class _SchedulesMobileState extends State<SchedulesMobile> {
               if (s['outpost'] != null) (Icons.storefront_outlined, '${s['outpost']}'),
               (Icons.person_outline, who == null ? 'Not assigned' : 'Assigned: $who'),
             ],
-            onActions: open ? () => _actions(s) : null,
+            onActions: actionable ? () => _actions(s) : null,
           );
         },
       ),

@@ -8,7 +8,7 @@ import '../../components/paged_query.dart';
 import '../../components/portal_table.dart';
 import '../../components/records.dart';
 
-const _scheduleStatuses = [...openScheduleStatuses, 'Collected', 'Cancelled', 'Missed'];
+const _scheduleStatuses = scheduleStatusFlow;
 
 /// Active outpost names for dropdowns. Falls back to an empty list on error,
 /// so the form shows a free-text field instead.
@@ -142,7 +142,7 @@ class _SchedulesPageState extends State<SchedulesPage> {
     bool open(RecordRow r) => openScheduleStatuses.contains(r['status']);
     return PortalPage(
       title: 'Collection Schedules',
-      subtitle: 'Milk pickups requested by donors or scheduled by staff.',
+      subtitle: 'Drop-off and hospital pickup requests from donors, and schedules made by staff.',
       actions: [
         OutlinedButton.icon(onPressed: () => milkLinkGo(context, '/app/collections/new'), icon: const Icon(Icons.add_task), label: const Text('Record collection')),
         FilledButton.icon(onPressed: _create, icon: const Icon(Icons.add), label: const Text('New schedule')),
@@ -151,7 +151,10 @@ class _SchedulesPageState extends State<SchedulesPage> {
         FilterToolbar(
           query: _q,
           searchHint: 'Schedule code or donor',
-          filters: const [FilterOption('status', 'Status', _scheduleStatuses)],
+          filters: const [
+            FilterOption('status', 'Status', _scheduleStatuses),
+            FilterOption('collectionMethod', 'Method', ['Pickup', 'DropOff'], labels: collectionMethodLabels),
+          ],
           actions: [
             // Rebuilds with the query, so "Clear filters" also clears the chip.
             ListenableBuilder(
@@ -169,20 +172,26 @@ class _SchedulesPageState extends State<SchedulesPage> {
           emptyMessage: 'No schedules found.',
           columns: [
             TableCol.field('Code', 'scheduleCode', sortKey: 'scheduleCode'),
-            TableCol('Pickup', (r) => Text(when(r['pickupAt'])), sortKey: 'pickupAt', text: (r) => when(r['pickupAt'])),
+            TableCol('Method', (r) => Text(collectionMethodOf(r) == 'DropOff' ? 'Drop-off' : 'Pickup'),
+                text: (r) => collectionMethodLabels[collectionMethodOf(r)]!),
+            TableCol('Date and time', (r) => Text(when(r['pickupAt'])), sortKey: 'pickupAt', text: (r) => when(r['pickupAt'])),
             TableCol.field('Donor', 'donorName', sortKey: 'donorName'),
             TableCol('Address', (r) => Text('${r['pickupAddress'] ?? ''}', overflow: TextOverflow.ellipsis, maxLines: 2), flex: 2,
                 text: (r) => '${r['pickupAddress'] ?? ''}'),
             TableCol.field('Contact', 'contactNumber'),
             TableCol.field('Outpost', 'outpost', sortKey: 'outpost'),
-            TableCol('Assigned', (r) => Text('${mapOf(r['assignedPersonnel'])['fullName'] ?? 'â€”'}'),
+            TableCol('Assigned', (r) => Text('${mapOf(r['assignedPersonnel'])['fullName'] ?? '—'}'),
                 text: (r) => '${mapOf(r['assignedPersonnel'])['fullName'] ?? ''}'),
             TableCol.status('Status', 'status', sortKey: 'status'),
           ],
           rowActions: [
-            RowAction('Confirm', Icons.check, (r) => _run(() => _api.post('/schedules/${r['_id']}/confirm'), 'Pickup confirmed.'),
+            RowAction('Confirm schedule', Icons.check, (r) => _run(() => _api.post('/schedules/${r['_id']}/confirm'), 'Request confirmed. The donor was notified.'),
                 visible: (r) => r['status'] == 'Requested'),
-            RowAction('Assign personnel', Icons.person_add_alt, _assign, visible: open),
+            RowAction('Reject request', Icons.block, (r) => _close(r, 'reject', 'Reject request'),
+                visible: (r) => r['status'] == 'Requested', destructive: true),
+            RowAction('Assign personnel', Icons.person_add_alt, _assign, visible: (r) => open(r) && r['status'] != 'Requested'),
+            RowAction('Mark completed', Icons.task_alt, (r) => _run(() => _api.post('/schedules/${r['_id']}/complete'), 'Collection completed. The donor was notified.'),
+                visible: (r) => r['status'] == 'Collected'),
             RowAction(
                 'Record collection',
                 Icons.add_task,
