@@ -114,14 +114,22 @@ class StatusBadge extends StatelessWidget {
   final String label;
 
   // Colour rules live in the shared design tokens so both platforms agree.
-  Color get _color => toneColor(statusTone(label));
-
+  // Blue shades only, so each tone also has its own fill and icon.
   @override
   Widget build(BuildContext context) {
+    final s = toneStyle(statusTone(label));
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(color: _color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(12)),
-      child: Text(statusLabel(label), style: TextStyle(color: _color, fontSize: 12, fontWeight: FontWeight.w600)),
+      decoration: BoxDecoration(
+        color: s.background,
+        borderRadius: BorderRadius.circular(12),
+        border: s.border == null ? null : Border.all(color: s.border!),
+      ),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Icon(s.icon, size: 13, color: s.foreground),
+        const SizedBox(width: 4),
+        Flexible(child: Text(statusLabel(label), overflow: TextOverflow.ellipsis, style: TextStyle(color: s.foreground, fontSize: 12, fontWeight: FontWeight.w600))),
+      ]),
     );
   }
 }

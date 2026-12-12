@@ -1,6 +1,6 @@
 const express = require('express');
 const c = require('../controllers/contentController');
-const { authenticate, optionalAuth, requirePermission } = require('../middleware/auth');
+const { authenticate, optionalAuth, requirePermission, requireRole } = require('../middleware/auth');
 const { validate } = require('../middleware/validate');
 const { upload, handleUpload } = require('../middleware/upload');
 const { idParam } = require('../validators/applicationValidators');
@@ -35,6 +35,9 @@ content.post('/admin/:type', authenticate(), manager, type, body('create'), c.cr
 content.patch('/admin/:type/:id', authenticate(), manager, typeId, body('update'), c.update);
 content.post('/admin/:type/:id/publish', authenticate(), manager, typeId, c.publish);
 content.post('/admin/:type/:id/archive', authenticate(), manager, typeId, c.archive);
+// Permanent delete: the item and its uploaded images. Admins only; staff with
+// content.manage can still archive, which is the reversible option.
+content.delete('/admin/:type/:id', authenticate(), requireRole('Admin', 'SuperAdmin'), typeId, c.remove);
 content.post('/admin/:type/:id/cover', authenticate(), manager, typeId, handleUpload(upload.single('file')), c.cover);
 content.delete('/admin/:type/:id/cover', authenticate(), manager, typeId, c.removeCover);
 // Gallery images: several files per call in the "files" field; one removed at a time.

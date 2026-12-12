@@ -38,6 +38,7 @@ router.use('/dashboard', contentRoutes.dashboard);
 router.use('/content', contentRoutes.content);
 router.use('/reports', require('./reportRoutes'));
 router.use('/site', require('./siteRoutes'));
+router.use('/chat', require('./chatRoutes'));
 router.use('/files', files);
 router.use('/notifications', notifications);
 router.use('/audit-logs', auditLogs);

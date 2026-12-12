@@ -49,6 +49,12 @@ module.exports = {
     from: process.env.MAIL_FROM || null,
   },
   fcmServiceAccountPath: process.env.FCM_SERVICE_ACCOUNT_PATH || null,
+  gemini: {
+    apiKey: process.env.GEMINI_API_KEY || null,
+    model: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
+    timeoutMs: Math.max(3000, Number(process.env.GEMINI_TIMEOUT_MS) || 20000),
+    maxOutputTokens: Math.min(2048, Math.max(128, Number(process.env.GEMINI_MAX_OUTPUT_TOKENS) || 700)),
+  },
   jobs: {
     enabled: process.env.JOBS_ENABLED !== 'false',
     intervalMinutes: Math.max(1, Number(process.env.JOBS_INTERVAL_MINUTES) || 15),

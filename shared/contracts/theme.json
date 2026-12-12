@@ -1,14 +1,18 @@
 {
   "colors": {
-    "primary": "#0B4F9C",
-    "secondary": "#3A7BD5",
-    "paleBlue": "#E8F1FB",
+    "navy": "#0A1F44",
+    "primary": "#1D4ED8",
+    "secondary": "#3B82F6",
+    "lightBlue": "#DBEAFE",
+    "paleBlue": "#EFF6FF",
     "background": "#FFFFFF",
     "heading": "#0A1F44",
-    "text": "#3C4555",
-    "accent": "#F28C28",
-    "success": "#2E7D32",
-    "warning": "#F2A900",
+    "text": "#334155",
+    "border": "#CBD5E1",
+    "accent": "#0369A1",
+    "success": "#1E3A8A",
+    "warning": "#2563EB",
+    "muted": "#64748B",
     "error": "#C62828"
   },
   "logo": "assets/images/milklink_logo.jpg"

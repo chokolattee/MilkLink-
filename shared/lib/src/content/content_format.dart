@@ -31,6 +31,17 @@ List<({String id, String url})> contentImages(Map<String, dynamic> item) => [
 /// Most gallery images one item may hold (the backend checks again).
 const maxContentImages = 20;
 
+/// "Upcoming", "Today" or "Past" for an event, by its date (local day).
+String eventStatus(Map<String, dynamic> e, {DateTime? now}) {
+  final d = parseDate(e['date'])?.toLocal();
+  if (d == null) return 'Upcoming';
+  final n = now ?? DateTime.now();
+  final day = DateTime(d.year, d.month, d.day);
+  final today = DateTime(n.year, n.month, n.day);
+  if (day.isAtSameMomentAs(today)) return 'Today';
+  return day.isAfter(today) ? 'Upcoming' : 'Past';
+}
+
 /// Event time range, e.g. "09:00–11:30", or just the start time.
 String eventTimes(Map<String, dynamic> e) {
   final start = e['time']?.toString();

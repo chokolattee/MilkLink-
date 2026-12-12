@@ -8,6 +8,8 @@ const siteUpdate = z
     sections: z
       .object({
         about: block,
+        mission: z.string().max(2000),
+        vision: z.string().max(2000),
         donationInfo: block,
         donationProcess: block,
         recipientProcess: block,

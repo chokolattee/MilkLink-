@@ -303,27 +303,155 @@ class _ContentManagementPageState extends State<ContentManagementPage> {
     }
   }
 
-  Future<void> _bulk(List<RecordRow> rows, String action) async {
-    final archive = action == 'archive';
+  Future<void> _publish(RecordRow r) async {
+    final ok = await confirmDialog(context, title: 'Publish "${r['title']}"?', message: 'It becomes visible to: ${_audience(r)}.', confirm: 'Publish');
+    if (ok) await _run(() => _api.post('/content/admin/$_t/${r['_id']}/publish'), 'Published.');
+  }
+
+  Future<void> _unpublish(RecordRow r) async {
     final ok = await confirmDialog(context,
-        title: archive ? 'Archive ${rows.length} item(s)?' : 'Publish ${rows.length} item(s)?',
-        message: archive ? 'Archived items are hidden from readers. They are kept, not deleted.' : 'Published items become visible to their audience.',
-        confirm: archive ? 'Archive' : 'Publish');
-    if (!ok) return;
-    var failed = 0;
-    for (final r in rows) {
-      try {
-        if (archive) {
-          if (r['status'] != 'Archived') await _api.post('/content/admin/$_t/${r['_id']}/archive');
-        } else {
-          if (r['status'] != 'Published') await _api.post('/content/admin/$_t/${r['_id']}/publish');
-        }
-      } catch (_) {
-        failed++;
-      }
-    }
-    if (mounted) showSnack(context, failed == 0 ? 'Done.' : '$failed item(s) could not be updated.');
-    await _q.load();
+        title: 'Unpublish "${r['title']}"?', message: 'It goes back to Draft and is hidden from readers.', confirm: 'Unpublish');
+    if (ok) await _run(() => _api.patch('/content/admin/$_t/${r['_id']}', body: {'status': 'Draft'}), 'Moved to Draft.');
+  }
+
+  Future<void> _archive(RecordRow r) async {
+    final ok = await confirmDialog(context,
+        title: 'Archive "${r['title']}"?', message: 'Archived items are hidden from readers but kept for administrators.', confirm: 'Archive');
+    if (ok) await _run(() => _api.post('/content/admin/$_t/${r['_id']}/archive'), 'Archived.');
+  }
+
+  /// Permanent delete: the item and all its uploaded images. Cannot be undone.
+  Future<void> _delete(RecordRow r) async {
+    final ok = await confirmDialog(
+      context,
+      title: 'Delete "${r['title']}" permanently?',
+      message: 'The item, its cover and all its gallery images are deleted for good. This cannot be undone. '
+          'To only hide it from readers, use Archive instead.',
+      confirm: 'Delete permanently',
+    );
+    if (ok) await _run(() => _api.delete('/content/admin/$_t/${r['_id']}'), 'Deleted.');
+  }
+
+  /// Featured image: the cover, else the first gallery image.
+  String? _featured(RecordRow r) => coverUrl(r) ?? contentImages(r).map((i) => i.url).firstOrNull;
+
+  Widget _card(RecordRow r) {
+    final theme = Theme.of(context);
+    final url = _featured(r);
+    final published = r['status'] == 'Published';
+    final images = contentImages(r).length + (coverUrl(r) != null ? 1 : 0);
+    final placeholder = ColoredBox(
+      color: MilkLinkColors.paleBlue,
+      child: Center(
+        child: Icon(switch (_t) { 'events' => Icons.event_outlined, 'articles' => Icons.menu_book_outlined, _ => Icons.campaign_outlined },
+            size: 40, color: MilkLinkColors.primary),
+      ),
+    );
+    final image = AspectRatio(
+      aspectRatio: 16 / 9,
+      child: url == null ? placeholder : Image.network(url, fit: BoxFit.cover, semanticLabel: 'Featured image', errorBuilder: (_, __, ___) => placeholder),
+    );
+    final details = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        StatusBadge('${r['status']}'),
+        Text(contentDate(_t, r), style: theme.textTheme.bodySmall),
+        if (images > 1) Text('· $images images', style: theme.textTheme.bodySmall),
+      ]),
+      const SizedBox(height: 8),
+      Text('${r['title']}', style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600), maxLines: 2, overflow: TextOverflow.ellipsis),
+      const SizedBox(height: 6),
+      Text(contentSummary(r, max: 220), maxLines: 3, overflow: TextOverflow.ellipsis, style: theme.textTheme.bodyMedium),
+      const SizedBox(height: 6),
+      Text('Audience: ${_audience(r)}', style: theme.textTheme.bodySmall, maxLines: 1, overflow: TextOverflow.ellipsis),
+      const SizedBox(height: 10),
+      Wrap(spacing: 8, runSpacing: 8, children: [
+        OutlinedButton.icon(onPressed: () => _edit(r), icon: const Icon(Icons.edit_outlined, size: 18), label: const Text('Edit')),
+        if (published)
+          OutlinedButton.icon(onPressed: () => _unpublish(r), icon: const Icon(Icons.unpublished_outlined, size: 18), label: const Text('Unpublish'))
+        else
+          FilledButton.tonalIcon(onPressed: () => _publish(r), icon: const Icon(Icons.publish, size: 18), label: const Text('Publish')),
+        if (_isAdmin)
+          TextButton.icon(
+          onPressed: () => _delete(r),
+          style: TextButton.styleFrom(foregroundColor: MilkLinkColors.error),
+          icon: const Icon(Icons.delete_outline, size: 18),
+          label: const Text('Delete'),
+        ),
+        PopupMenuButton<String>(
+          tooltip: 'More actions',
+          onSelected: (v) => switch (v) {
+            'view' => _view(r),
+            'participants' => _participants(r),
+            _ => _archive(r),
+          },
+          itemBuilder: (_) => [
+            const PopupMenuItem(value: 'view', child: Text('View with gallery')),
+            if (_t == 'events') const PopupMenuItem(value: 'participants', child: Text('Participants')),
+            if (r['status'] != 'Archived') const PopupMenuItem(value: 'archive', child: Text('Archive')),
+          ],
+        ),
+      ]),
+    ]);
+    return Card(
+      margin: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => _view(r),
+        child: LayoutBuilder(builder: (context, c) {
+          // Wide: image beside the text. Narrow: image on top.
+          if (c.maxWidth < 640) {
+            return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              image,
+              Padding(padding: const EdgeInsets.all(MilkLinkSpacing.md), child: details),
+            ]);
+          }
+          return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            SizedBox(width: c.maxWidth >= 900 ? 300 : 240, child: image),
+            Expanded(child: Padding(padding: const EdgeInsets.all(MilkLinkSpacing.md), child: details)),
+          ]);
+        }),
+      ),
+    );
+  }
+
+  Widget _cards() {
+    return ListenableBuilder(
+      listenable: _q,
+      builder: (context, _) {
+        final theme = Theme.of(context);
+        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (_q.loading) const LinearProgressIndicator(minHeight: 2),
+          if (_q.error != null) ErrorBanner(_q.error!),
+          if (!_q.loading && _q.error == null && _q.rows.isEmpty)
+            Card(
+              margin: EdgeInsets.zero,
+              child: Padding(
+                padding: const EdgeInsets.all(MilkLinkSpacing.xl),
+                child: Column(children: [
+                  const EmptyState('No content here yet.', icon: Icons.post_add_outlined),
+                  const SizedBox(height: 8),
+                  FilledButton.icon(onPressed: () => _edit(), icon: const Icon(Icons.add), label: const Text('Create the first one')),
+                ]),
+              ),
+            ),
+          for (final r in _q.rows) ...[_card(r), const SizedBox(height: MilkLinkSpacing.md)],
+          if (_q.total > 0)
+            Wrap(alignment: WrapAlignment.center, crossAxisAlignment: WrapCrossAlignment.center, spacing: 12, runSpacing: 8, children: [
+              OutlinedButton.icon(
+                onPressed: _q.page > 1 && !_q.loading ? () => _q.setPage(_q.page - 1) : null,
+                icon: const Icon(Icons.chevron_left),
+                label: const Text('Previous'),
+              ),
+              Text('Page ${_q.page} of ${_q.pages} · ${_q.total} item(s)', style: theme.textTheme.bodyMedium),
+              OutlinedButton.icon(
+                onPressed: _q.page < _q.pages && !_q.loading ? () => _q.setPage(_q.page + 1) : null,
+                icon: const Icon(Icons.chevron_right),
+                label: const Text('Next'),
+              ),
+            ]),
+        ]);
+      },
+    );
   }
 
   @override
@@ -340,41 +468,9 @@ class _ContentManagementPageState extends State<ContentManagementPage> {
           const FilterOption('status', 'Status', ['Draft', 'Published', 'Archived']),
           FilterOption('audience', 'Audience', [for (final a in contentAudiences) if (a != 'Admin' || _isAdmin) a], labels: {for (final a in contentAudiences) a: a}),
         ]),
-        PortalTable(
-          query: _q,
-          emptyMessage: 'Nothing yet. Use New to create one.',
-          onRowTap: _edit,
-          columns: [
-            TableCol.field('Title', 'title', sortKey: 'title', flex: 3),
-            TableCol('Category', (r) => Text('${r['category'] ?? '—'}', overflow: TextOverflow.ellipsis), flex: 2, sortKey: 'category', text: (r) => '${r['category'] ?? ''}'),
-            TableCol('Tags', (r) {
-              final tags = contentTags(r);
-              return tags.isEmpty ? const Text('—') : Text(tags.map((t) => '#$t').join(' '), overflow: TextOverflow.ellipsis, maxLines: 2);
-            }, flex: 2, text: (r) => contentTags(r).join(', ')),
-            TableCol('Audience', (r) => Text(_audience(r), overflow: TextOverflow.ellipsis), flex: 2, text: _audience),
-            TableCol.status('Status', 'status', sortKey: 'status'),
-            TableCol('Last Updated', (r) => Text(day(r['updatedAt'] ?? r['createdAt'])), sortKey: 'updatedAt', text: (r) => day(r['updatedAt'] ?? r['createdAt'])),
-          ],
-          rowActions: [
-            RowAction('View', Icons.visibility_outlined, _view),
-            RowAction('Edit', Icons.edit_outlined, _edit),
-            RowAction('Publish', Icons.publish, (r) async {
-              final ok = await confirmDialog(context,
-                  title: 'Publish "${r['title']}"?', message: 'It becomes visible to: ${_audience(r)}.', confirm: 'Publish');
-              if (ok) await _run(() => _api.post('/content/admin/$_t/${r['_id']}/publish'), 'Published.');
-            }, visible: (r) => r['status'] != 'Published'),
-            RowAction('Participants', Icons.groups_outlined, _participants, visible: (_) => _t == 'events'),
-            RowAction('Archive', Icons.archive_outlined, (r) async {
-              final ok = await confirmDialog(context,
-                  title: 'Archive "${r['title']}"?', message: 'Archived items are hidden from readers but kept for administrators.', confirm: 'Archive');
-              if (ok) await _run(() => _api.post('/content/admin/$_t/${r['_id']}/archive'), 'Archived.');
-            }, visible: (r) => r['status'] != 'Archived', destructive: true),
-          ],
-          bulkActions: [
-            BulkAction('Publish', Icons.publish, (rows) => _bulk(rows, 'publish')),
-            BulkAction('Archive', Icons.archive_outlined, (rows) => _bulk(rows, 'archive')),
-          ],
-        ),
+        // Cards, not a table: each item shows one featured image, title,
+        // excerpt, date and its actions. The full gallery opens in View.
+        _cards(),
       ],
     );
   }

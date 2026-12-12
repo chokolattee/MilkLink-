@@ -1,4 +1,4 @@
-import 'dart:ui' show Color;
+import 'package:flutter/material.dart' show Color, IconData, Icons;
 
 import '../theme/milklink_colors.dart';
 
@@ -44,7 +44,7 @@ const _info = {
 };
 const _neutral = {'Draft', 'Unverified', 'Inactive', 'Recorded', 'Dispensed'};
 
-/// Status strings come from shared/contracts/statuses.json; anything pending or unknown is amber.
+/// Status strings come from shared/contracts/statuses.json; anything pending or unknown is the warning tone.
 StatusTone statusTone(String status) {
   if (_success.contains(status)) return StatusTone.success;
   if (_error.contains(status)) return StatusTone.error;
@@ -53,18 +53,37 @@ StatusTone statusTone(String status) {
   return StatusTone.warning;
 }
 
+/// Text and icon colour of a status. All blue shades: closed or failed
+/// statuses use deep navy (with a cancel icon), not red.
 Color toneColor(StatusTone tone) {
   switch (tone) {
     case StatusTone.success:
       return MilkLinkColors.success;
     case StatusTone.error:
-      return MilkLinkColors.error;
+      return MilkLinkColors.navy;
     case StatusTone.info:
       return MilkLinkColors.secondary;
     case StatusTone.neutral:
-      return MilkLinkColors.text;
+      return MilkLinkColors.muted;
     case StatusTone.warning:
       return MilkLinkColors.warning;
+  }
+}
+
+/// Full badge style of a status. Shades alone are close, so each tone also
+/// differs in fill (solid, tinted, outlined) and icon.
+({Color background, Color foreground, Color? border, IconData icon}) toneStyle(StatusTone tone) {
+  switch (tone) {
+    case StatusTone.success:
+      return (background: MilkLinkColors.success, foreground: const Color(0xFFFFFFFF), border: null, icon: Icons.check_circle);
+    case StatusTone.error:
+      return (background: const Color(0xFFE2E8F0), foreground: MilkLinkColors.navy, border: MilkLinkColors.navy, icon: Icons.cancel_outlined);
+    case StatusTone.info:
+      return (background: MilkLinkColors.lightBlue, foreground: MilkLinkColors.primary, border: null, icon: Icons.autorenew);
+    case StatusTone.neutral:
+      return (background: const Color(0xFFF1F5F9), foreground: MilkLinkColors.muted, border: null, icon: Icons.remove_circle_outline);
+    case StatusTone.warning:
+      return (background: MilkLinkColors.background, foreground: MilkLinkColors.warning, border: MilkLinkColors.warning, icon: Icons.schedule);
   }
 }
 

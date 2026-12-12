@@ -220,6 +220,21 @@ GoRouter buildRouter(
   );
 }
 
+/// What an app-wide overlay (such as the assistant button) may use.
+class AppOverlayContext {
+  const AppOverlayContext({required this.api, required this.location, required this.navigatorKey});
+  final ApiClient api;
+
+  /// Current route path, e.g. "/" or "/app/home".
+  final String location;
+
+  /// The router's root navigator, for pushing full-screen pages from the overlay.
+  final GlobalKey<NavigatorState> navigatorKey;
+}
+
+/// Wraps every page; used to float widgets above all routes.
+typedef AppOverlayBuilder = Widget Function(BuildContext context, AppOverlayContext info, Widget child);
+
 /// The complete MilkLink app, shared by the mobile and website entry points.
 class MilkLinkApp extends StatefulWidget {
   const MilkLinkApp({
@@ -234,9 +249,13 @@ class MilkLinkApp extends StatefulWidget {
     this.push,
     this.shellBuilder,
     this.platformPages = const {},
+    this.overlay,
   });
 
   final PlatformPages platformPages;
+
+  /// Optional layer above every page (the MilkLink assistant button).
+  final AppOverlayBuilder? overlay;
 
   /// The platform's own portal frame.
   final PortalShellBuilder? shellBuilder;
@@ -317,6 +336,20 @@ class _MilkLinkAppState extends State<MilkLinkApp> {
       debugShowCheckedModeBanner: false,
       theme: widget.theme,
       routerConfig: _router,
+      builder: widget.overlay == null
+          ? null
+          : (context, child) => ListenableBuilder(
+                listenable: _router.routerDelegate,
+                builder: (context, _) => widget.overlay!(
+                  context,
+                  AppOverlayContext(
+                    api: _auth.api,
+                    location: _router.routerDelegate.currentConfiguration.uri.path,
+                    navigatorKey: _router.routerDelegate.navigatorKey,
+                  ),
+                  child ?? const SizedBox.shrink(),
+                ),
+              ),
     );
   }
 }

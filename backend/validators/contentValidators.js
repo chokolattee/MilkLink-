@@ -89,6 +89,8 @@ const listContent = z.object({
   tag: z.string().max(40).optional(),
   audience: z.enum(AUDIENCES).optional(),
   upcoming: z.enum(['true', 'false']).optional(),
+  // Events only: 'past' lists events before today, newest first.
+  when: z.enum(['upcoming', 'past']).optional(),
 });
 const attendance = z.object({ userId: objectId, attendance: z.enum(['Pending', 'Attended', 'Absent']) });
 

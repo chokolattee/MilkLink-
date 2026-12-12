@@ -6,6 +6,7 @@ import 'core/config/app_config.dart';
 import 'features/auth/entry_pages.dart';
 import 'portal/web_portal_shell.dart';
 import 'public/public_site.dart';
+import 'ui_kit/assistant_launcher.dart';
 import 'ui_kit/theme.dart';
 
 void main() {
@@ -18,5 +19,6 @@ void main() {
     publicLandingWithAuth: (_, auth) => PublicSite(apiBaseUrl: AppConfig.apiBaseUrl, auth: auth),
     shellBuilder: (context, auth, location, child) => WebPortalShell(auth: auth, location: location, child: child),
     platformPages: webPages,
+    overlay: (context, info, child) => AssistantLauncher(info: info, child: child),
   ));
 }

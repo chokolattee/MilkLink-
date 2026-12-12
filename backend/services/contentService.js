@@ -96,7 +96,9 @@ const exact = (v) => new RegExp(`^${escapeRegex(String(v).trim())}$`, 'i');
 
 async function readerFilter(type, user, query) {
   const filter = await visibleFor(type, user);
-  if (type === 'events' && query.upcoming !== 'false') filter.date = { $gte: new Date(new Date().setHours(0, 0, 0, 0)) };
+  const today = new Date(new Date().setHours(0, 0, 0, 0));
+  if (type === 'events' && query.when === 'past') filter.date = { $lt: today };
+  else if (type === 'events' && query.upcoming !== 'false') filter.date = { $gte: today };
   if (query.category) filter.category = exact(query.category);
   if (query.tag) filter.tags = exact(query.tag);
   const rx = searchRegex(query.q);
@@ -107,10 +109,11 @@ async function readerFilter(type, user, query) {
 async function listVisible(type, user, query, pagination) {
   const { Model } = typeOf(type);
   const filter = await readerFilter(type, user, query);
-  const sort = type === 'events' ? { date: 1 } : { publicationDate: -1, createdAt: -1 };
+  const sort = type === 'events' ? { date: query.when === 'past' ? -1 : 1 } : { publicationDate: -1, createdAt: -1 };
   const { items, meta } = await paginate(Model, filter, pagination, {
     sort,
-    populate: [COVER, ...(type === 'articles' ? [{ path: 'author', select: 'fullName' }] : [])],
+    // Gallery images too: the public page builds its photo gallery from them.
+    populate: [...MEDIA, ...(type === 'articles' ? [{ path: 'author', select: 'fullName' }] : [])],
   });
   return { items: items.map((i) => readerView(i, type, user)), meta };
 }
@@ -226,7 +229,7 @@ async function adminList(type, user, query, pagination) {
     { title: 'title', status: 'status', createdAt: 'createdAt', updatedAt: 'updatedAt', publicationDate: 'publicationDate', date: 'date', category: 'category' },
     { updatedAt: -1 }
   );
-  return paginate(Model, filter, pagination, { sort, populate: [COVER, ...PEOPLE], select: '-participants' });
+  return paginate(Model, filter, pagination, { sort, populate: [...MEDIA, ...PEOPLE], select: '-participants' });
 }
 
 async function adminGet(type, user, id) {
@@ -352,6 +355,24 @@ async function publish(req, type, id) {
 /** Content is archived, never hard-deleted, so links in old notifications stay meaningful. */
 async function archive(req, type, id) {
   return update(req, type, id, { status: 'Archived' });
+}
+
+/**
+ * Deletes an item for good, with its cover, gallery images and attachments
+ * (Cloudinary files included). Old notifications that link to it then open
+ * "Not found". The audit log keeps the title and who deleted it.
+ */
+async function remove(req, type, id) {
+  const { Model, entity } = typeOf(type);
+  const item = await managedItem(type, req.user, id);
+  const files = [item.coverImage, ...(item.images || []), ...(item.attachments || [])].filter(Boolean);
+  await Model.deleteOne({ _id: item._id });
+  await Promise.all(files.map((f) => removeFile(f, req.user)));
+  await audit.log({
+    req, action: `${entity.toLowerCase()}.deleted`, entityType: entity, entityId: item._id,
+    details: { title: item.title, status: item.status, files: files.length },
+  });
+  return { _id: item._id, deleted: true };
 }
 
 async function setCover(req, type, id, file) {
@@ -503,6 +524,6 @@ async function myEvents(user) {
 module.exports = {
   TYPES, DEFAULT_CATEGORIES, audiencesFor, visibleFilter, visibleFor, viewerGroups, registrationError,
   listVisible, getVisible, facets, listTaxonomy, createTaxonomy,
-  adminList, adminGet, create, update, publish, archive, setCover, removeCover, addImages, removeImage, MAX_IMAGES,
+  adminList, adminGet, create, update, publish, archive, remove, setCover, removeCover, addImages, removeImage, MAX_IMAGES,
   register, unregister, markAttendance, myEvents,
 };

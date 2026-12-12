@@ -3,7 +3,7 @@ const fs = require('fs');
 const PDFDocument = require('pdfkit');
 const { logoPath } = require('../../config/contracts');
 
-const COLORS = { primary: '#0B4F9C', heading: '#0A1F44', text: '#3C4555', muted: '#6B7280', line: '#C9D6EA' };
+const COLORS = { primary: '#1D4ED8', heading: '#0A1F44', text: '#334155', muted: '#64748B', line: '#CBD5E1' };
 const MARGIN = 50;
 
 function formatManila(date) {

@@ -325,6 +325,7 @@ class _ContentEditorDialogState extends State<ContentEditorDialog> {
   late TimeOfDay? _start = _parseTime(widget.initial?['time']);
   late TimeOfDay? _end = _parseTime(widget.initial?['endTime']);
   late DateTime? _deadline = parseDate(widget.initial?['registrationDeadline']);
+  late DateTime? _published = parseDate(widget.initial?['publicationDate'])?.toLocal();
   late final String _status = widget.initial?['status']?.toString() ?? 'Draft';
   late bool _regOpen = widget.initial?['registrationStatus'] != 'Closed';
 
@@ -489,6 +490,10 @@ class _ContentEditorDialogState extends State<ContentEditorDialog> {
       'tags': _tags,
     };
     if (_article) body['summary'] = _summary.text.trim();
+    // Sent only when chosen: an empty field keeps the date the server stamped on publishing.
+    if (!_event && _published != null) {
+      body['publicationDate'] = DateTime(_published!.year, _published!.month, _published!.day, 8).toUtc().toIso8601String();
+    }
     if (_event) {
       body['venue'] = _venue.text.trim();
       body['date'] = DateTime(_date!.year, _date!.month, _date!.day, 12).toUtc().toIso8601String();
@@ -818,6 +823,23 @@ class _ContentEditorDialogState extends State<ContentEditorDialog> {
                   ),
                   SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Registration open'), value: _regOpen, onChanged: (v) => setState(() => _regOpen = v)),
                 ])),
+              if (!_event)
+                _section(
+                  'Publication date',
+                  help: 'Shown on the item. A future date keeps a published item hidden until that day. Leave empty to use the day it is published.',
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.event_available_outlined),
+                    title: Text(_published == null ? 'Set automatically on publishing' : formatDate(_published)),
+                    trailing: _published == null
+                        ? null
+                        : IconButton(tooltip: 'Clear publication date', icon: const Icon(Icons.clear), onPressed: () => setState(() => _published = null)),
+                    onTap: () async {
+                      final d = await _pickDate(_published);
+                      if (d != null) setState(() => _published = d);
+                    },
+                  ),
+                ),
               _audienceField(),
               _section(
                 'Status',

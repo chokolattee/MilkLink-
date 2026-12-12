@@ -18,6 +18,22 @@ class MobileTheme {
       tertiary: MilkLinkColors.accent,
       error: MilkLinkColors.error,
       surface: MilkLinkColors.background,
+    ).copyWith(
+      // Every container and tint is a blue shade, so Material widgets
+      // (chips, segmented buttons, menus, selected rows) stay on palette.
+      primaryContainer: MilkLinkColors.lightBlue,
+      onPrimaryContainer: MilkLinkColors.navy,
+      secondaryContainer: MilkLinkColors.lightBlue,
+      onSecondaryContainer: MilkLinkColors.navy,
+      tertiaryContainer: MilkLinkColors.lightBlue,
+      onTertiaryContainer: MilkLinkColors.navy,
+      surfaceContainerHighest: MilkLinkColors.paleBlue,
+      surfaceContainerHigh: MilkLinkColors.paleBlue,
+      surfaceContainer: MilkLinkColors.paleBlue,
+      onSurface: MilkLinkColors.navy,
+      onSurfaceVariant: MilkLinkColors.text,
+      outline: MilkLinkColors.border,
+      outlineVariant: MilkLinkColors.lightBlue,
     );
 
     return ThemeData(
@@ -26,8 +42,15 @@ class MobileTheme {
       fontFamily: MilkLinkTheme.fontFamily,
       textTheme: MilkLinkTheme.textTheme,
       scaffoldBackgroundColor: MilkLinkColors.background,
+      textSelectionTheme: const TextSelectionThemeData(
+        cursorColor: MilkLinkColors.primary,
+        selectionColor: MilkLinkColors.lightBlue,
+        selectionHandleColor: MilkLinkColors.primary,
+      ),
+      progressIndicatorTheme: const ProgressIndicatorThemeData(color: MilkLinkColors.primary, linearTrackColor: MilkLinkColors.lightBlue),
+      snackBarTheme: const SnackBarThemeData(backgroundColor: MilkLinkColors.navy, contentTextStyle: TextStyle(color: Colors.white)),
       appBarTheme: const AppBarTheme(
-        backgroundColor: MilkLinkColors.primary,
+        backgroundColor: MilkLinkColors.navy,
         foregroundColor: Colors.white,
         elevation: 0,
       ),

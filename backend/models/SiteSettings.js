@@ -4,13 +4,15 @@
 const mongoose = require('mongoose');
 const { Schema, ObjectId } = require('./common');
 
-const SECTION_KEYS = ['about', 'donationInfo', 'donationProcess', 'recipientProcess', 'donorEligibility', 'recipientEligibility'];
+const SECTION_KEYS = ['about', 'mission', 'vision', 'donationInfo', 'donationProcess', 'recipientProcess', 'donorEligibility', 'recipientEligibility'];
 
 const siteSettingsSchema = new Schema(
   {
     key: { type: String, default: 'site', unique: true, immutable: true },
     sections: {
       about: { type: String, maxlength: 10000, default: '' },
+      mission: { type: String, maxlength: 2000, default: '' },
+      vision: { type: String, maxlength: 2000, default: '' },
       donationInfo: { type: String, maxlength: 10000, default: '' },
       donationProcess: { type: String, maxlength: 10000, default: '' },
       recipientProcess: { type: String, maxlength: 10000, default: '' },

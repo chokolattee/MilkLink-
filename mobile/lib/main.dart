@@ -7,6 +7,7 @@ import 'app/mobile_shell.dart';
 import 'core/config/app_config.dart';
 import 'features/auth/entry_pages.dart';
 import 'push/fcm_push.dart';
+import 'ui_kit/assistant_launcher.dart';
 import 'ui_kit/theme.dart';
 
 void main() {
@@ -19,5 +20,6 @@ void main() {
     push: FcmPush(),
     shellBuilder: (context, auth, location, child) => MobileShell(auth: auth, location: location, child: child),
     platformPages: mobilePages,
+    overlay: (context, info, child) => AssistantLauncher(info: info, child: child),
   ));
 }

@@ -88,7 +88,7 @@ class _SyncIndicatorState extends State<SyncIndicator> {
       onPressed: () => milkLinkGo(context, '/app/sync'),
       icon: Badge(
         label: Text('${q.pendingCount}'),
-        backgroundColor: attention ? Colors.red : null,
+        backgroundColor: attention ? MilkLinkColors.primary : null,
         child: Icon(q.busy ? Icons.sync : Icons.cloud_off_outlined),
       ),
     );

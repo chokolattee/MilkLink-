@@ -4,9 +4,12 @@ import 'package:milklink_website/ui_kit/ui_kit.dart';
 
 import '../../components/layout.dart';
 
-/// Public website sections an admin can fill in. Empty sections stay hidden on the public site.
+/// Public website sections an admin can fill in. Empty About, Mission and
+/// Vision show general MilkLink text; the other empty sections stay hidden.
 const siteSectionLabels = {
   'about': 'About the Human Milk Bank',
+  'mission': 'Mission',
+  'vision': 'Vision',
   'donationInfo': 'Milk donation information',
   'donationProcess': 'How the donation process works',
   'donorEligibility': 'Donor eligibility',

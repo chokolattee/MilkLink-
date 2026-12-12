@@ -19,4 +19,12 @@ const publicSubmissionLimiter = rateLimit({ ...common, windowMs: 60 * 60 * 1000,
 
 const setupLimiter = rateLimit({ ...common, windowMs: 60 * 60 * 1000, limit: 5, message });
 
-module.exports = { apiLimiter, loginLimiter, publicSubmissionLimiter, setupLimiter };
+// Assistant: each message costs a paid Gemini call, so a tight per-IP budget.
+const chatLimiter = rateLimit({
+  ...common,
+  windowMs: 10 * 60 * 1000,
+  limit: 20,
+  message: { success: false, error: { code: 'RATE_LIMITED', message: 'You have sent many messages. Please wait a few minutes and try again.' } },
+});
+
+module.exports = { apiLimiter, loginLimiter, publicSubmissionLimiter, setupLimiter, chatLimiter };

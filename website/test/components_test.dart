@@ -134,20 +134,17 @@ void main() {
   });
 
   group('public site sections', () {
-    test('nothing official is shown until an admin enters it', () {
-      expect(visiblePublicSections(const {}, hasNews: false), isEmpty);
+    test('every header link has a section, even before settings load', () {
+      final v = visiblePublicSections(const {});
+      expect(v.containsAll(publicHeaderSections), isTrue);
+      expect(v.contains(PublicSection.contact), isFalse);
     });
 
-    test('sections appear only with content', () {
+    test('contact appears once contact details are entered', () {
       final v = visiblePublicSections({
-        'sections': {'about': 'Text', 'donorEligibility': 'Rules', 'recipientProcess': '  '},
-        'faqs': [
-          {'question': 'Q', 'answer': 'A'},
-        ],
         'contact': {'phone': '123'},
-      }, hasNews: true);
-      expect(v, {PublicSection.about, PublicSection.donate, PublicSection.news, PublicSection.faq, PublicSection.contact});
-      expect(v.contains(PublicSection.receive), isFalse);
+      });
+      expect(v.contains(PublicSection.contact), isTrue);
     });
   });
 }

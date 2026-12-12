@@ -116,7 +116,7 @@ function toPdf(report) {
       doc.moveDown(1);
 
       const summary = (report.summary || []).map((s) => `${s.label}: ${s.value}`).join('   |   ');
-      if (summary) doc.font('Helvetica-Bold').fontSize(9).fillColor('#0B4F9C').text(summary, left, doc.y, { width }).moveDown(0.6);
+      if (summary) doc.font('Helvetica-Bold').fontSize(9).fillColor('#1D4ED8').text(summary, left, doc.y, { width }).moveDown(0.6);
 
       const colW = width / report.columns.length;
       const drawRow = (cells, bold) => {
