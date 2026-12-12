@@ -21,7 +21,8 @@ void main() {
     test('success, error, info and pending meanings', () {
       expect(statusTone('Released'), StatusTone.success);
       expect(statusTone('Quarantine'), StatusTone.error);
-      expect(statusTone('ReadyForRelease'), StatusTone.info);
+      expect(statusTone('Reserved'), StatusTone.info);
+      expect(statusTone('Canceled'), StatusTone.error);
       expect(statusTone('Submitted'), StatusTone.warning);
       expect(statusTone('SomethingNew'), StatusTone.warning);
     });

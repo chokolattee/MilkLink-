@@ -73,7 +73,6 @@ final PlatformPages mobilePages = {
   Modules.laboratory.path: (_, auth, __) => BatchesMobile(auth: auth, view: BatchView.laboratory),
   Modules.pasteurization.path: (_, auth, __) => BatchesMobile(auth: auth, view: BatchView.pasteurization),
   Modules.dispensing.path: (_, auth, p) => StaffRequestsMobile(auth: auth, view: RequestView.dispensing, status: p['status']),
-  Modules.deliveries.path: (_, auth, p) => StaffRequestsMobile(auth: auth, view: RequestView.deliveries, status: p['status']),
 
   // Notifications link recipients to /app/requests/:id too; they see their own request page.
   '/app/requests/:id': (_, auth, p) => (auth.user?.isRecipient ?? false)

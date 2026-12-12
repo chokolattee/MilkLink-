@@ -50,7 +50,17 @@ class _ApplicationDetailMobileState extends State<ApplicationDetailMobile> {
     if (mounted) setState(() => _busy = false);
   }
 
+  /// Recipient approval: the milk requirement assessment comes first. Approving
+  /// saves it, approves the application and creates the Pending milk request.
+  Future<void> _approveRecipient(String base, Future<void> Function() reload) async {
+    final body = await showModalBottomSheet<Map<String, dynamic>>(
+        context: context, isScrollControlled: true, showDragHandle: true, builder: (_) => const _MilkAssessmentSheet());
+    if (body == null) return;
+    await _run(() => auth.api.patch('$base/review', body: body), 'Application approved. A milk request was created.', reload);
+  }
+
   Future<void> _review(String base, String status, Future<void> Function() reload) async {
+    if (status == 'Approved' && !_donor) return _approveRecipient(base, reload);
     final needsReason = applicationDecisionNeedsReason(status);
     final note = await showReasonSheet(
       context,
@@ -138,6 +148,19 @@ class _ApplicationDetailMobileState extends State<ApplicationDetailMobile> {
                   s == 'Approved'
                       ? FilledButton(onPressed: _busy ? null : () => _review(base, s, reload), child: Text(statusLabel(s)))
                       : OutlinedButton(onPressed: _busy ? null : () => _review(base, s, reload), child: Text(statusLabel(s))),
+              ]),
+            ),
+          if (!_donor && a['generatedRequest'] is Map)
+            SectionCard(
+              title: 'Milk request',
+              trailing: StatusBadge(requestLabel(a['generatedRequest']['status'])),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Text('${a['generatedRequest']['requestNumber']} · ${ml(a['generatedRequest']['requestedQuantityMl'])}, created on approval'),
+                if (!_owner)
+                  TextButton(
+                    onPressed: () => milkLinkGo(context, '/app/requests/${a['generatedRequest']['_id']}'),
+                    child: const Text('Open in Milk Requests'),
+                  ),
               ]),
             ),
           if (_donor && !_owner && donor.isNotEmpty)
@@ -347,6 +370,157 @@ Widget _sheet(BuildContext context, String title, List<Widget> children) => Padd
         ),
       ),
     );
+
+/// Milk Requirement Assessment entered before a recipient application is
+/// approved. Returns the review body (status, assessment, note).
+class _MilkAssessmentSheet extends StatefulWidget {
+  const _MilkAssessmentSheet();
+
+  @override
+  State<_MilkAssessmentSheet> createState() => _MilkAssessmentSheetState();
+}
+
+class _MilkAssessmentSheetState extends State<_MilkAssessmentSheet> {
+  final _form = GlobalKey<FormState>();
+  final _volume = TextEditingController();
+  final _feedings = TextEditingController();
+  final _other = TextEditingController();
+  final _daily = TextEditingController();
+  final _days = TextEditingController();
+  final _notes = TextEditingController();
+  String _unit = 'mL';
+  String _frequency = 'PerDay';
+  bool _attempted = false;
+
+  @override
+  void dispose() {
+    for (final c in [_volume, _feedings, _other, _daily, _days, _notes]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  num? _n(TextEditingController c) => num.tryParse(c.text.trim());
+
+  ({num? dailyMl, num? totalMl}) get _totals => milkAssessmentTotals(
+      volume: _n(_volume), unit: _unit, frequency: _frequency, feedingsPerDay: _n(_feedings), dailyVolumeMl: _n(_daily), days: _n(_days));
+
+  String? _positive(String? v, String what, {num? max, bool integer = false}) {
+    final n = num.tryParse((v ?? '').trim());
+    if (n == null || n <= 0) return 'Enter $what';
+    if (integer && n != n.roundToDouble()) return 'Use a whole number';
+    if (max != null && n > max) return 'At most $max';
+    return null;
+  }
+
+  void _confirm() {
+    setState(() => _attempted = true);
+    if (!_form.currentState!.validate()) return;
+    final daily = _totals.dailyMl;
+    if (daily == null || daily > 5000) return;
+    Navigator.pop(context, <String, dynamic>{
+      'status': 'Approved',
+      'milkAssessment': {
+        'volume': _n(_volume),
+        'volumeUnit': _unit,
+        'frequency': _frequency,
+        if (_frequency == 'PerFeeding') 'feedingsPerDay': _n(_feedings),
+        if (_frequency == 'Other') 'frequencyOther': _other.text.trim(),
+        if (_frequency == 'Other') 'dailyVolumeMl': _n(_daily),
+        'durationDays': _n(_days),
+        if (_notes.text.trim().isNotEmpty) 'notes': _notes.text.trim(),
+      },
+      if (_notes.text.trim().isNotEmpty) 'note': _notes.text.trim(),
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = _totals;
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: Form(
+            key: _form,
+            autovalidateMode: _attempted ? AutovalidateMode.onUserInteraction : AutovalidateMode.disabled,
+            onChanged: () => setState(() {}),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Text('Milk Requirement Assessment', style: Theme.of(context).textTheme.titleLarge),
+              const SizedBox(height: 8),
+              const InfoBanner('Review the submitted documents on this page, then enter the requirement they support. '
+                  'Approving saves this assessment and creates a Pending milk request.'),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _volume,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(labelText: 'Required milk volume *'),
+                validator: (v) => _positive(v, 'the required volume', max: 100000),
+              ),
+              const SizedBox(height: 12),
+              SegmentedButton<String>(
+                segments: const [ButtonSegment(value: 'mL', label: Text('mL')), ButtonSegment(value: 'L', label: Text('Liters'))],
+                selected: {_unit},
+                onSelectionChanged: (s) => setState(() => _unit = s.first),
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                initialValue: _frequency,
+                decoration: const InputDecoration(labelText: 'Frequency *'),
+                items: [for (final e in milkFrequencyLabels.entries) DropdownMenuItem(value: e.key, child: Text(e.value))],
+                onChanged: (v) => setState(() => _frequency = v ?? 'PerDay'),
+              ),
+              if (_frequency == 'PerFeeding')
+                TextFormField(
+                  controller: _feedings,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(labelText: 'Feedings per day *'),
+                  validator: (v) => _positive(v, 'the feedings per day', max: 24, integer: true),
+                ),
+              if (_frequency == 'Other') ...[
+                TextFormField(
+                  controller: _other,
+                  maxLength: 200,
+                  decoration: const InputDecoration(labelText: 'Specify the frequency *'),
+                  validator: (v) => (v ?? '').trim().isEmpty ? 'Specify the frequency' : null,
+                ),
+                TextFormField(
+                  controller: _daily,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(labelText: 'Equivalent volume per day (mL) *'),
+                  validator: (v) => _positive(v, 'the volume per day', max: 5000),
+                ),
+              ],
+              TextFormField(
+                controller: _days,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: 'Number of days *'),
+                validator: (v) => _positive(v, 'the number of days', max: 90, integer: true),
+              ),
+              TextFormField(
+                controller: _notes,
+                maxLength: 2000,
+                minLines: 2,
+                maxLines: 4,
+                decoration: const InputDecoration(labelText: 'Assessment notes (optional)'),
+              ),
+              InfoBanner(
+                t.totalMl == null
+                    ? 'Total estimated requirement: enter the volume, frequency and number of days.'
+                    : 'Total estimated requirement: ${formatMl(t.totalMl)} (${formatMl(t.dailyMl)} a day × ${_n(_days)} days)',
+                icon: Icons.calculate_outlined,
+              ),
+              if ((t.dailyMl ?? 0) > 5000) const ErrorBanner('The daily requirement cannot be more than 5000 mL.'),
+              const SizedBox(height: 12),
+              FilledButton(style: wideButton, onPressed: _confirm, child: const Text('Confirm and approve')),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 class _ScreeningSheet extends StatefulWidget {
   const _ScreeningSheet();

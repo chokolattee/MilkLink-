@@ -51,7 +51,8 @@ void main() {
     test('specialized staff see only their own modules', () {
       expect(keys(webNav(user('Staff', ['laboratory.manage']))), containsAll(['laboratory']));
       expect(keys(webNav(user('Staff', ['laboratory.manage']))), isNot(contains('pasteurization')));
-      expect(keys(webNav(user('Staff', ['delivery.manage']))), containsAll(['dispensing', 'deliveries']));
+      expect(keys(webNav(user('Staff', ['delivery.manage']))), contains('dispensing'));
+      expect(keys(webNav(user('Staff', ['delivery.manage']))), isNot(contains('deliveries'))); // courier assignment was removed
       // Storage staff get Inventory and Storage only: transfers, quarantine and disposal pages are gone.
       expect(keys(webNav(user('Staff', ['storage.manage']))), contains('storage'));
       expect(keys(webNav(user('Staff', ['storage.manage']))), isNot(contains('transfers')));
@@ -61,7 +62,6 @@ void main() {
       expect(keys(webNav(user('Admin'))), containsAll(['users', 'outposts', 'audit-logs', 'site-settings', 'donors', 'recipients']));
       // Filtered or read-only duplicates of other admin pages are not listed for admins.
       expect(keys(webNav(user('Admin'))), isNot(anyOf(contains('staff'), contains('storage-units'), contains('laboratory'), contains('pasteurization'), contains('news'), contains('transfers'))));
-      expect(keys(webNav(user('Admin'))), isNot(contains('deliveries'))); // personal courier list is for delivery staff
     });
 
     test('every sidebar module has its own website page (UI-3b: no shared screens left)', () {

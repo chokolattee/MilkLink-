@@ -396,7 +396,7 @@ class _PasteurizedTabState extends State<_PasteurizedTab> {
     fixed: const {'unitType': 'Bottle'},
   )..load();
 
-  static const _bottleStatuses = ['PasteurizedStorage', 'PendingApproval', 'Released', 'Expired', 'Disposed'];
+  static const _bottleStatuses = ['PasteurizedStorage', 'PendingApproval', 'Released', 'Reserved', 'Dispensed', 'Expired', 'Disposed'];
 
   @override
   void dispose() {

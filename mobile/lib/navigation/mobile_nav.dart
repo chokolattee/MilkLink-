@@ -47,7 +47,6 @@ const mobileTabLabels = {
   'batches': 'Batches',
   'laboratory': 'Lab',
   'schedules': 'Schedules',
-  'deliveries': 'Deliveries',
 };
 
 /// The tab drawn as the prominent centre action (Request Milk for recipients).
@@ -67,7 +66,7 @@ final _specializedSlots = <(List<String>, _Slot)>[
   (['laboratory.manage'], [Modules.laboratory, Modules.batches]),
   (['pasteurization.manage'], [Modules.pasteurization, Modules.batches]),
   (['storage.manage', 'inventory.manage'], [Modules.storage]),
-  (['delivery.manage'], [Modules.deliveries, Modules.requests]),
+  (['delivery.manage'], [Modules.dispensing, Modules.requests]),
   (['collection.manage'], [Modules.schedules]),
 ];
 
@@ -136,7 +135,6 @@ const _sectionOf = {
   'requests': 'Requests and Distribution',
   'request-history': 'Requests and Distribution',
   'dispensing': 'Requests and Distribution',
-  'deliveries': 'Requests and Distribution',
   'schedules': 'Collection',
   'donations': 'Collection',
   'batches': 'Laboratory and Processing',

@@ -42,28 +42,28 @@ void main() {
 
   group('requests', () {
     test('groups match the dashboard', () {
-      expect(requestGroupOf('UnderReview'), 'pending');
-      expect(requestGroupOf('WaitingForMilkAvailability'), 'approved');
-      expect(requestGroupOf('Completed'), 'fulfilled');
-      expect(requestGroupOf('Rejected'), 'closed');
+      expect(requestGroupOf('Pending'), 'pending');
+      expect(requestGroupOf('Reserved'), 'reserved');
+      expect(requestGroupOf('Done'), 'fulfilled');
+      expect(requestGroupOf('Canceled'), 'closed');
     });
 
-    test('remarks come from staff notes and the decision reason, newest first', () {
+    test('remarks come from staff notes and the cancel reason, newest first', () {
       final r = {
-        'status': 'ForCorrection',
+        'status': 'Canceled',
         'statusHistory': [
-          {'to': 'Submitted', 'at': '2026-05-01T00:00:00Z', 'note': 'my own note'},
-          {'from': 'Submitted', 'to': 'ForCorrection', 'at': '2026-05-03T00:00:00Z', 'note': 'Attach prescription'},
+          {'to': 'Pending', 'at': '2026-05-01T00:00:00Z', 'note': 'my own note'},
+          {'from': 'Pending', 'to': 'Canceled', 'at': '2026-05-03T00:00:00Z', 'note': 'Patient discharged'},
         ],
-        'approval': {'decisionReason': 'Attach prescription'},
+        'cancellation': {'reason': 'Patient discharged'},
       };
       final remarks = requestRemarks(r);
-      expect(remarks.map((m) => m.text), ['Attach prescription']);
+      expect(remarks.map((m) => m.text), ['Patient discharged']);
     });
 
-    test('fulfilment date only for completed requests', () {
-      expect(requestFulfilledAt({'status': 'Approved'}), isNull);
-      expect(requestFulfilledAt({'status': 'Completed', 'statusHistory': [{'to': 'Completed', 'at': '2026-06-01T00:00:00Z'}]}), isNotNull);
+    test('fulfilment date only for done requests', () {
+      expect(requestFulfilledAt({'status': 'Reserved'}), isNull);
+      expect(requestFulfilledAt({'status': 'Done', 'statusHistory': [{'to': 'Done', 'at': '2026-06-01T00:00:00Z'}]}), isNotNull);
     });
   });
 

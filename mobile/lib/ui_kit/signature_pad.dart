@@ -48,46 +48,49 @@ class SignaturePad extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return LayoutBuilder(builder: (context, constraints) {
-      controller._size = Size(constraints.maxWidth, height);
-      return Container(
-        height: height,
-        decoration: BoxDecoration(
-          color: Colors.white,
-          border: Border.all(color: MilkLinkColors.secondary, width: 1.5),
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(8),
-          // The pad claims every drag so the page does not scroll while signing.
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onPanStart: (d) => controller._start(d.localPosition),
-            onPanUpdate: (d) {
-              final p = d.localPosition;
-              if (p.dx >= 0 && p.dy >= 0 && p.dx <= constraints.maxWidth && p.dy <= height) controller._extend(p);
-            },
-            child: ListenableBuilder(
-              listenable: controller,
-              builder: (_, __) => CustomPaint(
-                size: Size(constraints.maxWidth, height),
-                painter: _SignaturePainter(controller.strokes, MilkLinkColors.heading),
-              ),
+    // No LayoutBuilder: the pad may sit in dialogs, which ask their content
+    // for intrinsic sizes. The painter records the laid-out size instead.
+    return Container(
+      height: height,
+      width: double.infinity,
+      decoration: BoxDecoration(
+        color: Colors.white,
+        border: Border.all(color: MilkLinkColors.secondary, width: 1.5),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(8),
+        // The pad claims every drag so the page does not scroll while signing.
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onPanStart: (d) => controller._start(d.localPosition),
+          onPanUpdate: (d) {
+            final p = d.localPosition;
+            final s = controller._size;
+            if (p.dx >= 0 && p.dy >= 0 && p.dx <= s.width && p.dy <= s.height) controller._extend(p);
+          },
+          child: ListenableBuilder(
+            listenable: controller,
+            builder: (_, __) => CustomPaint(
+              size: Size.infinite,
+              painter: _SignaturePainter(controller.strokes, MilkLinkColors.heading, onSize: (s) => controller._size = s),
             ),
           ),
         ),
-      );
-    });
+      ),
+    );
   }
 }
 
 class _SignaturePainter extends CustomPainter {
-  _SignaturePainter(this.strokes, this.color);
+  _SignaturePainter(this.strokes, this.color, {this.onSize});
   final List<List<Offset>> strokes;
   final Color color;
+  final ValueChanged<Size>? onSize;
 
   @override
   void paint(Canvas canvas, Size size) {
+    onSize?.call(size);
     final paint = Paint()
       ..color = color
       ..strokeWidth = 2.6

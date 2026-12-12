@@ -156,12 +156,7 @@ async function create(req, input, idempotencyKey) {
               gestationWeeks: recipient.child.gestationWeeks,
               diagnosis: input.diagnosis,
             },
-            assessmentSnapshot: {
-              assessedQuantityMl: recipient.assessment.assessedQuantityMl,
-              periodStart: recipient.assessment.periodStart,
-              periodEnd: recipient.assessment.periodEnd,
-              notes: recipient.assessment.notes,
-            },
+            assessmentSnapshot: snapshotOf(recipient.assessment),
             statusHistory: [{ to: 'Pending', by: req.user._id, note: input.notes }],
             idempotencyKey: idempotencyKey || null,
           },
@@ -181,6 +176,72 @@ async function create(req, input, idempotencyKey) {
     }
     throw err;
   }
+}
+
+const SNAPSHOT_FIELDS = [
+  'assessedQuantityMl', 'volume', 'volumeUnit', 'frequency', 'frequencyOther', 'feedingsPerDay', 'dailyVolumeMl', 'durationDays',
+  'periodStart', 'periodEnd', 'notes',
+];
+
+/** Copy of the recipient's assessment, kept on the request for review. */
+function snapshotOf(assessment) {
+  const a = assessment && typeof assessment.toObject === 'function' ? assessment.toObject() : assessment || {};
+  return Object.fromEntries(SNAPSHOT_FIELDS.filter((k) => a[k] != null).map((k) => [k, a[k]]));
+}
+
+/**
+ * Creates the Pending milk request for an application that is being approved,
+ * inside the approval transaction. Uses the assessment just saved on the
+ * recipient and copies the application's documents. Returns the existing
+ * request when one was already generated for this application.
+ */
+async function createFromApplication({ req, app, recipient, session }) {
+  const existing = await Request.findOne({ application: app._id }).session(session);
+  if (existing) return { request: existing, created: false };
+  const a = recipient.assessment;
+  const { dailyVolumeMl, totalMl } = rules.assessmentTotals(a);
+  if (!dailyVolumeMl || !totalMl) throw ApiError.badRequest('The assessment does not give a daily volume and number of days');
+  const now = new Date();
+  const docs = app.supportingDocuments || {};
+  const ids = (list) => (list || []).map((d) => (d && d._id ? d._id : d));
+  const [created] = await Request.create(
+    [
+      {
+        requestNumber: await Counter.next('RQ', session),
+        recipient: recipient._id,
+        application: app._id,
+        recipientName: recipient.guardianFullName,
+        childName: recipient.child.name,
+        requestType: app.hospitalAdmitted ? 'Inpatient' : 'Outpatient',
+        facility: app.hospitalAdmitted ? app.hospitalName || undefined : undefined,
+        dailyVolumeMl,
+        durationDays: a.durationDays,
+        requestedQuantityMl: totalMl,
+        requestDate: now,
+        requestedBy: req.user._id,
+        status: 'Pending',
+        patientSnapshot: {
+          childName: recipient.child.name,
+          dateOfBirth: recipient.child.dateOfBirth,
+          ageDays: ageDays(recipient.child.dateOfBirth, now),
+          gestationWeeks: recipient.child.gestationWeeks,
+        },
+        documents: { prescription: ids(docs.prescription), clinicalAbstract: ids(docs.clinicalAbstract), others: ids(docs.others) },
+        assessmentSnapshot: snapshotOf(a),
+        statusHistory: [{ to: 'Pending', by: req.user._id, note: `Created from approved application ${app.referenceNumber}` }],
+      },
+    ],
+    { session }
+  );
+  await syncRecipient(created, session);
+  await audit.log({ req, action: 'request.created', entityType: 'Request', entityId: created._id, details: { quantityMl: totalMl, application: app.referenceNumber }, session });
+  return { request: created, created: true };
+}
+
+/** Notifications for a generated request; call after the transaction commits. */
+async function announceGenerated(request) {
+  await notifyRecipient(request, 'Milk request created', `Request ${request.requestNumber} was created from your approved application and is waiting for milk bank review.`);
+  await notifyAdmins(request, 'New milk request', `${request.requestNumber}: ${request.childName}, ${request.requestedQuantityMl} mL over ${request.durationDays} day(s), from an approved application.`, 'created');
 }
 
 async function list(req, query, pagination) {
@@ -577,5 +638,5 @@ async function eligibility(user) {
 
 module.exports = {
   create, list, mine, get, review, attachDocument, availability, reserve, dispense, handover, cancel, stock, eligibility,
-  availableFilter,
+  availableFilter, createFromApplication, announceGenerated, snapshotOf,
 };

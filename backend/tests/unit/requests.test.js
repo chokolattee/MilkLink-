@@ -4,81 +4,118 @@ const v = require('../../validators/requestValidators');
 const day = 86400000;
 const current = { assessedQuantityMl: 1000, periodStart: new Date(Date.now() - day), periodEnd: new Date(Date.now() + day) };
 
-describe('request actions', () => {
-  test('approval only from Submitted or UnderReview', () => {
-    expect(rules.actionError('approve', 'UnderReview')).toBeNull();
-    expect(rules.actionError('approve', 'Completed')).toMatch(/Cannot/);
+describe('milk requirement assessment at application approval', () => {
+  const appV = require('../../validators/applicationValidators');
+  test('totals: per day, per feeding, liters and other', () => {
+    expect(rules.assessmentTotals({ volume: 300, volumeUnit: 'mL', frequency: 'PerDay', durationDays: 7 })).toEqual({ volumeMl: 300, dailyVolumeMl: 300, totalMl: 2100 });
+    expect(rules.assessmentTotals({ volume: 30, volumeUnit: 'mL', frequency: 'PerFeeding', feedingsPerDay: 8, durationDays: 10 }).totalMl).toBe(2400);
+    expect(rules.assessmentTotals({ volume: 0.5, volumeUnit: 'L', frequency: 'PerDay', durationDays: 2 }).totalMl).toBe(1000);
+    expect(rules.assessmentTotals({ volume: 1, volumeUnit: 'L', frequency: 'Other', dailyVolumeMl: 250, durationDays: 4 }).totalMl).toBe(1000);
+    expect(rules.assessmentTotals({ volume: 30, volumeUnit: 'mL', frequency: 'PerFeeding', durationDays: 4 }).totalMl).toBeNull();
   });
-  test('dispensing requires prepared milk', () => {
-    expect(rules.actionError('dispense', 'ForPreparation')).toMatch(/Cannot/);
-    expect(rules.actionError('dispense', 'ReadyForRelease')).toBeNull();
+  test('validator needs the details each frequency depends on', () => {
+    const ok = { volume: 300, volumeUnit: 'mL', frequency: 'PerDay', durationDays: 7 };
+    expect(appV.milkAssessment.safeParse(ok).success).toBe(true);
+    expect(appV.milkAssessment.safeParse({ ...ok, frequency: 'PerFeeding' }).success).toBe(false);
+    expect(appV.milkAssessment.safeParse({ ...ok, frequency: 'Other' }).success).toBe(false);
+    expect(appV.milkAssessment.safeParse({ ...ok, frequency: 'Other', frequencyOther: 'Every 3 hours', dailyVolumeMl: 240 }).success).toBe(true);
+    expect(appV.milkAssessment.safeParse({ ...ok, volume: 6, volumeUnit: 'L' }).success).toBe(false); // over 5000 mL a day
+    expect(appV.milkAssessment.safeParse({ ...ok, durationDays: 0 }).success).toBe(false);
   });
-  test('closed requests cannot be cancelled', () => {
-    expect(rules.actionError('cancel', 'Completed')).toMatch(/Cannot/);
-    expect(rules.actionError('cancel', 'ForPickupOrDelivery')).toMatch(/Cannot/);
+  test('review accepts approval with an assessment', () => {
+    expect(appV.review.safeParse({ status: 'Approved', milkAssessment: { volume: 300, volumeUnit: 'mL', frequency: 'PerDay', durationDays: 7 } }).success).toBe(true);
   });
 });
 
-describe('assessment and validation', () => {
+describe('request statuses (TCHMB flow)', () => {
+  test('only Pending requests can be reserved', () => {
+    expect(rules.actionError('reserve', 'Pending')).toBeNull();
+    expect(rules.actionError('reserve', 'Reserved')).toMatch(/Cannot/);
+  });
+  test('dispensing and hand-over need a Reserved request', () => {
+    expect(rules.actionError('dispense', 'Pending')).toMatch(/Cannot/);
+    expect(rules.actionError('dispense', 'Reserved')).toBeNull();
+    expect(rules.actionError('handover', 'Reserved')).toBeNull();
+    expect(rules.actionError('handover', 'Done')).toMatch(/Cannot/);
+  });
+  test('Done and Canceled requests cannot be canceled', () => {
+    expect(rules.actionError('cancel', 'Pending')).toBeNull();
+    expect(rules.actionError('cancel', 'Reserved')).toBeNull();
+    expect(rules.actionError('cancel', 'Done')).toMatch(/Cannot/);
+    expect(rules.actionError('cancel', 'Canceled')).toMatch(/Cannot/);
+  });
+  test('there is no Approved step', () => {
+    expect(rules.ACTION_FROM.approve).toBeUndefined();
+  });
+});
+
+describe('total requested volume', () => {
+  test('daily volume x number of days', () => {
+    expect(rules.totalVolume(150, 7)).toBe(1050);
+    expect(rules.totalVolume(0, 7)).toBeNull();
+    expect(rules.totalVolume(150, 0)).toBeNull();
+  });
+});
+
+describe('assessment and review notes', () => {
   test('expired or missing assessments are not current', () => {
     expect(rules.assessmentCurrent(current)).toBe(true);
     expect(rules.assessmentCurrent(null)).toBe(false);
     expect(rules.assessmentCurrent({ ...current, periodEnd: new Date(Date.now() - day) })).toBe(false);
   });
-  test('missing assessment blocks; low stock and no prescription warn', () => {
-    const request = { requestType: 'Outpatient', requestedQuantityMl: 500 };
-    const blocked = rules.validateRequest({ request, assessment: null, availableMl: 1000, hasPrescription: true });
-    expect(blocked.blocking.length).toBe(1);
-    const warn = rules.validateRequest({ request, assessment: current, availableMl: 100, hasPrescription: false });
-    expect(warn.blocking).toEqual([]);
-    expect(warn.warnings.length).toBe(2);
+  test('notes flag a missing assessment, documents and a shortage; they never decide', () => {
+    const request = { requestedQuantityMl: 500 };
+    const notes = rules.reviewNotes({ request, assessment: null, availableMl: 100, hasPrescription: false, hasClinicalAbstract: false });
+    expect(notes.join(' ')).toMatch(/no current milk assessment/);
+    expect(notes.join(' ')).toMatch(/prescription/);
+    expect(notes.join(' ')).toMatch(/Short by 400 mL/);
+    expect(rules.reviewNotes({ request, assessment: current, availableMl: 1000, hasPrescription: true, hasClinicalAbstract: true })).toEqual([]);
   });
 });
 
-describe('approval decision', () => {
-  const base = { approvedQuantityMl: 500, assessedQuantityMl: 1000, availableMl: 800, willingToWait: false };
-  test('enough stock approves', () => {
-    expect(rules.decideApproval(base)).toEqual({ status: 'Approved' });
-  });
-  test('insufficient stock waits only if willing', () => {
-    expect(rules.decideApproval({ ...base, availableMl: 100, willingToWait: true })).toEqual({ status: 'WaitingForMilkAvailability' });
-    expect(rules.decideApproval({ ...base, availableMl: 100 }).error).toMatch(/Only 100 mL/);
-  });
-  test('cannot approve more than assessed', () => {
-    expect(rules.decideApproval({ ...base, approvedQuantityMl: 1200, availableMl: 5000 }).error).toMatch(/assessed/);
+describe('bottle eligibility for reservation', () => {
+  const ok = { unitType: 'Bottle', status: 'Released', currentVolumeMl: 120, allocatedVolumeMl: 0, expirationDate: new Date(Date.now() + 30 * day) };
+  test('only released, unexpired, unreserved pasteurized bottles', () => {
+    expect(rules.bottleProblem(ok)).toBeNull();
+    expect(rules.bottleProblem({ ...ok, status: 'Reserved' })).toMatch(/already reserved/);
+    expect(rules.bottleProblem({ ...ok, status: 'Dispensed' })).toMatch(/dispensed/);
+    expect(rules.bottleProblem({ ...ok, status: 'PendingApproval' })).toMatch(/not released/);
+    expect(rules.bottleProblem({ ...ok, unitType: 'Bag' })).toMatch(/pasteurized/);
+    expect(rules.bottleProblem({ ...ok, expirationDate: new Date(Date.now() - day) })).toMatch(/expired/);
+    expect(rules.bottleProblem(null)).toMatch(/not found/);
   });
 });
 
-describe('allocation', () => {
-  test('cannot allocate over availability or approval', () => {
-    const items = [{ code: 'B1', ok: true, quantityMl: 200, availableMl: 150 }];
-    expect(rules.allocationErrors(items, 500).join()).toMatch(/only 150/);
-    const over = [{ code: 'B1', ok: true, quantityMl: 200, availableMl: 200 }, { code: 'B2', ok: true, quantityMl: 200, availableMl: 200 }];
-    expect(rules.allocationErrors(over, 300).join()).toMatch(/more than the approved/);
+describe('reservation check', () => {
+  test('a selection short of the requested volume reserves nothing', () => {
+    const r = rules.reservationCheck([{ code: 'B1', volumeMl: 300, ok: true }], 500);
+    expect(r.shortMl).toBe(200);
+    expect(r.errors.join()).toMatch(/200 mL short/);
   });
-  test('FEFO suggestion uses earliest expiry first', () => {
-    const { plan, shortMl } = rules.suggestAllocation(
-      [
-        { id: 'late', availableMl: 200, expirationDate: '2027-03-01' },
-        { id: 'early', availableMl: 150, expirationDate: '2027-01-01' },
-      ],
-      250
-    );
-    expect(plan).toEqual([{ inventoryId: 'early', quantityMl: 150 }, { inventoryId: 'late', quantityMl: 100 }]);
-    expect(shortMl).toBe(0);
+  test('enough selected volume passes', () => {
+    const r = rules.reservationCheck([{ code: 'B1', volumeMl: 300, ok: true }, { code: 'B2', volumeMl: 250, ok: true }], 500);
+    expect(r.errors).toEqual([]);
+    expect(r.selectedMl).toBe(550);
   });
-  test('suggestion reports shortage', () => {
-    expect(rules.suggestAllocation([{ id: 'a', availableMl: 100, expirationDate: '2027-01-01' }], 300).shortMl).toBe(200);
+  test('an unavailable bottle is reported', () => {
+    expect(rules.reservationCheck([{ code: 'B1', volumeMl: 600, ok: false, reason: 'expired' }], 500).errors.join()).toMatch(/B1: expired/);
   });
 });
 
 describe('request validators', () => {
-  test('inpatient requests need facility and ward', () => {
-    expect(v.createRequest.safeParse({ requestType: 'Inpatient', requestedQuantityMl: 100 }).success).toBe(false);
-    expect(v.createRequest.safeParse({ requestType: 'Inpatient', requestedQuantityMl: 100, facility: 'PCGH', ward: 'NICU' }).success).toBe(true);
+  test('daily volume and days are required; inpatient needs facility and ward', () => {
+    expect(v.createRequest.safeParse({ requestType: 'Outpatient', dailyVolumeMl: 150 }).success).toBe(false);
+    expect(v.createRequest.safeParse({ requestType: 'Inpatient', dailyVolumeMl: 150, durationDays: 3 }).success).toBe(false);
+    expect(v.createRequest.safeParse({ requestType: 'Inpatient', dailyVolumeMl: 150, durationDays: 3, facility: 'PCGH', ward: 'NICU' }).success).toBe(true);
   });
-  test('delivery needs an address; rejection needs a reason', () => {
-    expect(v.dispense.safeParse({ method: 'Delivery' }).success).toBe(false);
-    expect(v.review.safeParse({ action: 'reject' }).success).toBe(false);
+  test('dispensing needs quantity and method; cancel and hand-over need their fields', () => {
+    expect(v.dispense.safeParse({ method: 'Pickup' }).success).toBe(false);
+    expect(v.dispense.safeParse({ method: 'Pickup', dispensedQuantityMl: '500' }).success).toBe(true);
+    expect(v.reason.safeParse({ reason: '' }).success).toBe(false);
+    expect(v.handover.safeParse({ quantityReceivedMl: '500' }).success).toBe(false);
+    expect(v.handover.safeParse({ receivedByName: 'Ana Cruz', relationship: 'Mother', quantityReceivedMl: '500' }).success).toBe(true);
+  });
+  test('reservation takes whole bottles by id', () => {
+    expect(v.reserve.safeParse({ inventoryIds: [] }).success).toBe(false);
   });
 });

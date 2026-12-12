@@ -90,6 +90,9 @@ const recipientApplicationSchema = new Schema(
     reviewedAt: { type: Date, default: null },
     pdf: { type: pdfStateSchema, default: () => ({}) },
     previousApplication: { type: ObjectId, ref: 'RecipientApplication', default: null },
+    // Milk request created when this application was approved. The milk
+    // assessment itself is stored on Recipient.assessment.
+    generatedRequest: { type: ObjectId, ref: 'Request', default: null },
   },
   { timestamps: true }
 );

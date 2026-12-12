@@ -29,18 +29,51 @@ Future<AuthController> signedIn({String role = 'Staff', List<String> permissions
 
 void main() {
   group('request form', () {
-    test('quantity is required and positive', () {
-      expect(requestFormError(type: 'Outpatient', quantity: ''), isNotNull);
-      expect(requestFormError(type: 'Outpatient', quantity: '0'), isNotNull);
-      expect(requestFormError(type: 'Outpatient', quantity: '300'), isNull);
+    test('daily volume and days are required', () {
+      expect(requestFormError(type: 'Outpatient', daily: '', days: '3'), isNotNull);
+      expect(requestFormError(type: 'Outpatient', daily: '100', days: '0'), isNotNull);
+      expect(requestFormError(type: 'Outpatient', daily: '100', days: '91'), isNotNull);
+      expect(requestFormError(type: 'Outpatient', daily: '100', days: '3'), isNull);
     });
     test('inpatient requests need facility and ward', () {
-      expect(requestFormError(type: 'Inpatient', quantity: '300'), isNotNull);
-      expect(requestFormError(type: 'Inpatient', quantity: '300', facility: 'PCGH', ward: 'NICU'), isNull);
+      expect(requestFormError(type: 'Inpatient', daily: '100', days: '3'), isNotNull);
+      expect(requestFormError(type: 'Inpatient', daily: '100', days: '3', facility: 'PCGH', ward: 'NICU'), isNull);
     });
-    test('families cannot cancel once milk is prepared', () {
-      expect(recipientCancellable, isNot(contains('ReadyForRelease')));
-      expect(recipientCancellable, contains('WaitingForMilkAvailability'));
+    test('milk assessment totals match the backend', () {
+      expect(milkAssessmentTotals(volume: 300, unit: 'mL', frequency: 'PerDay', days: 7).totalMl, 2100);
+      expect(milkAssessmentTotals(volume: 30, unit: 'mL', frequency: 'PerFeeding', feedingsPerDay: 8, days: 10).totalMl, 2400);
+      expect(milkAssessmentTotals(volume: 0.5, unit: 'L', frequency: 'PerDay', days: 2).totalMl, 1000);
+      expect(milkAssessmentTotals(volume: 1, unit: 'L', frequency: 'Other', dailyVolumeMl: 250, days: 4).totalMl, 1000);
+      expect(milkAssessmentTotals(volume: 30, unit: 'mL', frequency: 'PerFeeding', days: 4).totalMl, isNull);
+    });
+    test('bottle ranges parse lists and ranges', () {
+      expect(parseBottleRanges('1-3, 8'), {1, 2, 3, 8});
+      expect(parseBottleRanges('5-2'), isNull);
+      expect(parseBottleRanges('abc'), isNull);
+      expect(bottleNumberOf('B-007'), 7);
+      expect(bottleNumberOf(12), 12);
+    });
+    test('total is daily times days', () {
+      expect(requestTotalMl(120, 5), 600);
+      expect(requestTotalMl('', 5), 0);
+    });
+    test('only admins cancel; statuses are the TCHMB four', () {
+      expect(recipientCancellable, isEmpty);
+      expect(requestStatusLabels.keys, ['Pending', 'Reserved', 'Done', 'Canceled']);
+    });
+    test('timeline shows dispensing before done', () {
+      final steps = requestTimeline({
+        'status': 'Reserved',
+        'requestDate': '2026-06-01T00:00:00Z',
+        'reservation': {'reservedAt': '2026-06-02T00:00:00Z'},
+        'dispensing': {'releaseDate': '2026-06-03T00:00:00Z'},
+      });
+      expect(steps.map((s) => s.label), ['Pending', 'Reserved', 'Dispensed', 'Done']);
+      expect(steps[2].done, isTrue);
+      expect(steps[3].current, isTrue);
+      final canceled = requestTimeline({'status': 'Canceled', 'cancellation': {'reason': 'No longer needed'}});
+      expect(canceled.last.failed, isTrue);
+      expect(canceled.last.note, 'No longer needed');
     });
   });
 

@@ -29,6 +29,24 @@ function totalVolume(dailyVolumeMl, durationDays) {
   return Math.round(daily * days);
 }
 
+/**
+ * Milk requirement entered at application approval, in mL:
+ *   PerDay      daily = volume
+ *   PerFeeding  daily = volume x feedings per day
+ *   Other       daily = the equivalent daily volume the assessor enters
+ * total = daily x number of days. Null daily/total when they cannot be worked out.
+ */
+function assessmentTotals(a) {
+  if (!a) return { volumeMl: null, dailyVolumeMl: null, totalMl: null };
+  const volumeMl = a.volume > 0 ? (a.volumeUnit === 'L' ? a.volume * 1000 : a.volume) : null;
+  let daily = null;
+  if (a.frequency === 'PerDay') daily = volumeMl;
+  else if (a.frequency === 'PerFeeding') daily = volumeMl && a.feedingsPerDay > 0 ? volumeMl * a.feedingsPerDay : null;
+  else if (a.frequency === 'Other') daily = a.dailyVolumeMl > 0 ? a.dailyVolumeMl : null;
+  daily = daily == null ? null : Math.round(daily);
+  return { volumeMl, dailyVolumeMl: daily, totalMl: totalVolume(daily, a.durationDays) };
+}
+
 /** Whether an assessment covers the given date. */
 function assessmentCurrent(assessment, now = new Date()) {
   if (!assessment || assessment.assessedQuantityMl == null) return false;
@@ -83,4 +101,4 @@ function bottleProblem(bottle, now = new Date()) {
   return null;
 }
 
-module.exports = { CLOSED, ACTION_FROM, actionError, totalVolume, assessmentCurrent, reviewNotes, reservationCheck, bottleProblem };
+module.exports = { CLOSED, ACTION_FROM, actionError, totalVolume, assessmentTotals, assessmentCurrent, reviewNotes, reservationCheck, bottleProblem };

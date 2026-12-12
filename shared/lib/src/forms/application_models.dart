@@ -14,7 +14,24 @@ import 'strings.dart';
 
 String dateOnly(DateTime d) => '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
-String? phoneValidator(String? v, Lang lang) => Validators.phone(v) == null ? null : S.t('invalidPhone', lang);
+/// Philippine mobile number for the applications: starts with 09, 11 digits
+/// (e.g. 09123456789). Spaces and dashes are ignored.
+bool isPhMobile(String? v) => RegExp(r'^09\d{9}$').hasMatch((v ?? '').replaceAll(RegExp(r'[\s-]'), ''));
+
+String? phoneValidator(String? v, Lang lang) {
+  if (v == null || v.trim().isEmpty) return S.t('required', lang);
+  return isPhMobile(v) ? null : S.t('invalidPhone', lang);
+}
+
+/// Relationship to the baby, offered as a dropdown. "Other" asks the user to specify.
+const relationshipOptions = <String, Bilingual>{
+  'Mother': Bilingual('Mother', 'Ina'),
+  'Father': Bilingual('Father', 'Ama'),
+  'Grandmother': Bilingual('Grandmother', 'Lola'),
+  'Grandfather': Bilingual('Grandfather', 'Lolo'),
+  'Guardian': Bilingual('Guardian', 'Tagapag-alaga'),
+  'Other': Bilingual('Other', 'Iba pa'),
+};
 String? emailValidator(String? v, Lang lang) => Validators.optionalEmail(v) == null ? null : S.t('invalidEmail', lang);
 
 String? numberValidator(String? v, Lang lang, double min, double max, {bool integer = false}) {
@@ -214,11 +231,16 @@ class RecipientApplicationDraft {
   final first = TextEditingController();
   final middle = TextEditingController();
   final last = TextEditingController();
+  /// Key from [relationshipOptions]; [relationship] holds the text when "Other".
+  String? relationshipChoice;
   final relationship = TextEditingController();
   final contact = TextEditingController();
   final email = TextEditingController();
   final address = AddressInput();
   final child = ChildInput();
+
+  /// Value sent to the backend: the chosen option, or the specified text for Other.
+  String get relationshipValue => relationshipChoice == 'Other' ? relationship.text.trim() : (relationshipChoice ?? '');
   final Map<String, Map<String, dynamic>> answers = {'feedingMedical': {}, 'request': {}};
   final List<PickedDoc> prescription = [];
   final List<PickedDoc> clinicalAbstract = [];
@@ -249,7 +271,7 @@ class RecipientApplicationDraft {
           'firstName': first.text.trim(),
           'middleName': middle.text.trim(),
           'lastName': last.text.trim(),
-          'relationship': relationship.text.trim(),
+          'relationship': relationshipValue,
           'contactNumber': contact.text.trim(),
           'email': email.text.trim(),
           'residesInPasig': address.inPasig,

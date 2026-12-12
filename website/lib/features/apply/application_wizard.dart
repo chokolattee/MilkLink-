@@ -57,7 +57,12 @@ class _ApplicationWizardState extends State<ApplicationWizard> {
     if (_scroll.hasClients) _scroll.jumpTo(0);
   }
 
+  /// Pages where Next or Submit was pressed. Fields stay quiet while the user
+  /// types until then; afterwards each field re-checks as it is corrected.
+  final Set<int> _attempted = {};
+
   bool _validateCurrent() {
+    _attempted.add(_page);
     final ok = widget.pages[_page].formKey.currentState?.validate() ?? true;
     setState(() => _error = ok ? null : S.t('fixErrors', lang));
     return ok;
@@ -201,7 +206,7 @@ class _ApplicationWizardState extends State<ApplicationWizard> {
           // A key per page keeps each page's form state separate.
           Form(
             key: page.formKey,
-            autovalidateMode: AutovalidateMode.onUserInteraction,
+            autovalidateMode: _attempted.contains(_page) ? AutovalidateMode.onUserInteraction : AutovalidateMode.disabled,
             onChanged: _onFormChanged,
             child: KeyedSubtree(key: ValueKey('page-$_page'), child: page.builder(context)),
           ),

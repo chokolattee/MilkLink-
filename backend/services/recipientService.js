@@ -11,6 +11,9 @@ const tokens = require('./tokenService');
 const audit = require('./auditService');
 const notifications = require('./notificationService');
 const common = require('./applicationCommon');
+const requestService = require('./requestService');
+const requestRules = require('../utils/requestRules');
+const { withTransaction } = require('../utils/transaction');
 
 const STAFF_PERMS = ['recipients.manage', 'requests.manage'];
 const OPEN_STATUSES = ['Submitted', 'UnderReview', 'ForCorrection'];
@@ -127,7 +130,8 @@ async function loadApplication(id) {
     .populate('supportingDocuments.prescription', fileFields)
     .populate('supportingDocuments.clinicalAbstract', fileFields)
     .populate('supportingDocuments.others', fileFields)
-    .populate('reviewNotes.by reviewedBy', 'fullName');
+    .populate('reviewNotes.by reviewedBy', 'fullName')
+    .populate('generatedRequest', 'requestNumber status requestedQuantityMl');
   if (!app) throw ApiError.notFound('Application not found');
   return app;
 }
@@ -152,33 +156,78 @@ async function listApplications(query, pagination) {
   });
 }
 
-async function reviewApplication(req, id, { status, note }) {
+/**
+ * Reviews a recipient application. Approval needs the milk requirement
+ * assessment: it is saved on the recipient, the application becomes Approved
+ * and one Pending milk request is created, all in one transaction. Repeating
+ * an approval returns the application with its existing request.
+ */
+async function reviewApplication(req, id, { status, note, milkAssessment }) {
   const app = await loadApplication(id);
+  if (status === 'Approved' && app.status === 'Approved') return app; // repeated approval: nothing new is created
   common.assertTransition(app.status, status);
+  if (status === 'Approved') {
+    if (!milkAssessment) {
+      throw ApiError.badRequest('Complete the milk requirement assessment before approving', [
+        { field: 'milkAssessment', message: 'Enter the required milk volume, frequency and number of days' },
+      ]);
+    }
+    const totals = requestRules.assessmentTotals(milkAssessment);
+    if (!totals.dailyVolumeMl || !totals.totalMl) throw ApiError.badRequest('The assessment does not give a daily volume and number of days');
+  }
   const from = app.status;
-  app.status = status;
-  app.reviewedBy = req.user._id;
-  app.reviewedAt = new Date();
-  app.statusHistory.push({ from, to: status, by: req.user._id, note });
-  if (note) app.reviewNotes.push({ note, by: req.user._id });
-  await app.save();
+  let generated = null;
 
-  const recipient = await Recipient.findById(app.recipient._id);
-  if (status === 'Approved') recipient.status = 'Active';
-  if (status === 'Rejected') recipient.status = 'Inactive';
-  await recipient.save();
+  await withTransaction(async (session) => {
+    const fresh = await RecipientApplication.findById(app._id).session(session);
+    if (fresh.status !== from) throw ApiError.conflict('This application was changed by someone else. Reload it and try again.');
+    fresh.status = status;
+    fresh.reviewedBy = req.user._id;
+    fresh.reviewedAt = new Date();
+    fresh.statusHistory.push({ from, to: status, by: req.user._id, note });
+    if (note) fresh.reviewNotes.push({ note, by: req.user._id });
 
-  await audit.log({ req, action: 'recipient_application.reviewed', entityType: 'RecipientApplication', entityId: app._id, details: { from, to: status } });
+    const recipient = await Recipient.findById(app.recipient._id).session(session);
+    if (status === 'Rejected') recipient.status = 'Inactive';
+    if (status === 'Approved') {
+      recipient.status = 'Active';
+      const totals = requestRules.assessmentTotals(milkAssessment);
+      const start = new Date();
+      if (recipient.assessment) recipient.assessmentHistory.push(recipient.assessment);
+      recipient.assessment = {
+        ...milkAssessment,
+        dailyVolumeMl: totals.dailyVolumeMl,
+        assessedQuantityMl: totals.totalMl,
+        periodStart: start,
+        periodEnd: new Date(start.getTime() + milkAssessment.durationDays * 86400000),
+        assessedBy: req.user._id,
+        assessedAt: start,
+      };
+    }
+    await recipient.save({ session });
+
+    if (status === 'Approved') {
+      // Documents are read from the populated application.
+      generated = await requestService.createFromApplication({ req, app: { ...fresh.toObject(), supportingDocuments: app.supportingDocuments }, recipient, session });
+      fresh.generatedRequest = generated.request._id;
+    }
+    await fresh.save({ session });
+    await audit.log({ req, action: 'recipient_application.reviewed', entityType: 'RecipientApplication', entityId: app._id, details: { from, to: status }, session });
+  });
+
+  if (generated && generated.created) await requestService.announceGenerated(generated.request);
+  const updated = await loadApplication(id);
+  const recipient = { user: updated.recipient && updated.recipient.user };
   if (recipient.user) {
     await notifications.notify(recipient.user, {
       type: 'application.status',
       title: 'Application update',
-      body: `Your recipient application ${app.referenceNumber} is now: ${status}.`,
-      link: { entityType: 'RecipientApplication', entityId: app._id },
-      dedupeKey: `recipient-app:${app._id}:${status}:${app.statusHistory.length}`,
+      body: `Your recipient application ${updated.referenceNumber} is now: ${status}.`,
+      link: { entityType: 'RecipientApplication', entityId: updated._id },
+      dedupeKey: `recipient-app:${updated._id}:${status}:${updated.statusHistory.length}`,
     });
   }
-  return app;
+  return updated;
 }
 
 // ---------- Recipient records ----------

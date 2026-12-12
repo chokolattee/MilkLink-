@@ -115,8 +115,6 @@ class Modules {
       visible: (u) => _staffWith(u, ['pasteurization.manage']));
   static final dispensing = MilkModule('dispensing', '/app/dispensing', 'Dispensing and Distribution', Icons.local_shipping_outlined,
       visible: (u) => _staffWith(u, ['inventory.manage', 'delivery.manage']));
-  static final deliveries = MilkModule('deliveries', '/app/deliveries', 'My Deliveries', Icons.delivery_dining_outlined,
-      visible: (u) => u.isStaff && u.permissions.contains('delivery.manage'));
   static final staff = MilkModule('staff', '/app/staff', 'Staff Management', Icons.badge_outlined, visible: (u) => u.isAdmin, platform: _web);
   static final outposts = MilkModule('outposts', '/app/outposts', 'Outposts', Icons.place_outlined, visible: (u) => u.isAdmin, platform: _web);
   static final auditLogs = MilkModule('audit-logs', '/app/audit-logs', 'Audit Logs', Icons.fact_check_outlined,
@@ -128,7 +126,7 @@ class Modules {
     content, notifications, sync, account,
     profile, more, approvals, siteSettings,
     screening, mySchedule, donationHistory, childInfo, assessment, requestMilk, myRequestHistory,
-    recipients, donors, requestHistory, laboratory, pasteurization, dispensing, deliveries, staff, outposts, auditLogs,
+    recipients, donors, requestHistory, laboratory, pasteurization, dispensing, staff, outposts, auditLogs,
   ];
 
   /// Modules that exist on the given platform.

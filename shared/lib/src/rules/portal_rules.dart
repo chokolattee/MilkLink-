@@ -131,13 +131,13 @@ bool inDateRange(dynamic date, DateTime? from, DateTime? to) {
 
 /// Request groups shown on the recipient portal (same as the backend's).
 const requestGroups = <String, List<String>>{
-  'pending': ['Submitted', 'UnderReview', 'ForCorrection'],
-  'approved': ['Approved', 'WaitingForMilkAvailability', 'ForPreparation', 'ReadyForRelease', 'ForPickupOrDelivery'],
-  'fulfilled': ['Completed'],
-  'closed': ['Rejected', 'Cancelled'],
+  'pending': ['Pending'],
+  'reserved': ['Reserved'],
+  'fulfilled': ['Done'],
+  'closed': ['Canceled'],
 };
 
-const requestGroupLabels = {'pending': 'Pending', 'approved': 'Approved', 'fulfilled': 'Fulfilled', 'closed': 'Rejected or cancelled'};
+const requestGroupLabels = {'pending': 'Pending', 'reserved': 'Reserved', 'fulfilled': 'Done', 'closed': 'Canceled'};
 
 String requestGroupOf(dynamic status) =>
     requestGroups.entries.firstWhere((e) => e.value.contains('$status'), orElse: () => const MapEntry('pending', [])).key;
@@ -151,8 +151,10 @@ DateTime? requestLastUpdate(Map<String, dynamic> r) {
 
 /// When milk was handed over: completion time, if the request is completed.
 DateTime? requestFulfilledAt(Map<String, dynamic> r) {
-  if (r['status'] != 'Completed') return null;
-  final done = asMaps(r['statusHistory']).where((h) => h['to'] == 'Completed').toList();
+  if (r['status'] != 'Done') return null;
+  final handover = r['handover'] is Map ? parseDate((r['handover'] as Map)['handedOverAt']) : null;
+  if (handover != null) return handover;
+  final done = asMaps(r['statusHistory']).where((h) => h['to'] == 'Done').toList();
   return done.isEmpty ? parseDate(r['updatedAt']) : parseDate(done.last['at']);
 }
 
@@ -163,10 +165,10 @@ List<({String text, DateTime? at, String status})> requestRemarks(Map<String, dy
     final note = '${h['note'] ?? ''}'.trim();
     if (note.isNotEmpty && h['from'] != null) out.add((text: note, at: parseDate(h['at']), status: '${h['to']}'));
   }
-  final approval = r['approval'] is Map ? r['approval'] as Map : const {};
-  final reason = '${approval['decisionReason'] ?? ''}'.trim();
+  final cancel = r['cancellation'] is Map ? r['cancellation'] as Map : const {};
+  final reason = '${cancel['reason'] ?? ''}'.trim();
   if (reason.isNotEmpty && !out.any((o) => o.text == reason)) {
-    out.add((text: reason, at: parseDate(approval['reviewedAt']), status: '${r['status']}'));
+    out.add((text: reason, at: parseDate(cancel['canceledAt']), status: '${r['status']}'));
   }
   out.sort((a, b) => (b.at ?? DateTime(0)).compareTo(a.at ?? DateTime(0)));
   return out;

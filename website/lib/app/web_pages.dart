@@ -47,7 +47,6 @@ final PlatformPages webPages = {
   '/app/requests/:id': (_, auth, p) => RequestWorkspace(auth: auth, id: p['id']!),
   Modules.requestHistory.path: (_, auth, p) => RequestsPage(auth: auth, view: RequestView.history, status: p.query['status']),
   Modules.dispensing.path: (_, auth, p) => RequestsPage(auth: auth, view: RequestView.dispensing, status: p.query['status']),
-  Modules.deliveries.path: (_, auth, p) => RequestsPage(auth: auth, view: RequestView.deliveries, status: p.query['status']),
 
   // Records
   Modules.recipients.path: (_, auth, __) => RecipientManagementPage(auth: auth),

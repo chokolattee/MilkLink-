@@ -4,31 +4,94 @@ import '../util/common.dart';
 
 // ---------------------------------------------------------------- Requests
 
+/// TCHMB request workflow: Pending, then Reserved (bottles allocated), then
+/// Done (handover signed). Canceled can happen from Pending or Reserved.
 const requestStatusLabels = {
-  'Submitted': 'Submitted',
-  'UnderReview': 'Under review',
-  'ForCorrection': 'For correction',
-  'Approved': 'Approved',
-  'WaitingForMilkAvailability': 'Waiting for milk',
-  'ForPreparation': 'For preparation',
-  'ReadyForRelease': 'Ready for release',
-  'ForPickupOrDelivery': 'For pickup or delivery',
-  'Completed': 'Completed',
-  'Rejected': 'Rejected',
-  'Cancelled': 'Cancelled',
+  'Pending': 'Pending',
+  'Reserved': 'Reserved',
+  'Done': 'Done',
+  'Canceled': 'Canceled',
 };
 
-const closedRequestStatuses = ['Completed', 'Rejected', 'Cancelled'];
+const closedRequestStatuses = ['Done', 'Canceled'];
 
-/// Statuses in which the family may still cancel (before milk is prepared).
-const recipientCancellable = ['Submitted', 'UnderReview', 'ForCorrection', 'WaitingForMilkAvailability', 'Approved'];
+/// Only admins cancel requests; families cannot.
+const recipientCancellable = <String>[];
 
 String requestLabel(dynamic s) => requestStatusLabels['$s'] ?? '$s';
 
-/// Inpatient requests need a facility and ward. Mirrors the backend validator.
-String? requestFormError({required String type, required String quantity, String facility = '', String ward = ''}) {
-  final q = num.tryParse(quantity.trim());
-  if (q == null || q <= 0) return 'Enter the requested quantity in mL';
+/// Total requested volume = daily volume × number of days.
+num requestTotalMl(dynamic daily, dynamic days) {
+  final d = num.tryParse('${daily ?? ''}') ?? 0;
+  final n = num.tryParse('${days ?? ''}') ?? 0;
+  return d > 0 && n > 0 ? d * n : 0;
+}
+
+/// Frequencies of the milk requirement entered at application approval.
+const milkFrequencyLabels = {'PerDay': 'Per day', 'PerFeeding': 'Per feeding', 'Other': 'Other'};
+
+/// Daily and total milk requirement in mL, mirroring the backend
+/// `assessmentTotals`: per day = volume; per feeding = volume × feedings a day;
+/// other = the equivalent daily volume entered. Total = daily × days.
+({num? dailyMl, num? totalMl}) milkAssessmentTotals({
+  required num? volume,
+  required String unit,
+  required String frequency,
+  num? feedingsPerDay,
+  num? dailyVolumeMl,
+  num? days,
+}) {
+  final ml = volume != null && volume > 0 ? (unit == 'L' ? volume * 1000 : volume) : null;
+  num? daily;
+  if (frequency == 'PerDay') daily = ml;
+  if (frequency == 'PerFeeding') daily = ml != null && (feedingsPerDay ?? 0) > 0 ? ml * feedingsPerDay! : null;
+  if (frequency == 'Other') daily = (dailyVolumeMl ?? 0) > 0 ? dailyVolumeMl : null;
+  daily = daily?.round();
+  final total = daily != null && (days ?? 0) > 0 ? (daily * days!).round() : null;
+  return (dailyMl: daily, totalMl: total);
+}
+
+/// One-line milk requirement, e.g. "30 mL per feeding × 8 feedings a day for 10 days".
+String milkRequirementText(Map<String, dynamic> a) {
+  if (a['volume'] == null) return a['assessedQuantityMl'] == null ? '—' : '${a['assessedQuantityMl']} mL total';
+  final freq = switch ('${a['frequency']}') {
+    'PerDay' => 'per day',
+    'PerFeeding' => 'per feeding × ${a['feedingsPerDay'] ?? '?'} feedings a day',
+    _ => '(${a['frequencyOther'] ?? 'other'}; ${a['dailyVolumeMl'] ?? '?'} mL a day)',
+  };
+  return '${a['volume']} ${a['volumeUnit'] ?? 'mL'} $freq for ${a['durationDays'] ?? '?'} days';
+}
+
+/// Bottle numbers in text such as "1-5, 8, 10-12". Null when the text is not
+/// a valid list. Used to pick bottle ranges when reserving milk.
+Set<int>? parseBottleRanges(String text) {
+  final out = <int>{};
+  for (final part in text.split(',').map((p) => p.trim()).where((p) => p.isNotEmpty)) {
+    final m = RegExp(r'^(\d+)\s*(?:-\s*(\d+))?$').firstMatch(part);
+    if (m == null) return null;
+    final a = int.parse(m.group(1)!);
+    final b = m.group(2) == null ? a : int.parse(m.group(2)!);
+    if (b < a || b - a > 1000) return null;
+    for (var i = a; i <= b; i++) {
+      out.add(i);
+    }
+  }
+  return out.isEmpty ? null : out;
+}
+
+/// Numeric bottle number, also from codes such as "B-007". Null when none.
+int? bottleNumberOf(dynamic v) {
+  final m = RegExp(r'(\d+)\s*$').firstMatch('${v ?? ''}');
+  return m == null ? null : int.parse(m.group(1)!);
+}
+
+/// Mirrors the backend validator for a new request.
+String? requestFormError({required String type, required String daily, required String days, String facility = '', String ward = ''}) {
+  final q = num.tryParse(daily.trim());
+  if (q == null || q <= 0) return 'Enter the daily volume in mL';
+  if (q > 5000) return 'Daily volume must be at most 5000 mL';
+  final n = int.tryParse(days.trim());
+  if (n == null || n < 1 || n > 90) return 'Enter the number of days (1 to 90)';
   if (type == 'Inpatient' && (facility.trim().isEmpty || ward.trim().isEmpty)) return 'Inpatient requests need the facility and ward';
   return null;
 }
@@ -138,6 +201,8 @@ const storageStatusLabels = {
   'PendingApproval': 'Pending approval',
   // Stored as 'Released': approved bottles that requests may allocate.
   'Released': 'Ready for dispensing',
+  'Reserved': 'Reserved',
+  'Dispensed': 'Dispensed',
   'Expired': 'Expired',
   'Disposed': 'Disposed',
 };

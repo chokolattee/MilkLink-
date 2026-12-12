@@ -31,18 +31,18 @@ enum StatusTone { success, warning, error, info, neutral }
 
 const _success = {
   'Active', 'Approved', 'Verified', 'Eligible', 'Cleared', 'Passed', 'Completed', 'Released', 'Received',
-  'Synced', 'Published', 'Scheduled', 'Confirmed', 'Delivered',
+  'Synced', 'Published', 'Scheduled', 'Confirmed', 'Delivered', 'Done',
 };
 const _error = {
-  'Deactivated', 'Rejected', 'Ineligible', 'Archived', 'Failed', 'Quarantine', 'Expired', 'Disposed', 'Cancelled',
+  'Deactivated', 'Rejected', 'Ineligible', 'Archived', 'Failed', 'Quarantine', 'Expired', 'Disposed', 'Cancelled', 'Canceled',
   'Sync failed', 'Needs review',
 };
 const _info = {
   'UnderReview', 'Processing', 'PrePasteurizationTesting', 'Pasteurization', 'PostPasteurizationTesting', 'Cooling',
   'ForPreparation', 'ReadyForRelease', 'ForPickupOrDelivery', 'InProgress', 'Syncing', 'AwaitingPasteurization',
-  'PasteurizedStorage', 'Assigned', 'Collected',
+  'PasteurizedStorage', 'Assigned', 'Collected', 'Reserved',
 };
-const _neutral = {'Draft', 'Unverified', 'Inactive', 'Recorded'};
+const _neutral = {'Draft', 'Unverified', 'Inactive', 'Recorded', 'Dispensed'};
 
 /// Status strings come from shared/contracts/statuses.json; anything pending or unknown is amber.
 StatusTone statusTone(String status) {

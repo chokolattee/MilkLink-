@@ -73,7 +73,7 @@ class _DonorApplicationScreenState extends State<DonorApplicationScreen> {
       ),
       FormTwoColumn(
         left: LField(controller: _d.email, label: S.t('email', lang), lang: lang, optional: true, keyboardType: TextInputType.emailAddress, validator: (v) => emailValidator(v, lang)),
-        right: LField(controller: _d.contact, label: S.t('contactNumber', lang), lang: lang, keyboardType: TextInputType.phone, validator: (v) => phoneValidator(v, lang)),
+        right: LField(controller: _d.contact, label: S.t('contactNumber', lang), hint: S.t('phoneHint', lang), lang: lang, keyboardType: TextInputType.phone, validator: (v) => phoneValidator(v, lang)),
       ),
       AddressSection(address: _d.address, lang: lang, onChanged: _refresh),
       FormSectionHeader(S.t('childInfo', lang)),

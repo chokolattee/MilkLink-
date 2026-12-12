@@ -113,15 +113,13 @@ void main() {
       ]));
     });
 
-    test('approved quantity may not exceed the assessed quantity', () {
-      expect(approvedQuantityError('500', 400), isNotNull);
-      expect(approvedQuantityError('400', 400), isNull);
-      expect(approvedQuantityError('0', null), isNotNull);
-      expect(approvedQuantityError('abc', null), isNotNull);
+    test('selected bottles must cover the total requested', () {
+      expect(reservationShortMl(selectedMl: 300, requestedMl: 500), 200);
+      expect(reservationShortMl(selectedMl: 600, requestedMl: 500), 0);
     });
 
     test('home queues only link to pages the phone has', () {
-      expect(mobileTarget('/app/requests?status=Submitted'), isNotNull);
+      expect(mobileTarget('/app/requests?status=Pending'), isNotNull);
       expect(mobileTarget('/app/laboratory'), isNotNull); // UI-5b-2
       expect(mobileTarget('/app/outposts'), isNull);
     });

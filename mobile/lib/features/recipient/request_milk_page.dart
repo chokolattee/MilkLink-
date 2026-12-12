@@ -33,13 +33,13 @@ class _RequestMilkMobileState extends State<RequestMilkMobile> {
   late final Future<Map<String, dynamic>> _gate = _loadGate();
 
   String _type = 'Outpatient';
-  final _qty = TextEditingController();
+  final _qty = TextEditingController(); // daily volume (mL)
+  final _days = TextEditingController();
   final _facility = TextEditingController();
   final _ward = TextEditingController();
   final _weight = TextEditingController();
   final _diagnosis = TextEditingController();
   final _notes = TextEditingController();
-  bool _wait = false;
   final Map<String, UploadFile?> _files = {for (final k in requestDocumentKinds.keys) k: null};
 
   bool _submitting = false;
@@ -49,9 +49,14 @@ class _RequestMilkMobileState extends State<RequestMilkMobile> {
 
   ApiClient get _api => widget.auth.api;
 
+  String _totalText() {
+    final t = requestTotalMl(_qty.text.trim(), _days.text.trim());
+    return t > 0 ? ml(t) : '—';
+  }
+
   @override
   void dispose() {
-    for (final c in [_qty, _facility, _ward, _weight, _diagnosis, _notes]) {
+    for (final c in [_qty, _days, _facility, _ward, _weight, _diagnosis, _notes]) {
       c.dispose();
     }
     super.dispose();
@@ -61,8 +66,6 @@ class _RequestMilkMobileState extends State<RequestMilkMobile> {
   /// any open request and released-milk availability. Submit repeats the checks.
   Future<Map<String, dynamic>> _loadGate() async {
     final el = mapOf((await _api.get('/requests/eligibility')).data);
-    final a = mapOf(el['assessment']);
-    if (_qty.text.isEmpty && a['assessedQuantityMl'] != null) _qty.text = '${a['assessedQuantityMl']}';
     // Defaults from the approved registration (hospital admission); the family can change them.
     final p = mapOf(el['prefill']);
     if (p['requestType'] == 'Inpatient') _type = 'Inpatient';
@@ -94,8 +97,8 @@ class _RequestMilkMobileState extends State<RequestMilkMobile> {
       if (_createdId == null) {
         final r = await _api.post('/requests', headers: {'Idempotency-Key': _key}, body: {
           'requestType': _type,
-          'requestedQuantityMl': num.parse(_qty.text.trim()),
-          'willingToWait': _wait,
+          'dailyVolumeMl': num.parse(_qty.text.trim()),
+          'durationDays': int.parse(_days.text.trim()),
           if (_type == 'Inpatient') 'facility': _facility.text.trim(),
           if (_type == 'Inpatient') 'ward': _ward.text.trim(),
           if (num.tryParse(_weight.text.trim()) != null) 'weightKg': num.parse(_weight.text.trim()),
@@ -266,14 +269,24 @@ class _RequestMilkMobileState extends State<RequestMilkMobile> {
               Padding(
                 padding: const EdgeInsets.only(bottom: 12),
                 child: InfoBanner('Assessed quantity: ${ml(a['assessedQuantityMl'])} (${day(a['periodStart'])} to ${day(a['periodEnd'])}). '
-                    'The approved quantity cannot be more than this.'),
+                    'The milk bank reviews your request against it.'),
               ),
             TextFormField(
               controller: _qty,
               keyboardType: TextInputType.number,
-              decoration: const InputDecoration(labelText: 'Requested quantity (mL) *'),
-              validator: (v) => (num.tryParse((v ?? '').trim()) ?? 0) > 0 ? null : 'Enter the quantity in mL',
+              onChanged: (_) => setState(() {}),
+              decoration: const InputDecoration(labelText: 'Requested volume per day (mL) *'),
+              validator: (v) => (num.tryParse((v ?? '').trim()) ?? 0) > 0 ? null : 'Enter the daily volume in mL',
             ),
+            const SizedBox(height: 12),
+            TextFormField(
+              controller: _days,
+              keyboardType: TextInputType.number,
+              onChanged: (_) => setState(() {}),
+              decoration: const InputDecoration(labelText: 'Number of days *'),
+            ),
+            const SizedBox(height: 8),
+            Text('Total requested: ${_totalText()} (daily volume × days)', style: Theme.of(context).textTheme.titleSmall),
             const SizedBox(height: 12),
             TextFormField(
               controller: _weight,
@@ -290,22 +303,15 @@ class _RequestMilkMobileState extends State<RequestMilkMobile> {
               decoration: const InputDecoration(labelText: 'Diagnosis or reason, as written by the doctor (optional)', alignLabelWithHint: true),
             ),
             TextFormField(controller: _notes, maxLength: 1000, decoration: const InputDecoration(labelText: 'Notes for the Human Milk Bank (optional)')),
-            CheckboxListTile(
-              contentPadding: EdgeInsets.zero,
-              controlAffinity: ListTileControlAffinity.leading,
-              title: const Text('I am willing to wait'),
-              subtitle: Text(sufficient
-                  ? 'If milk runs short before approval, keep my request waiting instead of refusing it.'
-                  : 'Milk is short right now. Tick this to keep your request waiting until milk is available.'),
-              value: _wait,
-              onChanged: (v) => setState(() => _wait = v ?? false),
-            ),
+            if (!sufficient)
+              const InfoBanner('Milk is short right now. Your request stays Pending until the milk bank can reserve milk.'),
           ]),
-          check: () => requestFormError(type: _type, quantity: _qty.text, facility: _facility.text, ward: _ward.text),
+          check: () => requestFormError(type: _type, daily: _qty.text, days: _days.text, facility: _facility.text, ward: _ward.text),
         ),
         FormStep(
           title: 'Documents',
-          subtitle: 'Attach the doctor\'s prescription. Staff need it to approve the request. PDF, JPG, PNG or WEBP, up to 10 MB each.',
+          subtitle: 'Attach the doctor\'s prescription and clinical abstract. The milk bank reviews them before reserving milk. '
+              'PDF, JPG, PNG or WEBP, up to 10 MB each.',
           builder: (_) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             for (final e in requestDocumentKinds.entries)
               Padding(
@@ -313,7 +319,7 @@ class _RequestMilkMobileState extends State<RequestMilkMobile> {
                 child: UploadTile(
                   label: e.value,
                   file: _files[e.key],
-                  helper: e.key == 'prescription' ? 'Needed for approval' : 'Optional',
+                  helper: e.key == 'others' ? 'Optional' : 'Needed for review',
                   onChanged: (f) => setState(() => _files[e.key] = f),
                 ),
               ),
@@ -326,11 +332,12 @@ class _RequestMilkMobileState extends State<RequestMilkMobile> {
             FactList([
               ('Request type', _type),
               if (_type == 'Inpatient') ('Facility and ward', '${_facility.text.trim()} · ${_ward.text.trim()}'),
-              ('Requested quantity', ml(num.tryParse(_qty.text.trim()))),
+              ('Per day', ml(num.tryParse(_qty.text.trim()))),
+              ('Days', _days.text.trim()),
+              ('Total requested', _totalText()),
               ("Baby's weight", _weight.text.trim().isEmpty ? null : '${_weight.text.trim()} kg'),
               ('Diagnosis or reason', _diagnosis.text.trim()),
               ('Notes', _notes.text.trim()),
-              ('Willing to wait', _wait ? 'Yes' : 'No'),
               ('Documents', [for (final e in _files.entries) if (e.value != null) requestDocumentKinds[e.key]].join(', ')),
             ]),
             const Text('Staff review the request against the current assessment. You will be notified of every update.'),

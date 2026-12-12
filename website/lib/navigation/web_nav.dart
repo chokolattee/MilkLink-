@@ -40,7 +40,7 @@ List<NavGroup> webNav(AppUser user) {
         NavGroup('Collection', [Modules.schedules, Modules.donations]),
         NavGroup('Laboratory and Processing', [Modules.batches, Modules.laboratory, Modules.pasteurization]),
         NavGroup('Storage', [Modules.storage]),
-        NavGroup('Distribution', [Modules.dispensing, Modules.deliveries]),
+        NavGroup('Distribution', [Modules.dispensing]),
         const NavGroup('Information', [Modules.news]),
         const NavGroup('Account', [Modules.notifications, Modules.account]),
       ];

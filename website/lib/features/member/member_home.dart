@@ -320,17 +320,14 @@ class MemberRecipientHome extends StatelessWidget {
                         const SizedBox(height: 12),
                         StatLine([
                           ('Type', '${active['requestType']}'),
-                          ('Requested', ml(active['requestedQuantityMl'])),
-                          ('Approved', ml(active['approvedQuantityMl'])),
-                          ('Willing to wait', active['willingToWait'] == true ? 'Yes' : 'No'),
+                          ('Per day', ml(active['dailyVolumeMl'])),
+                          ('Days', '${active['durationDays'] ?? '—'}'),
+                          ('Total requested', ml(active['requestedQuantityMl'])),
+                          ('Reserved', ml(mapOf(active['reservation'])['reservedQuantityMl'])),
                         ]),
-                        if (active['status'] == 'WaitingForMilkAvailability') ...[
+                        if (active['status'] == 'Reserved') ...[
                           const SizedBox(height: 12),
-                          const InfoBanner('Your request is approved and waiting for milk to become available. You will be notified.'),
-                        ],
-                        if (active['status'] == 'ForCorrection') ...[
-                          const SizedBox(height: 12),
-                          const InfoBanner('Staff asked for a correction. Open your request to update and resubmit it.', icon: Icons.edit_note),
+                          const InfoBanner('Milk is reserved for your child. You will sign on receipt at hand-over.'),
                         ],
                         const SizedBox(height: 16),
                         Builder(builder: (context) {
@@ -389,8 +386,8 @@ class MemberRecipientHome extends StatelessWidget {
               _ImpactBand(stats: [
                 (Icons.assignment_outlined, '${stats['total'] ?? 0}', 'Requests made', Modules.myRequestHistory.path),
                 (Icons.pending_actions, '${stats['pending'] ?? 0}', 'Waiting for review', Modules.myRequests.path),
-                (Icons.check_circle_outline, '${stats['approved'] ?? 0}', 'Approved', Modules.myRequests.path),
-                (Icons.task_alt, '${stats['fulfilled'] ?? 0}', 'Fulfilled', Modules.myRequestHistory.path),
+                (Icons.inventory_2_outlined, '${stats['reserved'] ?? 0}', 'Reserved', Modules.myRequests.path),
+                (Icons.task_alt, '${stats['fulfilled'] ?? 0}', 'Done', Modules.myRequestHistory.path),
               ]),
               const SizedBox(height: MilkLinkSpacing.lg),
               if (requests.isEmpty)

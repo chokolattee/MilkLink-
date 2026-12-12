@@ -77,16 +77,10 @@ const staffQueues = <String, (String, IconData, String)>{
   'donorApplications': ('Donor applications to review', Icons.volunteer_activism_outlined, '/app/applications/donor'),
   'recipientApplications': ('Pending recipient applications', Icons.child_care_outlined, '/app/applications/recipient'),
   'registeredRecipients': ('Registered recipients', Icons.family_restroom_outlined, '/app/recipients'),
-  'requestsToReview': ('Pending milk requests', Icons.assignment_late_outlined, '/app/requests?status=Submitted'),
-  'requestsUnderReview': ('Requests under review', Icons.rate_review_outlined, '/app/requests?status=UnderReview'),
-  'requestsApproved': ('Approved requests', Icons.check_circle_outline, '/app/requests?status=Approved'),
-  'requestsWaitingForMilk': ('Waiting for milk', Icons.hourglass_bottom, '/app/requests?status=WaitingForMilkAvailability'),
-  'readyForRelease': ('Ready for release', Icons.outbox_outlined, '/app/requests?status=ReadyForRelease'),
-  'outForPickupOrDelivery': ('Out for pickup or delivery', Icons.local_shipping_outlined, '/app/requests?status=ForPickupOrDelivery'),
-  'requestsCompleted': ('Completed requests', Icons.task_alt, '/app/request-history?status=Completed'),
-  'requestsToAllocate': ('Requests to allocate', Icons.playlist_add_check, '/app/requests?status=Approved'),
-  'requestsToPrepare': ('Requests to prepare', Icons.inventory_outlined, '/app/requests?status=ForPreparation'),
-  'myDeliveries': ('My deliveries', Icons.delivery_dining_outlined, '/app/deliveries'),
+  'requestsPending': ('Pending milk requests', Icons.assignment_late_outlined, '/app/requests?status=Pending'),
+  'requestsToDispense': ('Reserved, to dispense', Icons.outbox_outlined, '/app/requests?status=Reserved'),
+  'requestsAwaitingHandover': ('Dispensed, awaiting signature', Icons.draw_outlined, '/app/requests?status=Reserved'),
+  'requestsDone': ('Done requests', Icons.task_alt, '/app/request-history?status=Done'),
   'pickupRequests': ('Pickup requests to confirm', Icons.event_note_outlined, '/app/schedules'),
   'pickupsToday': ('Pickups today', Icons.today_outlined, '/app/schedules'),
   'myPickupsToday': ('My pickups today', Icons.person_pin_circle_outlined, '/app/schedules'),
@@ -142,7 +136,7 @@ class StaffHome extends StatelessWidget {
           if (q != null)
             SectionCard(
               title: 'Requested, approved and dispensed',
-              child: FactList([('Requested', ml(q['requestedMl'] ?? 0)), ('Approved', ml(q['approvedMl'] ?? 0)), ('Dispensed', ml(q['dispensedMl'] ?? 0))]),
+              child: FactList([('Requested', ml(q['requestedMl'] ?? 0)), ('Reserved', ml(q['reservedMl'] ?? 0)), ('Dispensed', ml(q['dispensedMl'] ?? 0))]),
             ),
           if (stock.isNotEmpty)
             SectionCard(
@@ -284,7 +278,7 @@ class ApprovalsMobile extends StatelessWidget {
         list('/donor-applications', 'Submitted'),
         list('/recipient-applications', 'Submitted'),
         api.get('/batches', query: {'status': 'PendingApproval', 'limit': '10'}),
-        api.get('/requests', query: {'status': 'Submitted', 'limit': '10', 'sort': '-requestDate'}),
+        api.get('/requests', query: {'status': 'Pending', 'limit': '10', 'sort': '-requestDate'}),
       ]),
       builder: (context, r, _) {
         int total(ApiResult x) => (x.meta?['total'] as num?)?.toInt() ?? asMaps(x.data).length;

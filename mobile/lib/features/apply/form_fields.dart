@@ -265,6 +265,43 @@ class LField extends StatelessWidget {
   }
 }
 
+/// Relationship to the baby: a dropdown of [relationshipOptions]; choosing
+/// Other shows a text field to specify it.
+class RelationshipField extends StatelessWidget {
+  const RelationshipField({super.key, required this.choice, required this.other, required this.lang, required this.onChanged});
+  final String? choice;
+  final TextEditingController other;
+  final Lang lang;
+  final ValueChanged<String?> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        FieldLabel(_req(S.t('relationship', lang), lang)),
+        DropdownButtonFormField<String>(
+          initialValue: choice,
+          isExpanded: true,
+          decoration: InputDecoration(hintText: S.t('chooseRelationship', lang), hintMaxLines: 2, errorMaxLines: 3),
+          items: [for (final e in relationshipOptions.entries) DropdownMenuItem(value: e.key, child: Text(e.value.of(lang)))],
+          onChanged: onChanged,
+          validator: (v) => v == null ? S.t('required', lang) : null,
+        ),
+        if (choice == 'Other') ...[
+          const SizedBox(height: 8),
+          TextFormField(
+            controller: other,
+            maxLength: 60, // backend limit for guardian.relationship
+            decoration: InputDecoration(hintText: '${S.t('specifyRelationship', lang)} *', hintMaxLines: 2, errorMaxLines: 3),
+            validator: (v) => (v == null || v.trim().isEmpty) ? S.t('specifyRelationship', lang) : null,
+          ),
+        ],
+      ]),
+    );
+  }
+}
+
 class DocumentPicker extends StatelessWidget {
   const DocumentPicker({super.key, required this.label, required this.files, required this.lang, required this.onChanged, this.maxFiles = 5});
   final String label;

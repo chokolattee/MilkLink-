@@ -23,7 +23,17 @@ const guardianSchema = new Schema(
 
 const assessmentSchema = new Schema(
   {
+    // Total milk requirement for the period, in mL.
     assessedQuantityMl: { type: Number, min: 0 },
+    // Milk requirement as entered from the submitted documents at application
+    // approval (older assessments have only the total and period).
+    volume: { type: Number, min: 0 },
+    volumeUnit: { type: String, enum: ['mL', 'L', null], default: null },
+    frequency: { type: String, enum: ['PerDay', 'PerFeeding', 'Other', null], default: null },
+    frequencyOther: { type: String, trim: true, maxlength: 200 },
+    feedingsPerDay: { type: Number, min: 1, max: 24 },
+    dailyVolumeMl: { type: Number, min: 0 },
+    durationDays: { type: Number, min: 1 },
     periodStart: Date,
     periodEnd: Date,
     notes: { type: String, maxlength: 2000 },

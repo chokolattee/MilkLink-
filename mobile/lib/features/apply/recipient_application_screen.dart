@@ -58,10 +58,21 @@ class _RecipientApplicationScreenState extends State<RecipientApplicationScreen>
       ),
       FormTwoColumn(
         left: LField(controller: _d.last, label: S.t('lastName', lang), lang: lang),
-        right: LField(controller: _d.relationship, label: S.t('relationship', lang), lang: lang),
+        right: RelationshipField(
+          choice: _d.relationshipChoice,
+          other: _d.relationship,
+          lang: lang,
+          onChanged: (v) => setState(() => _d.relationshipChoice = v),
+        ),
       ),
       FormTwoColumn(
-        left: LField(controller: _d.contact, label: S.t('contactNumber', lang), lang: lang, keyboardType: TextInputType.phone, validator: (v) => phoneValidator(v, lang)),
+        left: LField(
+            controller: _d.contact,
+            label: S.t('contactNumber', lang),
+            hint: S.t('phoneHint', lang),
+            lang: lang,
+            keyboardType: TextInputType.phone,
+            validator: (v) => phoneValidator(v, lang)),
         right: LField(controller: _d.email, label: S.t('email', lang), lang: lang, optional: true, keyboardType: TextInputType.emailAddress, validator: (v) => emailValidator(v, lang)),
       ),
       AddressSection(address: _d.address, lang: lang, onChanged: _refresh, showProvince: true),

@@ -109,16 +109,10 @@ const _queues = <String, (String, IconData, String)>{
   'donorApplications': ('Donor applications to review', Icons.volunteer_activism_outlined, '/app/applications/donor'),
   'recipientApplications': ('Pending recipient applications', Icons.child_care_outlined, '/app/applications/recipient'),
   'registeredRecipients': ('Registered recipients', Icons.family_restroom_outlined, '/app/recipients'),
-  'requestsToReview': ('Pending milk requests', Icons.assignment_late_outlined, '/app/requests?status=Submitted'),
-  'requestsUnderReview': ('Requests under review', Icons.rate_review_outlined, '/app/requests?status=UnderReview'),
-  'requestsApproved': ('Approved requests', Icons.check_circle_outline, '/app/requests?status=Approved'),
-  'requestsWaitingForMilk': ('Waiting for milk', Icons.hourglass_bottom, '/app/requests?status=WaitingForMilkAvailability'),
-  'readyForRelease': ('Ready for release', Icons.outbox_outlined, '/app/dispensing?status=ReadyForRelease'),
-  'outForPickupOrDelivery': ('Out for pickup or delivery', Icons.local_shipping_outlined, '/app/dispensing?status=ForPickupOrDelivery'),
-  'requestsCompleted': ('Completed requests', Icons.task_alt, '/app/request-history?status=Completed'),
-  'requestsToAllocate': ('Requests to allocate', Icons.playlist_add_check, '/app/requests?status=Approved'),
-  'requestsToPrepare': ('Requests to prepare', Icons.inventory_outlined, '/app/requests?status=ForPreparation'),
-  'myDeliveries': ('My deliveries', Icons.delivery_dining_outlined, '/app/deliveries'),
+  'requestsPending': ('Pending milk requests', Icons.assignment_late_outlined, '/app/requests?status=Pending'),
+  'requestsToDispense': ('Reserved, to dispense', Icons.outbox_outlined, '/app/dispensing?status=Reserved'),
+  'requestsAwaitingHandover': ('Dispensed, awaiting signature', Icons.draw_outlined, '/app/dispensing?status=Reserved'),
+  'requestsDone': ('Done requests', Icons.task_alt, '/app/request-history?status=Done'),
   'pickupRequests': ('Pickup requests to confirm', Icons.event_note_outlined, '/app/schedules'),
   'pickupsToday': ('Pickups today', Icons.today_outlined, '/app/schedules'),
   'myPickupsToday': ('My pickups today', Icons.person_pin_circle_outlined, '/app/schedules'),
@@ -143,15 +137,15 @@ List<Widget> _queueCards(BuildContext context, Map<String, dynamic> queues) => [
     ];
 
 Widget _quantities(Map<String, dynamic> q) => Panel(
-      title: 'Requested, approved and dispensed',
+      title: 'Requested, reserved and dispensed',
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         BarCompare(bars: [
           ('Requested', q['requestedMl'] ?? 0, MilkLinkColors.secondary),
-          ('Approved', q['approvedMl'] ?? 0, MilkLinkColors.primary),
+          ('Reserved', q['reservedMl'] ?? 0, MilkLinkColors.primary),
           ('Dispensed', q['dispensedMl'] ?? 0, MilkLinkColors.success),
         ], unit: ' mL'),
         const SizedBox(height: 6),
-        const Text('Totals over all requests that were not rejected or cancelled.', style: TextStyle(fontSize: 12)),
+        const Text('Totals over all requests that were not canceled.', style: TextStyle(fontSize: 12)),
       ]),
     );
 
@@ -291,10 +285,9 @@ class _AdminDashboard extends StatelessWidget {
             const SizedBox(height: 8),
             KpiGrid(cards: [
               k('Pending requests', t['pendingRequests'], Icons.assignment_late_outlined, Modules.requests.path, tone: StatusTone.warning),
-              k('Approved requests', t['approvedRequests'], Icons.check_circle_outline, '${Modules.requests.path}?status=Approved'),
-              k('Waiting for milk', byStatus['WaitingForMilkAvailability'], Icons.hourglass_bottom,
-                  '${Modules.requests.path}?status=WaitingForMilkAvailability', tone: StatusTone.warning),
-              k('Completed distributions', t['completedDistributions'], Icons.task_alt, '${Modules.requestHistory.path}?status=Completed',
+              k('Reserved requests', t['reservedRequests'], Icons.inventory_2_outlined, '${Modules.requests.path}?status=Reserved'),
+              k('Canceled requests', byStatus['Canceled'], Icons.cancel_outlined, '${Modules.requestHistory.path}?status=Canceled'),
+              k('Completed distributions', t['completedDistributions'], Icons.task_alt, '${Modules.requestHistory.path}?status=Done',
                   tone: StatusTone.success),
             ]),
             gap,

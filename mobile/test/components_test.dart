@@ -157,15 +157,13 @@ void main() {
 
   testWidgets('ProgressTimeline shows each request step', (tester) async {
     final steps = requestTimeline({
-      'status': 'UnderReview',
-      'statusHistory': [
-        {'to': 'Submitted', 'at': '2026-05-01T00:00:00Z'},
-        {'from': 'Submitted', 'to': 'UnderReview', 'at': '2026-05-02T00:00:00Z'},
-      ],
+      'status': 'Reserved',
+      'requestDate': '2026-05-01T00:00:00Z',
+      'reservation': {'reservedAt': '2026-05-02T00:00:00Z'},
     });
     await tester.pumpWidget(app(SingleChildScrollView(child: ProgressTimeline(steps))));
-    expect(find.text(requestLabel('Submitted')), findsOneWidget);
-    expect(find.text(requestLabel('Completed')), findsOneWidget);
+    expect(find.text(requestLabel('Pending')), findsOneWidget);
+    expect(find.text(requestLabel('Done')), findsOneWidget);
   });
 
   testWidgets('UploadTile shows the attached file and removes it', (tester) async {

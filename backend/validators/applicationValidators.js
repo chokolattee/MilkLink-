@@ -1,5 +1,6 @@
 const { z, trimmed, phone, optionalEmail, pastDate, pagination, objectId } = require('./common');
 const { statuses } = require('../config/contracts');
+const requestRules = require('../utils/requestRules');
 
 const name = trimmed(80);
 
@@ -101,9 +102,36 @@ const recipientApplication = z.object({
   consent,
 });
 
+// Milk requirement entered from the submitted documents when a recipient
+// application is approved. Limits match the milk request (5000 mL a day, 90 days).
+const milkAssessment = z
+  .object({
+    volume: z.coerce.number().positive('Enter the required milk volume').max(100000),
+    volumeUnit: z.enum(['mL', 'L']),
+    frequency: z.enum(['PerDay', 'PerFeeding', 'Other']),
+    frequencyOther: z.string().trim().max(200).optional(),
+    feedingsPerDay: z.coerce.number().int().min(1).max(24).optional(),
+    dailyVolumeMl: z.coerce.number().positive().max(5000).optional(),
+    durationDays: z.coerce.number().int('Use whole days').min(1, 'At least 1 day').max(90),
+    notes: z.string().trim().max(2000).optional(),
+  })
+  .superRefine((a, ctx) => {
+    if (a.frequency === 'PerFeeding' && !a.feedingsPerDay) {
+      ctx.addIssue({ code: 'custom', path: ['feedingsPerDay'], message: 'Enter the number of feedings per day' });
+    }
+    if (a.frequency === 'Other') {
+      if (!a.frequencyOther) ctx.addIssue({ code: 'custom', path: ['frequencyOther'], message: 'Specify the frequency' });
+      if (!a.dailyVolumeMl) ctx.addIssue({ code: 'custom', path: ['dailyVolumeMl'], message: 'Enter the equivalent volume per day' });
+    }
+    const daily = requestRules.assessmentTotals(a).dailyVolumeMl;
+    if (daily != null && daily > 5000) ctx.addIssue({ code: 'custom', path: ['volume'], message: 'The daily requirement cannot be more than 5000 mL' });
+  });
+
 const review = z.object({
   status: z.enum(['UnderReview', 'ForCorrection', 'Approved', 'Rejected']),
   note: z.string().trim().max(2000).optional(),
+  // Required by the recipient service when status is Approved; ignored for donors.
+  milkAssessment: milkAssessment.optional(),
 });
 
 const screeningResult = z.object({
@@ -182,6 +210,7 @@ module.exports = {
   recipientApplication,
   child,
   review,
+  milkAssessment,
   screeningResult,
   listApplications,
   listDonors,

@@ -1,4 +1,6 @@
-﻿import 'package:flutter/material.dart';
+﻿import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
 import 'package:milklink_shared/milklink_shared.dart';
 import 'package:milklink_website/ui_kit/ui_kit.dart';
 
@@ -11,20 +13,19 @@ import '../../components/records.dart';
 
 const documentKinds = requestDocumentKinds;
 
+String _days(dynamic n) => n == null ? '—' : '$n day${n == 1 ? '' : 's'}';
+
 TableCol _statusCol() => TableCol('Status', (r) => StatusBadge(requestLabel(r['status'])), sortKey: 'status', text: (r) => requestLabel(r['status']));
 
 // ============================================================ staff tables
 
 /// Which slice of requests a staff table shows.
-enum RequestView { active, history, dispensing, deliveries }
+enum RequestView { active, history, dispensing }
 
 const _viewStatuses = <RequestView, List<String>>{
-  RequestView.active: [
-    'Submitted', 'UnderReview', 'ForCorrection', 'Approved', 'WaitingForMilkAvailability', 'ForPreparation', 'ReadyForRelease', 'ForPickupOrDelivery',
-  ],
-  RequestView.history: ['Completed', 'Rejected', 'Cancelled'],
-  RequestView.dispensing: ['ForPreparation', 'ReadyForRelease', 'ForPickupOrDelivery', 'Completed'],
-  RequestView.deliveries: ['ForPickupOrDelivery', 'Completed'],
+  RequestView.active: ['Pending', 'Reserved'],
+  RequestView.history: ['Done', 'Canceled'],
+  RequestView.dispensing: ['Reserved', 'Done'],
 };
 
 class RequestsPage extends StatefulWidget {
@@ -44,10 +45,9 @@ class _RequestsPageState extends State<RequestsPage> {
     sortKey: 'requestDate',
     filters: {
       if (widget.status != null) 'status': widget.status!,
-      if (widget.status == null && widget.view == RequestView.history) 'status': 'Completed',
-      if (widget.status == null && widget.view == RequestView.dispensing) 'status': 'ReadyForRelease',
+      if (widget.status == null && widget.view == RequestView.history) 'status': 'Done',
+      if (widget.status == null && widget.view == RequestView.dispensing) 'status': 'Reserved',
     },
-    fixed: {if (widget.view == RequestView.deliveries) 'courierMe': 'true'},
   )..load();
   num? _available;
   DateTimeRange? _range;
@@ -81,14 +81,12 @@ class _RequestsPageState extends State<RequestsPage> {
         RequestView.active => 'Milk Requests',
         RequestView.history => 'Request History',
         RequestView.dispensing => 'Dispensing and Distribution',
-        RequestView.deliveries => 'My Deliveries',
       };
 
   String get _subtitle => switch (widget.view) {
-        RequestView.active => 'Review, approve, allocate and follow every open request.',
-        RequestView.history => 'Completed, rejected and cancelled requests.',
-        RequestView.dispensing => 'Requests being prepared, released, picked up or delivered.',
-        RequestView.deliveries => 'Requests assigned to you for delivery.',
+        RequestView.active => 'Pending requests to review and reserve, and reserved requests to dispense.',
+        RequestView.history => 'Done and canceled requests.',
+        RequestView.dispensing => 'Reserved requests to dispense and hand over, and completed hand-overs.',
       };
 
   @override
@@ -98,7 +96,7 @@ class _RequestsPageState extends State<RequestsPage> {
       subtitle: _subtitle,
       children: [
         if (_available != null && widget.view != RequestView.history)
-          InfoBanner('Released milk available for allocation: ${formatMl(_available)}', icon: Icons.local_drink_outlined),
+          InfoBanner('Released milk available for reservation: ${formatMl(_available)}', icon: Icons.local_drink_outlined),
         FilterToolbar(
           query: _q,
           searchHint: 'Request number, recipient or child',
@@ -135,16 +133,15 @@ class _RequestsPageState extends State<RequestsPage> {
           query: _q,
           onRowTap: (r) => milkLinkGo(context, '/app/requests/${r['_id']}'),
           columns: [
-            TableCol.field('Request no.', 'requestNumber', sortKey: 'requestNumber'),
+            TableCol.field('Request ID', 'requestNumber', sortKey: 'requestNumber'),
             TableCol.field('Recipient', 'recipientName', sortKey: 'recipientName', flex: 2),
             TableCol.field('Child', 'childName', sortKey: 'childName', flex: 2),
-            TableCol('Type', (r) => Text('${r['requestType']}${r['facility'] != null ? '\n${r['facility']}' : ''}', maxLines: 2, overflow: TextOverflow.ellipsis),
-                sortKey: 'requestType', text: (r) => '${r['requestType']}${r['facility'] != null ? ' · ${r['facility']}' : ''}'),
             TableCol('Request date', (r) => Text(day(r['requestDate'])), sortKey: 'requestDate', text: (r) => day(r['requestDate'])),
-            TableCol('Requested', (r) => Text(ml(r['requestedQuantityMl'])), sortKey: 'requestedQuantityMl', numeric: true,
+            TableCol('Requested / day', (r) => Text(ml(r['dailyVolumeMl'])), sortKey: 'dailyVolumeMl', numeric: true,
+                text: (r) => ml(r['dailyVolumeMl'])),
+            TableCol('Duration', (r) => Text(_days(r['durationDays'])), sortKey: 'durationDays', numeric: true, text: (r) => _days(r['durationDays'])),
+            TableCol('Total volume', (r) => Text(ml(r['requestedQuantityMl'])), sortKey: 'requestedQuantityMl', numeric: true,
                 text: (r) => ml(r['requestedQuantityMl'])),
-            TableCol('Approved', (r) => Text(ml(r['approvedQuantityMl'])), sortKey: 'approvedQuantityMl', numeric: true,
-                text: (r) => ml(r['approvedQuantityMl'])),
             _statusCol(),
           ],
           rowActions: [RowAction('Open', Icons.open_in_new, (r) => milkLinkGo(context, '/app/requests/${r['_id']}'))],
@@ -295,19 +292,20 @@ class _MyRequestsPageState extends State<MyRequestsPage> {
               semanticsLabel: 'Request progress: step $done of ${steps.length}',
             ),
           ),
-          if (r['status'] == 'WaitingForMilkAvailability') ...[
+          if (r['status'] == 'Pending') ...[
             const SizedBox(height: 16),
-            const InfoBanner('Your request is approved and waiting for milk to become available. You will be notified.', icon: Icons.hourglass_bottom),
+            const InfoBanner('The Human Milk Bank is reviewing your request and checking available milk. You will be notified.',
+                icon: Icons.hourglass_bottom),
           ],
-          if (r['status'] == 'ForCorrection') ...[
+          if (r['status'] == 'Reserved') ...[
             const SizedBox(height: 16),
-            const InfoBanner('Staff asked for a correction. Open the full details to update and resubmit your request.', icon: Icons.edit_note),
+            const InfoBanner('Milk is reserved for your child. You will sign on receipt when the milk is handed over.', icon: Icons.inventory_2_outlined),
           ],
           const SizedBox(height: 12),
           FilledButton.icon(
             onPressed: () => milkLinkGo(context, '/app/requests/${r['_id']}'),
             icon: const Icon(Icons.open_in_new),
-            label: Text(r['status'] == 'ForCorrection' ? 'Open and correct' : 'View full details'),
+            label: const Text('View full details'),
           ),
         ]),
       ),
@@ -316,9 +314,9 @@ class _MyRequestsPageState extends State<MyRequestsPage> {
       MemberGrid(minWidth: 220, maxColumns: 4, gap: 16, children: [
         figure(Icons.event_note_outlined, 'Submitted', day(r['requestDate'])),
         figure(r['requestType'] == 'Inpatient' ? Icons.local_hospital_outlined : Icons.home_outlined, 'Request type', '${r['requestType'] ?? '—'}'),
-        figure(Icons.local_drink_outlined, 'Requested', ml(r['requestedQuantityMl'])),
-        figure(fulfilled != null ? Icons.task_alt : Icons.verified_outlined, fulfilled != null ? 'Fulfilled' : 'Approved',
-            fulfilled != null ? formatDate(fulfilled) : ml(r['approvedQuantityMl'])),
+        figure(Icons.local_drink_outlined, 'Total requested', '${ml(r['requestedQuantityMl'])} (${ml(r['dailyVolumeMl'])} × ${_days(r['durationDays'])})'),
+        figure(fulfilled != null ? Icons.task_alt : Icons.inventory_2_outlined, fulfilled != null ? 'Received' : 'Reserved',
+            fulfilled != null ? formatDate(fulfilled) : ml(mapOf(r['reservation'])['reservedQuantityMl'])),
       ]),
       gap,
       // Timeline beside staff remarks.
@@ -441,8 +439,8 @@ class RequestSummaryCard extends StatelessWidget {
         ]),
         const SizedBox(height: 16),
         Wrap(spacing: 32, runSpacing: 8, children: [
-          _figure(context, 'Requested', ml(r['requestedQuantityMl'])),
-          _figure(context, 'Approved', ml(r['approvedQuantityMl'])),
+          _figure(context, 'Total requested', ml(r['requestedQuantityMl'])),
+          _figure(context, 'Reserved', ml(mapOf(r['reservation'])['reservedQuantityMl'])),
           if (fulfilled != null) _figure(context, 'Fulfilled', formatDate(fulfilled)),
         ]),
         const SizedBox(height: 16),
@@ -493,13 +491,13 @@ class _RequestMilkPageState extends State<RequestMilkPage> {
   final _form = GlobalKey<FormState>();
   final _key = uuidV4();
   String _type = 'Outpatient';
-  final _qty = TextEditingController();
+  final _qty = TextEditingController(); // daily volume (mL)
+  final _daysCtl = TextEditingController();
   final _facility = TextEditingController();
   final _ward = TextEditingController();
   final _weight = TextEditingController();
   final _diagnosis = TextEditingController();
   final _notes = TextEditingController();
-  bool _wait = false;
   final List<_PendingDoc> _docs = [];
   bool _submitting = false;
   String? _error;
@@ -512,12 +510,11 @@ class _RequestMilkPageState extends State<RequestMilkPage> {
     _prefilled = true;
     if (p['requestType'] == 'Inpatient') _type = 'Inpatient';
     if (_facility.text.isEmpty && p['facility'] != null) _facility.text = '${p['facility']}';
-    if (_qty.text.isEmpty && p['requestedQuantityMl'] != null) _qty.text = '${p['requestedQuantityMl']}';
   }
 
   @override
   void dispose() {
-    for (final c in [_qty, _facility, _ward, _weight, _diagnosis, _notes]) {
+    for (final c in [_qty, _daysCtl, _facility, _ward, _weight, _diagnosis, _notes]) {
       c.dispose();
     }
     super.dispose();
@@ -548,7 +545,7 @@ class _RequestMilkPageState extends State<RequestMilkPage> {
   Future<void> _submit() async {
     setState(() => _error = null);
     if (!_form.currentState!.validate()) return;
-    final err = requestFormError(type: _type, quantity: _qty.text, facility: _facility.text, ward: _ward.text);
+    final err = requestFormError(type: _type, daily: _qty.text, days: _daysCtl.text, facility: _facility.text, ward: _ward.text);
     if (err != null) {
       setState(() => _error = err);
       return;
@@ -558,8 +555,8 @@ class _RequestMilkPageState extends State<RequestMilkPage> {
       if (_createdId == null) {
         final r = await _api.post('/requests', headers: {'Idempotency-Key': _key}, body: {
           'requestType': _type,
-          'requestedQuantityMl': num.parse(_qty.text.trim()),
-          'willingToWait': _wait,
+          'dailyVolumeMl': num.parse(_qty.text.trim()),
+          'durationDays': int.parse(_daysCtl.text.trim()),
           if (_type == 'Inpatient') 'facility': _facility.text.trim(),
           if (_type == 'Inpatient') 'ward': _ward.text.trim(),
           if (num.tryParse(_weight.text.trim()) != null) 'weightKg': num.parse(_weight.text.trim()),
@@ -627,7 +624,7 @@ class _RequestMilkPageState extends State<RequestMilkPage> {
           ]);
         }
         _applyPrefill(mapOf(el['prefill']));
-        if (_qty.text.isEmpty && a['assessedQuantityMl'] != null && _createdId == null) _qty.text = '${a['assessedQuantityMl']}';
+        final total = requestTotalMl(_qty.text.trim(), _daysCtl.text.trim());
         final locked = _createdId != null; // fields are fixed once the request exists
         return Form(
           key: _form,
@@ -679,9 +676,26 @@ class _RequestMilkPageState extends State<RequestMilkPage> {
                         controller: _qty,
                         enabled: !locked,
                         keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(labelText: 'Requested quantity (mL) *'),
-                        validator: (v) => (num.tryParse((v ?? '').trim()) ?? 0) > 0 ? null : 'Enter the quantity in mL',
+                        onChanged: (_) => setState(() {}),
+                        decoration: const InputDecoration(labelText: 'Requested volume per day (mL) *'),
+                        validator: (v) => (num.tryParse((v ?? '').trim()) ?? 0) > 0 ? null : 'Enter the daily volume in mL',
                       )),
+                      FormSpan(TextFormField(
+                        controller: _daysCtl,
+                        enabled: !locked,
+                        keyboardType: TextInputType.number,
+                        onChanged: (_) => setState(() {}),
+                        decoration: const InputDecoration(labelText: 'Number of days *'),
+                        validator: (v) {
+                          final n = int.tryParse((v ?? '').trim());
+                          return n == null || n < 1 || n > 90 ? 'Enter 1 to 90 days' : null;
+                        },
+                      )),
+                      FormSpan(
+                        InfoBanner('Total requested volume: ${total > 0 ? formatMl(total) : '—'} (daily volume × number of days)',
+                            icon: Icons.calculate_outlined),
+                        span: 2,
+                      ),
                       FormSpan(TextFormField(
                         controller: _weight,
                         enabled: !locked,
@@ -730,19 +744,6 @@ class _RequestMilkPageState extends State<RequestMilkPage> {
                         ),
                         span: 2,
                       ),
-                      FormSpan(
-                        CheckboxListTile(
-                          contentPadding: EdgeInsets.zero,
-                          controlAffinity: ListTileControlAffinity.leading,
-                          title: const Text('I am willing to wait'),
-                          subtitle: Text(sufficient
-                              ? 'If milk runs short before your request is approved, keep it waiting instead of refusing it.'
-                              : 'Released milk is below your assessed quantity right now. Tick this to keep your request waiting until milk is available.'),
-                          value: _wait,
-                          onChanged: locked ? null : (v) => setState(() => _wait = v ?? false),
-                        ),
-                        span: 2,
-                      ),
                     ]),
                   ),
                   gap,
@@ -750,7 +751,8 @@ class _RequestMilkPageState extends State<RequestMilkPage> {
                     number: 3,
                     title: 'Supporting documents',
                     child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                      const Text('Attach the doctor\'s prescription. Staff need it to approve the request. PDF, JPG, PNG or WEBP, up to 10 MB each.'),
+                      const Text('Attach the doctor\'s prescription and clinical abstract. The milk bank reviews them before reserving milk. '
+                          'PDF, JPG, PNG or WEBP, up to 10 MB each.'),
                       const SizedBox(height: 8),
                       Wrap(spacing: 8, runSpacing: 8, children: [
                         for (final e in documentKinds.entries)
@@ -808,7 +810,7 @@ class _RequestMilkPageState extends State<RequestMilkPage> {
                   ),
                   gap,
                   if (!sufficient) ...[
-                    const InfoBanner('Available milk is below your assessed quantity. You may still submit and choose "I am willing to wait".',
+                    const InfoBanner('Available milk is below your assessed quantity. You may still submit; your request stays Pending until milk is reserved.',
                         icon: Icons.hourglass_bottom),
                     gap,
                   ],
@@ -818,9 +820,9 @@ class _RequestMilkPageState extends State<RequestMilkPage> {
                       Text('4. Review and submit',
                           style: Theme.of(context).textTheme.titleMedium?.copyWith(color: MilkLinkColors.heading, fontWeight: FontWeight.w700)),
                       const SizedBox(height: 8),
-                      const Text('Staff review the request against the current assessment. The approved quantity cannot be more than the assessed quantity.'),
+                      const Text('The milk bank reviews your request with your child\'s assessment and documents, then reserves milk.'),
                       const SizedBox(height: 12),
-                      for (final s in const ['Submitted', 'Reviewed by staff', 'Prepared and released', 'Received by you'])
+                      for (final s in const ['Pending: under review', 'Reserved: milk set aside', 'Dispensed', 'Done: you sign on receipt'])
                         Padding(
                           padding: const EdgeInsets.only(bottom: 4),
                           child: Row(children: [
@@ -1014,50 +1016,43 @@ class _RequestWorkspaceState extends State<RequestWorkspace> {
     }
   }
 
-  Future<void> _withReason(String path, String title, Future<void> Function() reload,
-      {String? action, String message = 'This is recorded in the request history and the family is notified.', bool destructive = false}) async {
+  Future<void> _cancel(Future<void> Function() reload) async {
     final reason = await showDecisionDialog(context,
-        title: title, message: message, confirm: title, requireReason: true, destructive: destructive);
+        title: 'Cancel request',
+        message: 'Reserved bottles that were not dispensed return to available stock. Dispensed milk is never restored. '
+            'The reason is recorded and the family is notified.',
+        confirm: 'Cancel request',
+        requireReason: true,
+        destructive: true);
     if (reason == null) return;
-    await _run(() => _api.post('$_base/$path', body: {if (action != null) 'action': action, 'reason': reason}), reload);
+    await _run(() => _api.post('$_base/cancel', body: {'reason': reason}), reload, 'Request canceled.');
   }
 
-  Future<void> _approve(Map<String, dynamic> r, Map<String, dynamic>? val, Future<void> Function() reload) async {
-    final body = await showDialog<Map<String, dynamic>>(context: context, builder: (_) => _ApproveDialog(request: r, validation: val));
-    if (body != null) await _run(() => _api.post('$_base/review', body: body), reload, 'Request approved.');
-  }
-
-  Future<void> _allocate(Future<void> Function() reload) async {
+  Future<void> _reserve(Map<String, dynamic> r, Future<void> Function() reload) async {
     try {
-      final s = mapOf((await _api.get('$_base/allocation-suggestion')).data);
+      final a = mapOf((await _api.get('$_base/availability')).data);
       if (!mounted) return;
-      final items = await showDialog<List<Map<String, dynamic>>>(context: context, builder: (_) => _AllocateDialog(suggestion: s));
-      if (items != null) await _run(() => _api.post('$_base/allocate', body: {'items': items}), reload, 'Bottles allocated.');
+      final body = await showDialog<Map<String, dynamic>>(context: context, builder: (_) => _ReserveDialog(request: r, availability: a));
+      if (body != null) await _run(() => _api.post('$_base/reserve', body: body), reload, 'Milk reserved.');
     } catch (e) {
       if (mounted) showSnack(context, errorText(e));
     }
   }
 
-  Future<void> _dispense(Future<void> Function() reload) async {
-    var couriers = const <Map<String, dynamic>>[];
-    try {
-      couriers = asMaps((await _api.get('/requests/couriers')).data);
-    } catch (_) {
-      // Courier list is optional.
-    }
-    if (!mounted) return;
-    final body = await showDialog<Map<String, dynamic>>(context: context, builder: (_) => _DispenseDialog(couriers: couriers));
-    if (body != null) await _run(() => _api.post('$_base/dispense', body: body), reload, 'Milk dispensed.');
+  Future<void> _dispense(Map<String, dynamic> r, Future<void> Function() reload) async {
+    final body = await showDialog<Map<String, dynamic>>(context: context, builder: (_) => _DispenseDialog(request: r));
+    if (body != null) await _run(() => _api.post('$_base/dispense', body: body), reload, 'Dispensing recorded.');
   }
 
-  Future<void> _complete(Map<String, dynamic> r, Future<void> Function() reload) async {
-    final body = await showDialog<Map<String, dynamic>>(context: context, builder: (_) => _CompleteDialog(request: r));
-    if (body != null) await _run(() => _api.post('$_base/complete', body: body), reload, 'Hand-over completed.');
-  }
-
-  Future<void> _resubmit(Map<String, dynamic> r, Future<void> Function() reload) async {
-    final body = await showDialog<Map<String, dynamic>>(context: context, builder: (_) => _CorrectionDialog(request: r));
-    if (body != null) await _run(() => _api.patch(_base, body: body), reload, 'Request corrected and resubmitted.');
+  Future<void> _handover(Map<String, dynamic> r, Future<void> Function() reload) async {
+    final out = await showDialog<_HandoverResult>(context: context, builder: (_) => _HandoverDialog(request: r));
+    if (out == null) return;
+    await _run(
+      () => _api.multipart('$_base/handover',
+          fields: out.fields, files: [UploadFile(field: 'signature', filename: 'signature.png', bytes: out.signature, mimeType: 'image/png')]),
+      reload,
+      'Hand-over signed. The request is Done.',
+    );
   }
 
   Future<void> _attach(String kind, Future<void> Function() reload) async {
@@ -1066,12 +1061,11 @@ class _RequestWorkspaceState extends State<RequestWorkspace> {
     await _run(() => _api.multipart('$_base/documents', fields: {'kind': kind}, files: [f]), reload, 'Document attached.');
   }
 
-  List<Widget> _actions(Map<String, dynamic> r, Map<String, dynamic>? val, Future<void> Function() reload) {
+  /// Only Admin and SuperAdmin process requests; the backend checks again.
+  List<Widget> _actions(Map<String, dynamic> r, Future<void> Function() reload) {
+    if (!_u.isAdmin) return const [];
     final st = '${r['status']}';
-    final owner = _u.isRecipient;
-    final review = _u.can(['requests.manage']);
-    final inv = _u.can(['inventory.manage']);
-    final release = _u.can(['inventory.manage', 'delivery.manage']);
+    final dispensed = mapOf(r['dispensing'])['releaseDate'] != null;
     Widget primary(String label, IconData icon, VoidCallback onTap) =>
         FilledButton.icon(onPressed: _busy ? null : onTap, icon: Icon(icon, size: 18), label: Text(label));
     Widget secondary(String label, IconData icon, VoidCallback onTap, {bool danger = false}) => OutlinedButton.icon(
@@ -1080,58 +1074,47 @@ class _RequestWorkspaceState extends State<RequestWorkspace> {
           label: Text(label, style: danger ? const TextStyle(color: MilkLinkColors.error) : null),
         );
     return [
-      if (owner && st == 'ForCorrection') primary('Correct and resubmit', Icons.edit_outlined, () => _resubmit(r, reload)),
-      if (review && st == 'Submitted')
-        secondary('Start review', Icons.rate_review_outlined, () => _run(() => _api.post('$_base/review', body: {'action': 'startReview'}), reload)),
-      if (review && (st == 'Submitted' || st == 'UnderReview')) ...[
-        primary('Approve', Icons.check, () => _approve(r, val, reload)),
-        secondary('Return for correction', Icons.undo, () => _withReason('review', 'Return for correction', reload, action: 'correction')),
-        secondary('Reject', Icons.block, () => _withReason('review', 'Reject request', reload, action: 'reject', destructive: true), danger: true),
-      ],
-      if (review && st == 'WaitingForMilkAvailability') ...[
-        primary('Check availability', Icons.refresh, () => _run(() => _api.post('$_base/recheck'), reload)),
-        secondary('Reject', Icons.block, () => _withReason('review', 'Reject request', reload, action: 'reject', destructive: true), danger: true),
-      ],
-      if (inv && st == 'Approved') primary('Allocate bottles', Icons.playlist_add_check, () => _allocate(reload)),
-      if (inv && st == 'ForPreparation') primary('Mark prepared', Icons.inventory_outlined, () => _run(() => _api.post('$_base/prepare'), reload)),
-      if (inv && (st == 'ForPreparation' || st == 'ReadyForRelease'))
-        secondary('Release allocation', Icons.remove_circle_outline, () => _withReason('deallocate', 'Release allocation', reload,
-            message: 'The bottles return to available stock.')),
-      if (release && st == 'ReadyForRelease') primary('Dispense', Icons.outbox_outlined, () => _dispense(reload)),
-      if (release && st == 'ForPickupOrDelivery') primary('Complete hand-over', Icons.task_alt, () => _complete(r, reload)),
-      if ((owner && recipientCancellable.contains(st)) || (!owner && !closedRequestStatuses.contains(st) && st != 'ForPickupOrDelivery'))
-        secondary('Cancel request', Icons.cancel_outlined, () => _withReason('cancel', 'Cancel request', reload, destructive: true), danger: true),
+      if (st == 'Pending') primary('Reserve milk', Icons.playlist_add_check, () => _reserve(r, reload)),
+      if (st == 'Reserved' && !dispensed) primary('Record dispensing', Icons.outbox_outlined, () => _dispense(r, reload)),
+      if (st == 'Reserved' && dispensed) primary('Hand-over and signature', Icons.draw_outlined, () => _handover(r, reload)),
+      if (st == 'Pending' || st == 'Reserved')
+        secondary('Cancel request', Icons.cancel_outlined, () => _cancel(reload), danger: true),
     ];
   }
 
   @override
   Widget build(BuildContext context) {
-    final staffReview = _u.can(['requests.manage']);
-    final staffStock = _u.can(['requests.manage', 'inventory.manage', 'delivery.manage']);
-    return AsyncBody<(Map<String, dynamic>, Map<String, dynamic>?, num?)>(
+    final staff = _u.can(['requests.manage', 'inventory.manage', 'delivery.manage']);
+    return AsyncBody<(Map<String, dynamic>, Map<String, dynamic>?)>(
       load: () async {
         final r = mapOf((await _api.get(_base)).data);
-        Map<String, dynamic>? val;
-        num? stock;
-        if (staffReview) val = mapOf((await _api.get('$_base/validation')).data);
-        if (staffStock) {
+        Map<String, dynamic>? rev;
+        if (staff) {
           try {
-            stock = mapOf((await _api.get('/requests/stock')).data)['availableMl'] as num?;
-          } catch (_) {}
+            rev = mapOf((await _api.get('$_base/review')).data);
+          } catch (_) {
+            // The request still opens; review data is supplementary.
+          }
         }
-        return (r, val, stock);
+        return (r, rev);
       },
       builder: (context, data, reload) {
-        final (r, val, stock) = data;
+        final (r, rev) = data;
         final owner = _u.isRecipient;
         final patient = mapOf(r['patientSnapshot']);
-        final assess = mapOf(r['assessmentSnapshot']);
+        final assess = rev != null && rev['assessment'] is Map ? mapOf(rev['assessment']) : mapOf(r['assessmentSnapshot']);
+        final rec = mapOf(rev?['recipient']);
+        final child = mapOf(rec['child']);
+        final g = mapOf(rec['guardian']);
         final disp = mapOf(r['dispensing']);
-        final delivery = mapOf(disp['deliveryDetails']);
+        final hand = mapOf(r['handover']);
+        final cancel = mapOf(r['cancellation']);
+        final reservation = mapOf(r['reservation']);
         final docs = mapOf(r['documents']);
-        final open = !closedRequestStatuses.contains(r['status']);
-        final canAttach = open && (owner || staffReview);
-        final actions = _actions(r, val, reload);
+        final canAttach = r['status'] == 'Pending' && (owner || _u.can(['requests.manage']));
+        final actions = _actions(r, reload);
+        String? who(dynamic u) => u is Map ? '${u['fullName']}' : null;
+        final pdf = hand['confirmationPdf'] is Map ? [mapOf(hand['confirmationPdf'])] : const <Map<String, dynamic>>[];
         return DetailWorkspace(
           title: '${r['requestNumber']}',
           subtitle: '${r['requestType']} request · ${day(r['requestDate'])} · ${r['childName']}',
@@ -1140,51 +1123,68 @@ class _RequestWorkspaceState extends State<RequestWorkspace> {
           actions: [OutlinedButton.icon(onPressed: reload, icon: const Icon(Icons.refresh), label: const Text('Refresh'))],
           main: [
             if (_busy) const LinearProgressIndicator(),
-            if (val != null) ...[
-              for (final m in (val['blocking'] as List?) ?? const []) ErrorBanner('$m'),
-              for (final m in (val['warnings'] as List?) ?? const []) InfoBanner('$m', icon: Icons.warning_amber, color: MilkLinkColors.warning),
-            ],
-            if (r['status'] == 'ForCorrection' && owner)
-              InfoBanner('Staff asked for a correction: ${mapOf(r['approval'])['decisionReason'] ?? 'see the history below'}.',
-                  icon: Icons.info_outline, color: MilkLinkColors.warning),
-            if (r['status'] == 'WaitingForMilkAvailability')
-              const InfoBanner('This request is waiting for milk to become available because the family chose to wait.', icon: Icons.hourglass_bottom),
+            if (rev != null && r['status'] == 'Pending')
+              for (final m in (rev['notes'] as List?) ?? const []) InfoBanner('$m', icon: Icons.warning_amber, color: MilkLinkColors.warning),
+            if (r['status'] == 'Canceled')
+              InfoBanner('Canceled${who(cancel['canceledBy']) == null ? '' : ' by ${who(cancel['canceledBy'])}'} on ${when(cancel['canceledAt'])}: '
+                  '${cancel['reason'] ?? '—'}', icon: Icons.cancel_outlined, color: MilkLinkColors.error),
             Panel(
-              title: 'Request',
+              title: 'Request and medical information',
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 StatLine([
-                  ('Requested', ml(r['requestedQuantityMl'])),
-                  ('Approved', ml(r['approvedQuantityMl'])),
+                  ('Per day', ml(r['dailyVolumeMl'])),
+                  ('Duration', _days(r['durationDays'])),
+                  ('Total requested', ml(r['requestedQuantityMl'])),
+                  ('Reserved', ml(reservation['reservedQuantityMl'])),
                   ('Dispensed', ml(disp['dispensedQuantityMl'])),
-                  ('Willing to wait', r['willingToWait'] == true ? 'Yes' : 'No'),
+                  ('Received', ml(hand['quantityReceivedMl'])),
                 ]),
                 gap,
                 FieldList([
-                  ('Child', '${r['childName']}'),
-                  ('Parent / guardian', '${r['recipientName']}'),
                   ('Type', '${r['requestType']}'),
                   ('Facility and ward', r['facility'] == null ? null : '${r['facility']} · ${r['ward'] ?? ''}'),
                   ('Age at request', patient['ageDays'] == null ? null : '${patient['ageDays']} days'),
                   ('Weight', patient['weightKg'] == null ? null : '${patient['weightKg']} kg'),
                   if (!owner) ('Diagnosis', patient['diagnosis']?.toString()),
-                  ('Reviewer note', mapOf(r['approval'])['decisionReason']?.toString()),
+                  ('Notes', r['notes']?.toString()),
+                  ('Requested by', who(r['requestedBy'])),
+                  ('Submitted', when(r['requestDate'])),
                 ]),
               ]),
             ),
-            if (disp['method'] != null)
+            if (!owner)
               Panel(
-                title: 'Release and hand-over',
+                title: 'Recipient and child',
                 child: FieldList([
-                  ('Method', '${disp['method']}'),
-                  ('Released', when(disp['releaseDate'])),
-                  ('Received by', disp['receivingPerson']?.toString()),
-                  if (!owner || disp['method'] == 'Delivery') ('Delivery address', delivery['address']?.toString()),
-                  ('Courier', mapOf(delivery['courier'])['fullName']?.toString()),
-                  ('Delivered', when(delivery['deliveredAt'])),
-                  ('Acknowledged by', delivery['acknowledgedBy']?.toString()),
-                  ('Completed', when(disp['completedAt'])),
+                  ('Recipient code', rec['recipientCode']?.toString()),
+                  ('Parent / guardian', g.isEmpty
+                      ? '${r['recipientName']}'
+                      : [g['firstName'], g['middleName'], g['lastName']].where((x) => x != null && '$x'.isNotEmpty).join(' ')),
+                  ('Contact number', g['contactNumber']?.toString()),
+                  ('Child', child['name']?.toString() ?? '${r['childName']}'),
+                  ('Date of birth', child['dateOfBirth'] == null ? null : day(child['dateOfBirth'])),
+                  ('Gestation at birth', child['gestationWeeks'] == null ? null : '${child['gestationWeeks']} weeks'),
+                  ('Application', rev?['applicationReference']?.toString()),
+                  if (r['application'] != null) ('Source', 'Created from the approved application'),
                 ]),
               ),
+            if (reservation['reservedAt'] != null)
+              Panel(
+                title: 'Dispensing history',
+                child: FieldList([
+                  ('Reserved', '${when(reservation['reservedAt'])}${who(reservation['reservedBy']) == null ? '' : ' · ${who(reservation['reservedBy'])}'}'),
+                  ('Released', disp['releaseDate'] == null ? null : '${when(disp['releaseDate'])} · ${disp['method'] ?? ''}'),
+                  ('Released by', who(disp['dispensedBy'])),
+                  ('Quantity released', disp['dispensedQuantityMl'] == null ? null : ml(disp['dispensedQuantityMl'])),
+                  ('Dispensing remarks', disp['remarks']?.toString()),
+                  ('Received by', hand['receivedByName'] == null ? null : '${hand['receivedByName']} (${hand['relationship'] ?? '—'})'),
+                  ('Quantity received', hand['quantityReceivedMl'] == null ? null : ml(hand['quantityReceivedMl'])),
+                  ('Handed over', hand['handedOverAt'] == null ? null : when(hand['handedOverAt'])),
+                  ('Signature', hand['signature'] == null ? null : 'Saved with the confirmation'),
+                ]),
+              ),
+            if (pdf.isNotEmpty)
+              Panel(title: 'Dispensing confirmation', child: DocumentList(api: _api, files: pdf, emptyText: 'Not generated yet.')),
             Panel(
               title: 'Supporting documents',
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -1205,16 +1205,15 @@ class _RequestWorkspaceState extends State<RequestWorkspace> {
             ),
             if (!owner && asMaps(r['allocations']).isNotEmpty)
               Panel(
-                title: 'Allocated bottles',
+                title: 'Reserved bottles',
                 child: Column(children: [
                   for (final a in asMaps(r['allocations']))
                     ListTile(
                       dense: true,
                       contentPadding: EdgeInsets.zero,
                       leading: const Icon(Icons.local_drink_outlined),
-                      title: Text('${mapOf(a['inventory'])['inventoryCode'] ?? ''} · batch ${mapOf(a['batch'])['batchNumber'] ?? '—'}'),
-                      subtitle: Text('${mapOf(a['inventory'])['facility'] ?? ''} / ${mapOf(a['inventory'])['storageUnit'] ?? ''} · '
-                          'expires ${day(mapOf(a['inventory'])['expirationDate'])}'),
+                      title: Text('Batch ${a['batchNumber'] ?? '—'} · bottle ${a['bottleNumber'] ?? '—'}'),
+                      subtitle: Text('${a['storageUnit'] ?? ''} · expires ${day(a['expirationDate'])}'),
                       trailing: Text(ml(a['quantityMl'])),
                     ),
                 ]),
@@ -1228,23 +1227,29 @@ class _RequestWorkspaceState extends State<RequestWorkspace> {
               ),
             Panel(title: 'Progress', child: StatusTimeline(requestTimeline(r))),
             Panel(
-              title: 'Assessment at request',
+              title: 'Milk assessment',
               child: assess.isEmpty
-                  ? const Text('No assessment was on record when this request was made.')
+                  ? const Text('No assessment is on record.')
                   : FieldList([
-                      ('Assessed quantity', ml(assess['assessedQuantityMl'])),
+                      if (assess['volume'] != null) ('Requirement', milkRequirementText(assess)),
+                      if (assess['frequency'] != null) ('Frequency', milkFrequencyLabels['${assess['frequency']}'] ?? '${assess['frequency']}'),
+                      if (assess['dailyVolumeMl'] != null) ('Per day', ml(assess['dailyVolumeMl'])),
+                      ('Total assessed', ml(assess['assessedQuantityMl'])),
                       ('Period', '${day(assess['periodStart'])} to ${day(assess['periodEnd'])}'),
+                      if (rev != null) ('Current', rev['assessmentCurrent'] == true ? 'Yes' : 'No'),
+                      if (!owner) ('Assessed by', who(assess['assessedBy'])),
                       if (!owner) ('Notes', assess['notes']?.toString()),
                     ], minColumnWidth: 160),
             ),
-            if (stock != null)
+            if (rev != null && r['status'] == 'Pending')
               Panel(
                 title: 'Inventory availability',
-                child: Text('Released milk available for allocation: ${formatMl(stock)}'),
+                child: Text('Released milk available now: ${formatMl(rev['availableMl'])}'
+                    '${(rev['shortMl'] as num? ?? 0) > 0 ? '\nShort by ${formatMl(rev['shortMl'])}' : ''}'),
               ),
             if (!owner)
               Panel(
-                title: 'Review history',
+                title: 'Status history',
                 child: Column(children: [
                   for (final h in asMaps(r['statusHistory']).reversed)
                     ListTile(
@@ -1262,175 +1267,189 @@ class _RequestWorkspaceState extends State<RequestWorkspace> {
   }
 }
 
-class _ApproveDialog extends StatefulWidget {
-  const _ApproveDialog({required this.request, this.validation});
+/// Picks a date, then a time. Null if either picker is dismissed.
+Future<DateTime?> _pickDateTime(BuildContext context, DateTime initial) async {
+  final d = await showDatePicker(context: context, firstDate: DateTime(2024), lastDate: DateTime.now(), initialDate: initial);
+  if (d == null || !context.mounted) return null;
+  final t = await showTimePicker(context: context, initialTime: TimeOfDay.fromDateTime(initial));
+  if (t == null) return null;
+  return DateTime(d.year, d.month, d.day, t.hour, t.minute);
+}
+
+/// Available released bottles grouped by batch. The admin ticks bottles or
+/// enters bottle-number ranges per batch; the selected volume is compared with
+/// the total requested, and reservation is allowed only when it is enough.
+class _ReserveDialog extends StatefulWidget {
+  const _ReserveDialog({required this.request, required this.availability});
   final Map<String, dynamic> request;
-  final Map<String, dynamic>? validation;
+  final Map<String, dynamic> availability;
 
   @override
-  State<_ApproveDialog> createState() => _ApproveDialogState();
+  State<_ReserveDialog> createState() => _ReserveDialogState();
 }
 
-class _ApproveDialogState extends State<_ApproveDialog> {
-  late final _qty = TextEditingController(text: '${widget.request['requestedQuantityMl']}');
-  final _note = TextEditingController();
-  final _form = GlobalKey<FormState>();
+class _ReserveDialogState extends State<_ReserveDialog> {
+  final Set<String> _selected = {};
+  final Map<String, TextEditingController> _ranges = {};
+  final Map<String, String?> _rangeErrors = {};
+  final _remarks = TextEditingController();
 
-  @override
-  void dispose() {
-    _qty.dispose();
-    _note.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final assessed = mapOf(mapOf(widget.validation)['assessment'])['assessedQuantityMl'] as num?;
-    return AlertDialog(
-      scrollable: true,
-      title: Text('Approve ${widget.request['requestNumber']}'),
-      content: SizedBox(
-        width: 520,
-        child: Form(
-          key: _form,
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('Requested: ${formatMl(widget.request['requestedQuantityMl'])}${assessed == null ? '' : ' · Assessed: ${formatMl(assessed)}'}'),
-            const SizedBox(height: 12),
-            TextFormField(
-              controller: _qty,
-              autofocus: true,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(labelText: 'Approved quantity (mL)'),
-              validator: (v) {
-                final n = num.tryParse((v ?? '').trim());
-                if (n == null || n <= 0) return 'Enter the approved quantity';
-                if (assessed != null && n > assessed) return 'Cannot be more than the assessed ${formatMl(assessed)}';
-                return null;
-              },
-            ),
-            TextFormField(controller: _note, maxLength: 2000, decoration: const InputDecoration(labelText: 'Note (optional)')),
-          ]),
-        ),
-      ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-        FilledButton(
-          onPressed: () {
-            if (!_form.currentState!.validate()) return;
-            Navigator.pop(context, {
-              'action': 'approve',
-              'approvedQuantityMl': num.parse(_qty.text.trim()),
-              if (_note.text.trim().isNotEmpty) 'reason': _note.text.trim(),
-            });
-          },
-          child: const Text('Approve'),
-        ),
-      ],
-    );
-  }
-}
-
-class _AllocateDialog extends StatefulWidget {
-  const _AllocateDialog({required this.suggestion});
-  final Map<String, dynamic> suggestion;
-
-  @override
-  State<_AllocateDialog> createState() => _AllocateDialogState();
-}
-
-class _AllocateDialogState extends State<_AllocateDialog> {
-  final Map<String, TextEditingController> _qty = {};
-
-  @override
-  void initState() {
-    super.initState();
-    final plan = {for (final p in asMaps(widget.suggestion['plan'])) '${p['inventoryId']}': p['quantityMl']};
-    for (final b in asMaps(widget.suggestion['bottles'])) {
-      _qty['${b['_id']}'] = TextEditingController(text: plan['${b['_id']}']?.toString() ?? '')..addListener(() => setState(() {}));
+  late final List<Map<String, dynamic>> _bottles = asMaps(widget.availability['bottles']);
+  late final Map<String, List<Map<String, dynamic>>> _byBatch = () {
+    final m = <String, List<Map<String, dynamic>>>{};
+    for (final b in _bottles) {
+      m.putIfAbsent('${b['batchNumber'] ?? 'No batch'}', () => []).add(b);
     }
-  }
+    return m;
+  }();
+
+  num get _requested => (widget.availability['requestedQuantityMl'] as num?) ?? (widget.request['requestedQuantityMl'] as num? ?? 0);
+  num get _selectedMl => _bottles.where((b) => _selected.contains('${b['id']}')).fold<num>(0, (s, b) => s + ((b['volumeMl'] as num?) ?? 0));
 
   @override
   void dispose() {
-    for (final c in _qty.values) {
+    for (final c in _ranges.values) {
       c.dispose();
     }
+    _remarks.dispose();
     super.dispose();
   }
 
-  num get _total => _qty.values.fold<num>(0, (s, c) => s + (num.tryParse(c.text.trim()) ?? 0));
+  TextEditingController _rangeFor(String batch) => _ranges.putIfAbsent(batch, TextEditingController.new);
+
+  void _applyRange(String batch) {
+    final nums = parseBottleRanges(_rangeFor(batch).text);
+    setState(() {
+      if (nums == null) {
+        _rangeErrors[batch] = 'Use numbers and ranges, e.g. 1-5, 8';
+        return;
+      }
+      _rangeErrors[batch] = null;
+      for (final b in _byBatch[batch]!) {
+        final n = bottleNumberOf(b['bottleNumber']);
+        if (n != null && nums.contains(n)) _selected.add('${b['id']}');
+      }
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
-    final bottles = asMaps(widget.suggestion['bottles']);
-    final short = widget.suggestion['shortMl'] as num? ?? 0;
     final theme = Theme.of(context);
+    final stockShort = (widget.availability['shortMl'] as num?) ?? 0;
+    final short = _requested - _selectedMl;
+    Widget head(String t, {int flex = 1, bool right = false}) =>
+        Expanded(flex: flex, child: Text(t, style: theme.textTheme.labelLarge, textAlign: right ? TextAlign.right : TextAlign.left));
     return AlertDialog(
-      title: const Text('Allocate bottles'),
+      title: Text('Reserve milk for ${widget.request['requestNumber']}'),
       content: SizedBox(
-        width: 760,
-        height: 480,
+        width: 860,
+        height: 560,
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          const InfoBanner('Suggested by earliest expiry first. Adjust the amounts if needed.'),
-          if (short > 0) ErrorBanner('Available stock is short by ${formatMl(short)}.'),
+          Text('Total requested: ${formatMl(_requested)} '
+              '(${ml(widget.availability['dailyVolumeMl'])} × ${_days(widget.availability['durationDays'])}) · '
+              'Available: ${formatMl(widget.availability['availableMl'])}'),
+          if (stockShort > 0)
+            ErrorBanner('Available released milk is short by ${formatMl(stockShort)}. The request stays Pending until enough milk is available.'),
+          const SizedBox(height: 8),
           Container(
             color: MilkLinkColors.paleBlue.withValues(alpha: 0.6),
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
             child: Row(children: [
-              Expanded(flex: 2, child: Text('Bottle', style: theme.textTheme.labelLarge)),
-              Expanded(flex: 2, child: Text('Location', style: theme.textTheme.labelLarge)),
-              Expanded(child: Text('Expires', style: theme.textTheme.labelLarge)),
-              Expanded(child: Text('Available', style: theme.textTheme.labelLarge, textAlign: TextAlign.right)),
-              SizedBox(width: 110, child: Text('Allocate (mL)', style: theme.textTheme.labelLarge, textAlign: TextAlign.right)),
+              const SizedBox(width: 40),
+              head('Fridge', flex: 2),
+              head('Batch'),
+              head('Bottle no.'),
+              head('Volume', right: true),
+              const SizedBox(width: 16),
+              head('Expires'),
             ]),
           ),
           Expanded(
-            child: ListView(children: [
-              for (final b in bottles)
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: MilkLinkColors.paleBlue))),
-                  child: Row(children: [
-                    Expanded(flex: 2, child: Text('${b['inventoryCode']}')),
-                    Expanded(flex: 2, child: Text('${b['facility'] ?? ''} / ${b['storageUnit'] ?? ''}')),
-                    Expanded(child: Text(day(b['expirationDate']))),
-                    Expanded(child: Text(ml(b['availableMl']), textAlign: TextAlign.right)),
-                    const SizedBox(width: 10),
-                    SizedBox(
-                      width: 100,
-                      child: TextField(controller: _qty['${b['_id']}'], textAlign: TextAlign.right, decoration: const InputDecoration(isDense: true)),
-                    ),
+            child: _bottles.isEmpty
+                ? const EmptyState('No released, unexpired, unreserved bottles are available.', icon: Icons.inventory_2_outlined)
+                : ListView(children: [
+                    for (final e in _byBatch.entries) ...[
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(8, 12, 8, 4),
+                        child: Row(children: [
+                          Expanded(child: Text('Batch ${e.key} · ${e.value.length} bottle${e.value.length == 1 ? '' : 's'}', style: theme.textTheme.titleSmall)),
+                          SizedBox(
+                            width: 200,
+                            child: TextField(
+                              controller: _rangeFor(e.key),
+                              decoration: InputDecoration(isDense: true, hintText: 'Bottles, e.g. 1-5, 8', errorText: _rangeErrors[e.key]),
+                              onSubmitted: (_) => _applyRange(e.key),
+                            ),
+                          ),
+                          TextButton(onPressed: () => _applyRange(e.key), child: const Text('Select range')),
+                          TextButton(
+                            onPressed: () => setState(() {
+                              final ids = e.value.map((b) => '${b['id']}');
+                              if (ids.every(_selected.contains)) {
+                                _selected.removeAll(ids);
+                              } else {
+                                _selected.addAll(ids);
+                              }
+                            }),
+                            child: const Text('All / none'),
+                          ),
+                        ]),
+                      ),
+                      for (final b in e.value)
+                        InkWell(
+                          onTap: () => setState(() => _selected.contains('${b['id']}') ? _selected.remove('${b['id']}') : _selected.add('${b['id']}')),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                            decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: MilkLinkColors.paleBlue))),
+                            child: Row(children: [
+                              SizedBox(
+                                width: 40,
+                                child: Checkbox(
+                                  value: _selected.contains('${b['id']}'),
+                                  onChanged: (v) => setState(() => v == true ? _selected.add('${b['id']}') : _selected.remove('${b['id']}')),
+                                ),
+                              ),
+                              Expanded(flex: 2, child: Text('${b['storageUnit'] ?? '—'}')),
+                              Expanded(child: Text('${b['batchNumber'] ?? '—'}')),
+                              Expanded(child: Text('${b['bottleNumber'] ?? b['inventoryCode']}')),
+                              Expanded(child: Text(ml(b['volumeMl']), textAlign: TextAlign.right)),
+                              const SizedBox(width: 16),
+                              Expanded(child: Text(day(b['expirationDate']))),
+                            ]),
+                          ),
+                        ),
+                    ],
                   ]),
-                ),
-            ]),
           ),
           const SizedBox(height: 8),
-          Text('Total to allocate: ${formatMl(_total)}', textAlign: TextAlign.right, style: theme.textTheme.titleSmall),
+          Text('Selected: ${formatMl(_selectedMl)} of ${formatMl(_requested)} requested · ${_selected.length} bottle${_selected.length == 1 ? '' : 's'}',
+              style: theme.textTheme.titleSmall),
+          if (_selected.isNotEmpty && short > 0)
+            Text('Short by ${formatMl(short)}. Select more bottles to reserve.', style: const TextStyle(color: MilkLinkColors.error)),
+          TextField(controller: _remarks, maxLength: 1000, decoration: const InputDecoration(labelText: 'Remarks (optional)')),
         ]),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close')),
         FilledButton(
-          onPressed: _total <= 0
+          onPressed: _selected.isEmpty || short > 0
               ? null
-              : () {
-                  final items = <Map<String, dynamic>>[];
-                  _qty.forEach((id, c) {
-                    final q = num.tryParse(c.text.trim());
-                    if (q != null && q > 0) items.add({'inventoryId': id, 'quantityMl': q});
-                  });
-                  Navigator.pop(context, items);
-                },
-          child: const Text('Allocate'),
+              : () => Navigator.pop(context, {
+                    'inventoryIds': _selected.toList(),
+                    if (_remarks.text.trim().isNotEmpty) 'remarks': _remarks.text.trim(),
+                  }),
+          child: const Text('Confirm reservation'),
         ),
       ],
     );
   }
 }
 
+/// Records the actual release: quantity, method, date and time. The backend
+/// marks the request's reserved bottles Dispensed and records the admin.
 class _DispenseDialog extends StatefulWidget {
-  const _DispenseDialog({required this.couriers});
-  final List<Map<String, dynamic>> couriers;
+  const _DispenseDialog({required this.request});
+  final Map<String, dynamic> request;
 
   @override
   State<_DispenseDialog> createState() => _DispenseDialogState();
@@ -1438,29 +1457,48 @@ class _DispenseDialog extends StatefulWidget {
 
 class _DispenseDialogState extends State<_DispenseDialog> {
   String _method = 'Pickup';
-  final _person = TextEditingController();
-  final _address = TextEditingController();
-  String? _courier;
+  late final num _reserved = (mapOf(widget.request['reservation'])['reservedQuantityMl'] as num?) ?? 0;
+  late final _qty = TextEditingController(text: _reserved > 0 ? '$_reserved' : '');
+  final _remarks = TextEditingController();
+  DateTime _at = DateTime.now();
+  String? _error;
 
   @override
   void dispose() {
-    _person.dispose();
-    _address.dispose();
+    _qty.dispose();
+    _remarks.dispose();
     super.dispose();
   }
 
-  bool get _valid => _method == 'Pickup' || _address.text.trim().isNotEmpty;
+  void _save() {
+    final q = num.tryParse(_qty.text.trim());
+    if (q == null || q <= 0) return setState(() => _error = 'Enter the quantity released in mL');
+    if (_reserved > 0 && q > _reserved) return setState(() => _error = 'Cannot release more than the reserved ${formatMl(_reserved)}');
+    Navigator.pop(context, {
+      'dispensedQuantityMl': q,
+      'method': _method,
+      'releasedAt': _at.toUtc().toIso8601String(),
+      if (_remarks.text.trim().isNotEmpty) 'remarks': _remarks.text.trim(),
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
+    final bottles = asMaps(widget.request['allocations']);
     return AlertDialog(
       scrollable: true,
-      title: const Text('Dispense milk'),
+      title: Text('Record dispensing · ${widget.request['requestNumber']}'),
       content: SizedBox(
         width: 560,
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          const InfoBanner('Dispensing deducts the allocated milk from the bottles. This cannot be undone.', color: MilkLinkColors.warning),
+          if (_error != null) ErrorBanner(_error!),
+          Text('Reserved: ${formatMl(_reserved)} in ${bottles.length} bottle${bottles.length == 1 ? '' : 's'}'),
+          for (final a in bottles)
+            Text('• Batch ${a['batchNumber'] ?? '—'} · bottle ${a['bottleNumber'] ?? '—'} · ${ml(a['quantityMl'])}',
+                style: Theme.of(context).textTheme.bodySmall),
           const SizedBox(height: 8),
+          const InfoBanner('Every reserved bottle becomes Dispensed. This cannot be undone.', color: MilkLinkColors.warning),
+          const SizedBox(height: 12),
           SegmentedButton<String>(
             segments: const [
               ButtonSegment(value: 'Pickup', label: Text('Pickup'), icon: Icon(Icons.storefront_outlined)),
@@ -1470,179 +1508,138 @@ class _DispenseDialogState extends State<_DispenseDialog> {
             onSelectionChanged: (s) => setState(() => _method = s.first),
           ),
           const SizedBox(height: 12),
-          if (_method == 'Pickup')
-            TextField(controller: _person, maxLength: 150, decoration: const InputDecoration(labelText: 'Person picking up (optional now)'))
-          else ...[
-            TextField(
-              controller: _address,
-              onChanged: (_) => setState(() {}),
-              decoration: const InputDecoration(labelText: 'Delivery address or ward *'),
-            ),
-            const SizedBox(height: 12),
-            DropdownButtonFormField<String>(
-              initialValue: _courier,
-              decoration: const InputDecoration(labelText: 'Courier (optional)'),
-              items: [for (final c in widget.couriers) DropdownMenuItem(value: '${c['_id']}', child: Text('${c['fullName']}'))],
-              onChanged: (v) => setState(() => _courier = v),
-            ),
-          ],
+          TextField(controller: _qty, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Quantity released (mL) *')),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: () async {
+              final d = await _pickDateTime(context, _at);
+              if (d != null) setState(() => _at = d);
+            },
+            icon: const Icon(Icons.schedule),
+            label: Text('Released ${formatDateTime(_at)}'),
+          ),
+          const SizedBox(height: 12),
+          TextField(controller: _remarks, maxLength: 1000, decoration: const InputDecoration(labelText: 'Remarks (optional)')),
         ]),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-        FilledButton(
-          onPressed: _valid
-              ? () => Navigator.pop(context, {
-                    'method': _method,
-                    if (_person.text.trim().isNotEmpty) 'receivingPerson': _person.text.trim(),
-                    if (_method == 'Delivery') 'address': _address.text.trim(),
-                    if (_method == 'Delivery' && _courier != null) 'courierId': _courier,
-                  })
-              : null,
-          child: const Text('Dispense'),
-        ),
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close')),
+        FilledButton(onPressed: _save, child: const Text('Record dispensing')),
       ],
     );
   }
 }
 
-class _CompleteDialog extends StatefulWidget {
-  const _CompleteDialog({required this.request});
+typedef _HandoverResult = ({Map<String, String> fields, Uint8List signature});
+
+/// Physical hand-over: the receiver signs on the pad (touch, mouse or
+/// trackpad). A new signature is captured every time; nothing is reused.
+/// The request becomes Done only after the server saves the signature.
+class _HandoverDialog extends StatefulWidget {
+  const _HandoverDialog({required this.request});
   final Map<String, dynamic> request;
 
   @override
-  State<_CompleteDialog> createState() => _CompleteDialogState();
+  State<_HandoverDialog> createState() => _HandoverDialogState();
 }
 
-class _CompleteDialogState extends State<_CompleteDialog> {
-  late final _recv = TextEditingController(text: '${mapOf(widget.request['dispensing'])['receivingPerson'] ?? ''}');
-  final _ack = TextEditingController();
-  final _form = GlobalKey<FormState>();
-
-  bool get _inpatient => widget.request['requestType'] == 'Inpatient';
+class _HandoverDialogState extends State<_HandoverDialog> {
+  late final num _dispensed = (mapOf(widget.request['dispensing'])['dispensedQuantityMl'] as num?) ?? 0;
+  final _name = TextEditingController();
+  final _relationship = TextEditingController();
+  late final _qty = TextEditingController(text: _dispensed > 0 ? '$_dispensed' : '');
+  final _remarks = TextEditingController();
+  final _pad = SignatureController();
+  DateTime _at = DateTime.now();
+  String? _error;
+  bool _saving = false;
 
   @override
   void dispose() {
-    _recv.dispose();
-    _ack.dispose();
+    for (final c in [_name, _relationship, _qty, _remarks]) {
+      c.dispose();
+    }
+    _pad.dispose();
     super.dispose();
+  }
+
+  Future<void> _save() async {
+    final q = num.tryParse(_qty.text.trim());
+    String? err;
+    if (_name.text.trim().length < 2) {
+      err = 'Enter the full name of the person receiving the milk';
+    } else if (q == null || q <= 0) {
+      err = 'Enter the quantity received in mL';
+    } else if (_dispensed > 0 && q > _dispensed) {
+      err = 'Cannot receive more than the dispensed ${formatMl(_dispensed)}';
+    } else if (_pad.isEmpty) {
+      err = 'The receiver must sign on the pad';
+    }
+    if (err != null) return setState(() => _error = err);
+    setState(() => _saving = true);
+    final png = await _pad.toPng();
+    if (!mounted) return;
+    if (png == null) {
+      setState(() {
+        _saving = false;
+        _error = 'The signature could not be captured. Clear the pad and sign again.';
+      });
+      return;
+    }
+    Navigator.pop<_HandoverResult>(context, (
+      fields: {
+        'receivedByName': _name.text.trim(),
+        if (_relationship.text.trim().isNotEmpty) 'relationship': _relationship.text.trim(),
+        'quantityReceivedMl': '$q',
+        'handedOverAt': _at.toUtc().toIso8601String(),
+        if (_remarks.text.trim().isNotEmpty) 'remarks': _remarks.text.trim(),
+      },
+      signature: png,
+    ));
   }
 
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
       scrollable: true,
-      title: const Text('Complete hand-over'),
-      content: SizedBox(
-        width: 520,
-        child: Form(
-          key: _form,
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            TextFormField(controller: _recv, maxLength: 150, decoration: const InputDecoration(labelText: 'Received by (name)')),
-            TextFormField(
-              controller: _ack,
-              maxLength: 150,
-              decoration: InputDecoration(labelText: _inpatient ? 'Acknowledged by ward staff *' : 'Acknowledged by (optional)'),
-              validator: (v) => _inpatient && (v ?? '').trim().isEmpty ? 'Inpatient requests need the ward staff acknowledgment' : null,
-            ),
-          ]),
-        ),
-      ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-        FilledButton(
-          onPressed: () {
-            if (!_form.currentState!.validate()) return;
-            Navigator.pop(context, {
-              if (_recv.text.trim().isNotEmpty) 'receivingPerson': _recv.text.trim(),
-              if (_ack.text.trim().isNotEmpty) 'acknowledgedBy': _ack.text.trim(),
-            });
-          },
-          child: const Text('Complete'),
-        ),
-      ],
-    );
-  }
-}
-
-class _CorrectionDialog extends StatefulWidget {
-  const _CorrectionDialog({required this.request});
-  final Map<String, dynamic> request;
-
-  @override
-  State<_CorrectionDialog> createState() => _CorrectionDialogState();
-}
-
-class _CorrectionDialogState extends State<_CorrectionDialog> {
-  late String _type = '${widget.request['requestType']}';
-  late final _qty = TextEditingController(text: '${widget.request['requestedQuantityMl'] ?? ''}');
-  late final _facility = TextEditingController(text: '${widget.request['facility'] ?? ''}');
-  late final _ward = TextEditingController(text: '${widget.request['ward'] ?? ''}');
-  late final _weight = TextEditingController(text: '${mapOf(widget.request['patientSnapshot'])['weightKg'] ?? ''}');
-  late bool _wait = widget.request['willingToWait'] == true;
-  String? _error;
-
-  @override
-  void dispose() {
-    for (final c in [_qty, _facility, _ward, _weight]) {
-      c.dispose();
-    }
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('Correct and resubmit'),
+      title: Text('Hand-over and signature · ${widget.request['requestNumber']}'),
       content: SizedBox(
         width: 600,
-        child: SingleChildScrollView(
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            if (_error != null) ErrorBanner(_error!),
-            SegmentedButton<String>(
-              segments: const [ButtonSegment(value: 'Outpatient', label: Text('Outpatient')), ButtonSegment(value: 'Inpatient', label: Text('Inpatient'))],
-              selected: {_type},
-              onSelectionChanged: (s) => setState(() => _type = s.first),
-            ),
-            const SizedBox(height: 12),
-            FormGrid(maxColumns: 2, minFieldWidth: 240, children: [
-              FormSpan(TextField(controller: _qty, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Requested quantity (mL)'))),
-              FormSpan(TextField(controller: _weight, decoration: const InputDecoration(labelText: "Baby's current weight in kg (optional)"))),
-              if (_type == 'Inpatient') ...[
-                FormSpan(TextField(controller: _facility, maxLength: 150, decoration: const InputDecoration(labelText: 'Hospital / facility'))),
-                FormSpan(TextField(controller: _ward, maxLength: 100, decoration: const InputDecoration(labelText: 'Ward'))),
-              ],
-            ]),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Willing to wait if milk is not available right away'),
-              value: _wait,
-              onChanged: (v) => setState(() => _wait = v),
-            ),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (_error != null) ErrorBanner(_error!),
+          Text('Dispensed: ${formatMl(_dispensed)} · ${widget.request['childName'] ?? ''}'),
+          const SizedBox(height: 12),
+          FormGrid(maxColumns: 2, minFieldWidth: 240, children: [
+            FormSpan(TextField(controller: _name, maxLength: 150, decoration: const InputDecoration(labelText: 'Full name of receiver *'))),
+            FormSpan(TextField(
+                controller: _relationship, maxLength: 100, decoration: const InputDecoration(labelText: 'Relationship to the patient'))),
+            FormSpan(TextField(controller: _qty, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Quantity received (mL) *'))),
+            FormSpan(OutlinedButton.icon(
+              onPressed: () async {
+                final d = await _pickDateTime(context, _at);
+                if (d != null) setState(() => _at = d);
+              },
+              icon: const Icon(Icons.schedule),
+              label: Text('Handed over ${formatDateTime(_at)}'),
+            )),
           ]),
-        ),
+          const SizedBox(height: 12),
+          Row(children: [
+            Expanded(child: Text('Signature of receiver *', style: Theme.of(context).textTheme.titleSmall)),
+            TextButton.icon(onPressed: _saving ? null : _pad.clear, icon: const Icon(Icons.clear), label: const Text('Clear')),
+          ]),
+          SignaturePad(controller: _pad),
+          const SizedBox(height: 4),
+          Text('Sign with a finger, stylus, mouse or trackpad.', style: Theme.of(context).textTheme.bodySmall),
+          const SizedBox(height: 12),
+          TextField(controller: _remarks, maxLength: 1000, decoration: const InputDecoration(labelText: 'Remarks (optional)')),
+        ]),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-        FilledButton(
-          onPressed: () {
-            final err = requestFormError(type: _type, quantity: _qty.text, facility: _facility.text, ward: _ward.text);
-            if (err != null) {
-              setState(() => _error = err);
-              return;
-            }
-            Navigator.pop(context, {
-              'requestType': _type,
-              'requestedQuantityMl': num.parse(_qty.text.trim()),
-              'willingToWait': _wait,
-              if (_type == 'Inpatient') 'facility': _facility.text.trim(),
-              if (_type == 'Inpatient') 'ward': _ward.text.trim(),
-              if (num.tryParse(_weight.text.trim()) != null) 'weightKg': num.parse(_weight.text.trim()),
-            });
-          },
-          child: const Text('Resubmit'),
-        ),
+        TextButton(onPressed: _saving ? null : () => Navigator.pop(context), child: const Text('Close')),
+        FilledButton(onPressed: _saving ? null : _save, child: const Text('Save signature and complete')),
       ],
     );
   }
 }
+
