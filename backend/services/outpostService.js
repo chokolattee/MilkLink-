@@ -1,5 +1,5 @@
 // Collection outposts. Admins manage the list; staff read active outposts to pick from.
-const { Outpost, Donation, Schedule } = require('../models');
+const { Outpost, Donation, Schedule, User } = require('../models');
 const ApiError = require('../utils/ApiError');
 const { escapeRegex } = require('../utils/query');
 const audit = require('./auditService');
@@ -37,8 +37,30 @@ async function list(query) {
   }));
 }
 
+const sameText = (v) => new RegExp(`^\\s*${escapeRegex(String(v).trim())}\\s*$`, 'i');
+
+/** Rejects a second outpost at the same address in the same barangay. */
+async function assertNoDuplicateAddress(address, barangay, excludeId) {
+  if (!address || !barangay) return;
+  const filter = { address: sameText(address), barangay: sameText(barangay) };
+  if (excludeId) filter._id = { $ne: excludeId };
+  const dup = await Outpost.findOne(filter).select('name');
+  if (dup) throw ApiError.conflict(`Outpost "${dup.name}" already uses this address in this barangay`);
+}
+
+/** Counts records that store this outpost's name. */
+async function usage(name) {
+  const [schedules, donations, staff] = await Promise.all([
+    Schedule.countDocuments({ outpost: name }),
+    Donation.countDocuments({ collectionOutpost: name }),
+    User.countDocuments({ outposts: name }),
+  ]);
+  return { schedules, donations, staff };
+}
+
 async function create(req, input) {
   if (await Outpost.exists(sameName(input.name))) throw ApiError.conflict('An outpost with this name already exists');
+  await assertNoDuplicateAddress(input.address, input.barangay);
   const outpost = await Outpost.create({ ...input, createdBy: req.user._id });
   await audit.log({ req, action: 'outpost.created', entityType: 'Outpost', entityId: outpost._id, details: { name: outpost.name } });
   return outpost;
@@ -52,6 +74,9 @@ async function update(req, id, input) {
     const used = (await Donation.exists({ collectionOutpost: outpost.name })) || (await Schedule.exists({ outpost: outpost.name }));
     if (used) throw ApiError.conflict('This outpost already has schedules or donations, so its name cannot change. Deactivate it and add a new one instead.');
     if (await Outpost.exists({ ...sameName(input.name), _id: { $ne: outpost._id } })) throw ApiError.conflict('An outpost with this name already exists');
+  }
+  if (input.address !== undefined || input.barangay !== undefined) {
+    await assertNoDuplicateAddress(input.address ?? outpost.address, input.barangay ?? outpost.barangay, outpost._id);
   }
   Object.assign(outpost, input);
   await outpost.save();
@@ -88,4 +113,25 @@ async function createSamples(req) {
   return { added: added.length, skipped: SAMPLE_OUTPOSTS.length - added.length };
 }
 
-module.exports = { list, create, update, createSamples, SAMPLE_OUTPOSTS };
+/**
+ * Permanently deletes an outpost only when no schedule, donation or staff scope
+ * stores its name. Otherwise the admin must deactivate it, which keeps history intact.
+ */
+async function remove(req, id) {
+  const outpost = await Outpost.findById(id);
+  if (!outpost) throw ApiError.notFound('Outpost not found');
+  const used = await usage(outpost.name);
+  if (used.schedules || used.donations || used.staff) {
+    const parts = [
+      used.schedules && `${used.schedules} schedule(s)`,
+      used.donations && `${used.donations} donation(s)`,
+      used.staff && `${used.staff} staff scope(s)`,
+    ].filter(Boolean);
+    throw ApiError.conflict(`This outpost is used by ${parts.join(', ')}, so it cannot be deleted. Deactivate it instead.`);
+  }
+  await outpost.deleteOne();
+  await audit.log({ req, action: 'outpost.deleted', entityType: 'Outpost', entityId: outpost._id, details: { name: outpost.name } });
+  return { deleted: true };
+}
+
+module.exports = { list, create, update, remove, createSamples, SAMPLE_OUTPOSTS };

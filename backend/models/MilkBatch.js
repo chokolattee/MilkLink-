@@ -4,9 +4,21 @@ const { statuses } = require('../config/contracts');
 
 const { MAX_BOTTLES, MAX_BOTTLE_ML } = require('../utils/batchRules');
 
+// One laboratory test as entered by lab staff. MilkLink never fills in results.
+const labTestSchema = new Schema(
+  {
+    name: { type: String, required: true, trim: true, maxlength: 120 },
+    result: { type: String, enum: ['Passed', 'Failed'], required: true },
+    reference: { type: String, trim: true, maxlength: 120 },
+    testedAt: Date,
+  },
+  { _id: false }
+);
+
 const labStepSchema = new Schema(
   {
     result: { type: String, enum: statuses.labResults, default: 'Pending' },
+    tests: { type: [labTestSchema], default: undefined },
     date: Date,
     notes: { type: String, maxlength: 2000 },
     recordedBy: { type: ObjectId, ref: 'User' },
@@ -20,6 +32,14 @@ const processStepSchema = new Schema(
     date: Date,
     notes: { type: String, maxlength: 2000 },
     recordedBy: { type: ObjectId, ref: 'User' },
+    // Pasteurization only: values staff read from the machine (not protocol defaults).
+    machine: { type: String, trim: true, maxlength: 120 },
+    startedAt: Date,
+    completedAt: Date,
+    parameters: {
+      temperatureC: { type: Number, min: 0, max: 120 },
+      holdMinutes: { type: Number, min: 0, max: 600 },
+    },
   },
   { _id: false }
 );

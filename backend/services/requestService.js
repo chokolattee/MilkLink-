@@ -1,6 +1,7 @@
-// Phase 7: milk requests, approval, allocation, dispensing and delivery.
-// MilkLink checks records and quantities; authorized staff make every decision.
-const { Request, Recipient, RecipientApplication, Inventory, User, Counter, File } = require('../models');
+// Milk requests, processed the TCHMB way: submission -> admin review ->
+// reservation of whole released bottles -> dispensing -> signed hand-over.
+// MilkLink checks records and stock; authorized admins make every decision.
+const { Request, Recipient, RecipientApplication, Inventory, File, Counter } = require('../models');
 const ApiError = require('../utils/ApiError');
 const { paginate, searchRegex, sortFrom } = require('../utils/query');
 const { withTransaction } = require('../utils/transaction');
@@ -9,9 +10,12 @@ const rules = require('../utils/requestRules');
 const audit = require('./auditService');
 const notifications = require('./notificationService');
 const fileService = require('./fileService');
+const storage = require('./storageService');
+const { buildDispensingPdf } = require('./pdf/dispensingPdf');
 
 const STAFF_PERMS = ['requests.manage', 'inventory.manage', 'delivery.manage'];
 const isStaff = (user) => hasPermission(user, ...STAFF_PERMS);
+const isAdmin = (user) => user && ['Admin', 'SuperAdmin'].includes(user.role);
 
 const DOC_CATEGORY = {
   prescription: 'recipient-prescription',
@@ -21,20 +25,22 @@ const DOC_CATEGORY = {
 
 // ---------- helpers ----------
 
-/** Released, unexpired bottles with unallocated milk. */
+/** Released, unexpired, whole bottles nobody has reserved. */
 function availableFilter(now = new Date()) {
   return {
     unitType: 'Bottle',
     status: 'Released',
+    reservedFor: null,
+    allocatedVolumeMl: { $lte: 0 },
+    currentVolumeMl: { $gt: 0 },
     $or: [{ expirationDate: null }, { expirationDate: { $gt: now } }],
-    $expr: { $gt: ['$currentVolumeMl', '$allocatedVolumeMl'] },
   };
 }
 
 async function availableMl(session) {
   const [row] = await Inventory.aggregate([
     { $match: availableFilter() },
-    { $group: { _id: null, ml: { $sum: { $subtract: ['$currentVolumeMl', '$allocatedVolumeMl'] } } } },
+    { $group: { _id: null, ml: { $sum: '$currentVolumeMl' } } },
   ]).session(session || null);
   return row ? row.ml : 0;
 }
@@ -42,6 +48,8 @@ async function availableMl(session) {
 function ageDays(dob, now = new Date()) {
   return dob ? Math.floor((now - new Date(dob)) / 86400000) : null;
 }
+
+const reservedMl = (request) => request.allocations.reduce((s, a) => s + a.quantityMl, 0);
 
 async function notifyRecipient(request, title, body) {
   const r = await Recipient.findById(request.recipient).select('user');
@@ -54,6 +62,18 @@ async function notifyRecipient(request, title, body) {
       dedupeKey: `request:${request._id}:${request.status}:${request.statusHistory.length}`,
     });
   }
+}
+
+/** Admins (and staff who manage requests) who process milk requests. */
+async function notifyAdmins(request, title, body, key) {
+  const ids = await notifications.staffWith('requests.manage');
+  await notifications.notifyMany(ids, {
+    type: 'request.admin',
+    title,
+    body,
+    link: { entityType: 'Request', entityId: request._id },
+    dedupeKey: `request-admin:${request._id}:${key}`,
+  });
 }
 
 function setStatus(request, to, by, note) {
@@ -80,7 +100,11 @@ function assertAction(request, action) {
   if (err) throw ApiError.conflict(err);
 }
 
-// ---------- create / read ----------
+function assertAdmin(user) {
+  if (!isAdmin(user)) throw ApiError.forbidden('Only milk bank admins can do this');
+}
+
+// ---------- submission / read ----------
 
 async function create(req, input, idempotencyKey) {
   if (idempotencyKey) {
@@ -89,19 +113,21 @@ async function create(req, input, idempotencyKey) {
   }
   const staff = hasPermission(req.user, 'requests.manage');
   const recipientId = staff && input.recipientId ? input.recipientId : req.user.recipient;
-  if (!recipientId) throw ApiError.badRequest(staff ? 'recipientId is required' : 'No recipient profile is linked to this account');
+  if (!recipientId) throw ApiError.badRequest(staff ? 'Choose a registered recipient' : 'No recipient profile is linked to this account');
   if (!staff && input.recipientId && String(input.recipientId) !== String(req.user.recipient)) throw ApiError.forbidden();
 
+  // Registered recipients only: an existing, active record with a current assessment.
   const recipient = await Recipient.findById(recipientId);
   if (!recipient || recipient.archivedAt) throw ApiError.notFound('Recipient not found');
-  if (recipient.status !== 'Active') throw ApiError.conflict('Only active recipients can request milk');
-  // Families need a current assessment before asking; staff filing for a recipient
-  // keep the existing flow, where the reviewer's validation blocks approval instead.
-  if (!staff && !rules.assessmentCurrent(recipient.assessment)) {
+  if (recipient.status !== 'Active') throw ApiError.conflict('Only active, registered recipients can request milk');
+  if (!rules.assessmentCurrent(recipient.assessment)) {
     throw ApiError.conflict('A current milk assessment from the Human Milk Bank is required before requesting milk');
   }
   const open = await Request.exists({ recipient: recipient._id, status: { $nin: rules.CLOSED } });
   if (open) throw ApiError.conflict('This recipient already has an open request');
+
+  const total = rules.totalVolume(input.dailyVolumeMl, input.durationDays);
+  if (!total) throw ApiError.badRequest('Enter the daily volume and the number of days');
 
   const now = new Date();
   try {
@@ -116,8 +142,12 @@ async function create(req, input, idempotencyKey) {
             requestType: input.requestType,
             facility: input.facility,
             ward: input.ward,
-            requestedQuantityMl: input.requestedQuantityMl,
-            willingToWait: input.willingToWait,
+            dailyVolumeMl: input.dailyVolumeMl,
+            durationDays: input.durationDays,
+            requestedQuantityMl: total,
+            requestDate: now,
+            requestedBy: req.user._id,
+            status: 'Pending',
             patientSnapshot: {
               childName: recipient.child.name,
               dateOfBirth: recipient.child.dateOfBirth,
@@ -126,25 +156,24 @@ async function create(req, input, idempotencyKey) {
               gestationWeeks: recipient.child.gestationWeeks,
               diagnosis: input.diagnosis,
             },
-            assessmentSnapshot: recipient.assessment
-              ? {
-                  assessedQuantityMl: recipient.assessment.assessedQuantityMl,
-                  periodStart: recipient.assessment.periodStart,
-                  periodEnd: recipient.assessment.periodEnd,
-                  notes: recipient.assessment.notes,
-                }
-              : undefined,
-            statusHistory: [{ to: 'Submitted', by: req.user._id, note: input.notes }],
+            assessmentSnapshot: {
+              assessedQuantityMl: recipient.assessment.assessedQuantityMl,
+              periodStart: recipient.assessment.periodStart,
+              periodEnd: recipient.assessment.periodEnd,
+              notes: recipient.assessment.notes,
+            },
+            statusHistory: [{ to: 'Pending', by: req.user._id, note: input.notes }],
             idempotencyKey: idempotencyKey || null,
           },
         ],
         { session }
       );
       await syncRecipient(created, session);
-      await audit.log({ req, action: 'request.created', entityType: 'Request', entityId: created._id, details: { quantityMl: created.requestedQuantityMl, type: created.requestType }, session });
+      await audit.log({ req, action: 'request.created', entityType: 'Request', entityId: created._id, details: { quantityMl: total, dailyVolumeMl: input.dailyVolumeMl, durationDays: input.durationDays }, session });
       return created;
     });
-    await notifyRecipient(request, 'Milk request submitted', `Request ${request.requestNumber} was submitted and is waiting for staff review.`);
+    await notifyRecipient(request, 'Milk request submitted', `Request ${request.requestNumber} was submitted and is waiting for milk bank review.`);
+    await notifyAdmins(request, 'New milk request', `${request.requestNumber}: ${request.childName}, ${request.requestedQuantityMl} mL over ${request.durationDays} day(s).`, 'created');
     return { request, replayed: false };
   } catch (err) {
     if (err && err.code === 11000 && err.keyPattern && err.keyPattern.idempotencyKey) {
@@ -157,7 +186,6 @@ async function create(req, input, idempotencyKey) {
 async function list(req, query, pagination) {
   const filter = {};
   for (const k of ['status', 'requestType', 'recipient']) if (query[k]) filter[k] = query[k];
-  if (query.courierMe === 'true') filter['dispensing.deliveryDetails.courier'] = req.user._id;
   const rx = searchRegex(query.q);
   if (rx) filter.$or = [{ requestNumber: rx }, { recipientName: rx }, { childName: rx }];
   if (query.facility) filter.facility = searchRegex(query.facility);
@@ -170,7 +198,7 @@ async function list(req, query, pagination) {
     query.sort,
     {
       requestNumber: 'requestNumber', requestDate: 'requestDate', recipientName: 'recipientName', childName: 'childName', requestType: 'requestType',
-      requestedQuantityMl: 'requestedQuantityMl', approvedQuantityMl: 'approvedQuantityMl', status: 'status',
+      dailyVolumeMl: 'dailyVolumeMl', durationDays: 'durationDays', requestedQuantityMl: 'requestedQuantityMl', status: 'status',
     },
     { requestDate: -1 }
   );
@@ -179,52 +207,52 @@ async function list(req, query, pagination) {
 
 async function mine(user) {
   if (!user.recipient) return [];
-  return Request.find({ recipient: user.recipient }).sort({ requestDate: -1 }).limit(50).select('-allocations -approval.reviewedBy -dispensing.dispensedBy');
+  return Request.find({ recipient: user.recipient }).sort({ requestDate: -1 }).limit(50).select('-allocations -reservation.reservedBy -dispensing.dispensedBy');
 }
 
 async function get(req, id) {
   const { request, owner } = await load(req, id);
   await request.populate([
-    { path: 'statusHistory.by approval.reviewedBy dispensing.dispensedBy dispensing.deliveryDetails.courier allocations.allocatedBy', select: 'fullName' },
-    { path: 'allocations.inventory', select: 'inventoryCode bottleNumber expirationDate storageUnit facility' },
-    { path: 'allocations.batch', select: 'batchNumber' },
-    { path: 'documents.prescription documents.clinicalAbstract documents.others', select: 'originalFilename mimeType category' },
+    { path: 'statusHistory.by requestedBy reservation.reservedBy dispensing.dispensedBy handover.recordedBy cancellation.canceledBy allocations.allocatedBy', select: 'fullName' },
+    { path: 'documents.prescription documents.clinicalAbstract documents.others handover.confirmationPdf', select: 'originalFilename mimeType category' },
   ]);
   const json = request.toJSON();
   if (owner && !isStaff(req.user)) {
-    // Families see their request, not internal stock details.
+    // Families see their request and their confirmation, not internal stock details.
     delete json.allocations;
   }
   return json;
 }
 
-/** Reviewer's validation report, with the recipient's current assessment. */
-async function validation(req, id) {
+/**
+ * Everything an admin reviews before reserving: recipient and child, the
+ * recipient's current milk assessment (Recipient.assessment, recorded by the
+ * milk bank after registration), documents, and notes on what is missing.
+ */
+async function review(req, id) {
   const { request } = await load(req, id);
-  const recipient = await Recipient.findById(request.recipient).select('assessment status');
-  const report = rules.validateRequest({
-    request,
-    assessment: recipient && recipient.assessment,
-    availableMl: await availableMl(),
-    hasPrescription: request.documents.prescription.length > 0,
-  });
-  return { ...report, assessment: recipient && recipient.assessment, recipientStatus: recipient && recipient.status };
-}
-
-// ---------- recipient actions ----------
-
-async function update(req, id, input) {
-  const { request, owner } = await load(req, id);
-  if (!owner && !hasPermission(req.user, 'requests.manage')) throw ApiError.forbidden();
-  assertAction(request, 'resubmit');
-  for (const k of ['requestType', 'facility', 'ward', 'requestedQuantityMl', 'willingToWait']) if (input[k] !== undefined) request[k] = input[k];
-  if (input.weightKg !== undefined) request.patientSnapshot.weightKg = input.weightKg;
-  if (input.diagnosis !== undefined) request.patientSnapshot.diagnosis = input.diagnosis;
-  setStatus(request, 'Submitted', req.user._id, 'Corrected and resubmitted');
-  await request.save();
-  await syncRecipient(request);
-  await audit.log({ req, action: 'request.resubmitted', entityType: 'Request', entityId: request._id });
-  return request;
+  const recipient = await Recipient.findById(request.recipient)
+    .select('recipientCode status assessment child guardian')
+    .populate('assessment.assessedBy', 'fullName');
+  const application = await RecipientApplication.findOne({ recipient: request.recipient, status: 'Approved' })
+    .sort({ submittedAt: -1 })
+    .select('referenceNumber hospitalAdmitted hospitalName');
+  const available = await availableMl();
+  return {
+    recipient,
+    assessment: recipient ? recipient.assessment : null,
+    assessmentCurrent: rules.assessmentCurrent(recipient && recipient.assessment),
+    applicationReference: application ? application.referenceNumber : null,
+    availableMl: available,
+    shortMl: Math.max(0, request.requestedQuantityMl - available),
+    notes: rules.reviewNotes({
+      request,
+      assessment: recipient && recipient.assessment,
+      availableMl: available,
+      hasPrescription: request.documents.prescription.length > 0,
+      hasClinicalAbstract: request.documents.clinicalAbstract.length > 0,
+    }),
+  };
 }
 
 async function attachDocument(req, id, kind, file) {
@@ -233,7 +261,7 @@ async function attachDocument(req, id, kind, file) {
   if (!category) throw ApiError.badRequest('kind must be prescription, clinicalAbstract or others');
   const { request, owner } = await load(req, id);
   if (!owner && !hasPermission(req.user, 'requests.manage')) throw ApiError.forbidden();
-  if (rules.CLOSED.includes(request.status)) throw ApiError.conflict('This request is closed');
+  if (request.status !== 'Pending') throw ApiError.conflict('Documents can only be added while the request is Pending');
   if (request.documents[kind].length >= 5) throw ApiError.conflict('At most 5 files per document type');
   const doc = await fileService.createFile(file, category, { uploadedBy: req.user._id, related: { model: 'Request', id: request._id }, protectedRecord: true });
   request.documents[kind].push(doc._id);
@@ -242,275 +270,260 @@ async function attachDocument(req, id, kind, file) {
   return File.findById(doc._id);
 }
 
-// ---------- review ----------
+// ---------- availability and reservation ----------
 
-async function review(req, id, { action, reason, approvedQuantityMl }) {
+/** Released, unexpired, unreserved bottles, with fridge and batch, earliest expiry first. */
+async function availability(req, id) {
   const { request } = await load(req, id);
-  assertAction(request, action);
-  const before = request.status;
-
-  if (action === 'startReview') setStatus(request, 'UnderReview', req.user._id);
-  if (action === 'correction' || action === 'reject') {
-    if (!reason) throw ApiError.badRequest('A reason is required');
-    setStatus(request, action === 'reject' ? 'Rejected' : 'ForCorrection', req.user._id, reason);
-    request.approval = { reviewedBy: req.user._id, reviewedAt: new Date(), decisionReason: reason };
-  }
-  if (action === 'approve') {
-    const recipient = await Recipient.findById(request.recipient).select('assessment status');
-    if (!recipient || recipient.status !== 'Active') throw ApiError.conflict('The recipient is not active');
-    const report = rules.validateRequest({
-      request,
-      assessment: recipient.assessment,
-      availableMl: await availableMl(),
-      hasPrescription: request.documents.prescription.length > 0,
-    });
-    if (report.blocking.length) throw ApiError.conflict(report.blocking.join('; '));
-    const qty = approvedQuantityMl || request.requestedQuantityMl;
-    const decision = rules.decideApproval({
-      approvedQuantityMl: qty,
-      assessedQuantityMl: recipient.assessment.assessedQuantityMl,
-      availableMl: report.availableMl,
-      willingToWait: request.willingToWait,
-    });
-    if (decision.error) throw ApiError.conflict(decision.error);
-    // Assessment is retrieved again at approval time.
-    request.assessmentSnapshot = {
-      assessedQuantityMl: recipient.assessment.assessedQuantityMl,
-      periodStart: recipient.assessment.periodStart,
-      periodEnd: recipient.assessment.periodEnd,
-      notes: recipient.assessment.notes,
-    };
-    request.approvedQuantityMl = qty;
-    request.approval = { reviewedBy: req.user._id, reviewedAt: new Date(), decisionReason: reason, approvedQuantityMl: qty };
-    setStatus(request, decision.status, req.user._id, reason);
-  }
-
-  await request.save();
-  await syncRecipient(request);
-  await audit.log({ req, action: `request.${action}`, entityType: 'Request', entityId: request._id, details: { from: before, to: request.status } });
-  const messages = {
-    UnderReview: 'Your milk request is being reviewed.',
-    ForCorrection: 'Your milk request needs correction. Open MilkLink for details.',
-    Rejected: 'Your milk request was not approved. Open MilkLink for details.',
-    Approved: 'Your milk request was approved. We will tell you when it is ready.',
-    WaitingForMilkAvailability: 'Your milk request was approved and is waiting for available milk.',
-  };
-  await notifyRecipient(request, 'Milk request update', messages[request.status]);
-  return request;
-}
-
-/** Waiting requests move to Approved when enough released milk is available. */
-async function recheck(req, id) {
-  const { request } = await load(req, id);
-  assertAction(request, 'recheck');
-  const ml = await availableMl();
-  if (ml < request.approvedQuantityMl) throw ApiError.conflict(`Still only ${ml} mL available`);
-  setStatus(request, 'Approved', req.user._id, 'Milk is now available');
-  await request.save();
-  await syncRecipient(request);
-  await audit.log({ req, action: 'request.recheck', entityType: 'Request', entityId: request._id });
-  await notifyRecipient(request, 'Milk request update', 'Milk is now available for your request.');
-  return request;
-}
-
-// ---------- allocation ----------
-
-async function suggestion(req, id) {
-  const { request } = await load(req, id);
-  const bottles = await Inventory.find(availableFilter()).select('inventoryCode currentVolumeMl allocatedVolumeMl expirationDate facility storageUnit batch').limit(500);
-  const already = request.allocations.reduce((s, a) => s + a.quantityMl, 0);
-  const { plan, shortMl } = rules.suggestAllocation(
-    bottles.map((b) => ({ id: String(b._id), availableMl: b.currentVolumeMl - b.allocatedVolumeMl, expirationDate: b.expirationDate })),
-    Math.max(0, (request.approvedQuantityMl || 0) - already)
-  );
-  const byId = Object.fromEntries(bottles.map((b) => [String(b._id), b]));
+  const bottles = await Inventory.find(availableFilter())
+    .select('inventoryCode batch bottleNumber currentVolumeMl expirationDate facility storageUnit')
+    .populate('batch', 'batchNumber')
+    .sort({ expirationDate: 1, bottleNumber: 1 })
+    .limit(1000);
+  const totalMl = bottles.reduce((s, b) => s + b.currentVolumeMl, 0);
   return {
-    plan: plan.map((p) => ({ ...p, bottle: byId[p.inventoryId] })),
-    shortMl,
-    bottles: bottles.map((b) => ({ ...b.toJSON(), availableMl: b.currentVolumeMl - b.allocatedVolumeMl })),
+    requestedQuantityMl: request.requestedQuantityMl,
+    dailyVolumeMl: request.dailyVolumeMl,
+    durationDays: request.durationDays,
+    availableMl: totalMl,
+    shortMl: Math.max(0, request.requestedQuantityMl - totalMl),
+    bottles: bottles.map((b) => ({
+      id: String(b._id),
+      inventoryCode: b.inventoryCode,
+      batchId: b.batch ? String(b.batch._id) : null,
+      batchNumber: b.batch ? b.batch.batchNumber : null,
+      bottleNumber: b.bottleNumber,
+      volumeMl: b.currentVolumeMl,
+      expirationDate: b.expirationDate,
+      facility: b.facility,
+      storageUnit: b.storageUnit,
+    })),
   };
 }
 
-async function allocate(req, id, { items }) {
-  return withTransaction(async (session) => {
-    const { request } = await load(req, id, session);
-    assertAction(request, 'allocate');
-    const docs = await Inventory.find({ _id: { $in: items.map((i) => i.inventoryId) } }).session(session);
+/**
+ * Reserves whole bottles for a Pending request. All-or-nothing: every bottle is
+ * claimed with a conditional update inside one transaction, so two admins can
+ * never reserve the same bottle and a short selection reserves nothing.
+ */
+async function reserve(req, id, { inventoryIds, remarks }) {
+  assertAdmin(req.user);
+  if (new Set(inventoryIds.map(String)).size !== inventoryIds.length) throw ApiError.badRequest('A bottle is selected twice');
+  const request = await withTransaction(async (session) => {
+    const { request: r } = await load(req, id, session);
+    assertAction(r, 'reserve');
+    const docs = await Inventory.find({ _id: { $in: inventoryIds } }).populate('batch', 'batchNumber').session(session);
     const byId = Object.fromEntries(docs.map((d) => [String(d._id), d]));
     const now = new Date();
-    const checked = items.map((i) => {
-      const d = byId[String(i.inventoryId)];
-      if (!d) return { code: String(i.inventoryId), ok: false, reason: 'not found', quantityMl: i.quantityMl, availableMl: 0 };
-      let reason = null;
-      if (d.unitType !== 'Bottle' || d.status !== 'Released') reason = 'only released pasteurized bottles can be allocated';
-      else if (d.expirationDate && d.expirationDate <= now) reason = 'expired';
-      return { code: d.inventoryCode, ok: !reason, reason, quantityMl: i.quantityMl, availableMl: d.currentVolumeMl - d.allocatedVolumeMl };
+    const checked = inventoryIds.map((iid) => {
+      const d = byId[String(iid)];
+      const problem = rules.bottleProblem(d, now);
+      return { code: d ? d.inventoryCode : String(iid), volumeMl: d ? d.currentVolumeMl : 0, ok: !problem, reason: problem };
     });
-    if (new Set(items.map((i) => String(i.inventoryId))).size !== items.length) throw ApiError.badRequest('A bottle is listed twice');
-    const errors = rules.allocationErrors(checked, request.approvedQuantityMl);
+    const { errors, selectedMl } = rules.reservationCheck(checked, r.requestedQuantityMl);
     if (errors.length) throw ApiError.conflict(errors.join('; '));
 
-    for (const i of items) {
-      const d = byId[String(i.inventoryId)];
-      // Conditional update guards against two staff allocating the same milk at once.
+    for (const iid of inventoryIds) {
+      const d = byId[String(iid)];
       const res = await Inventory.updateOne(
-        { _id: d._id, status: 'Released', $expr: { $gte: [{ $subtract: ['$currentVolumeMl', '$allocatedVolumeMl'] }, i.quantityMl] } },
+        { _id: d._id, status: 'Released', reservedFor: null, allocatedVolumeMl: { $lte: 0 } },
         {
-          $inc: { allocatedVolumeMl: i.quantityMl },
-          $push: { movements: { type: 'Allocation', by: req.user._id, quantityMl: i.quantityMl, relatedRequest: request._id, remarks: `Allocated to ${request.requestNumber}` } },
+          $set: { status: 'Reserved', reservedFor: r._id },
+          $push: { movements: { type: 'Allocation', by: req.user._id, quantityMl: d.currentVolumeMl, previousStatus: 'Released', newStatus: 'Reserved', relatedRequest: r._id, remarks: `Reserved for ${r.requestNumber}` } },
         },
         { session }
       );
-      if (res.modifiedCount !== 1) throw ApiError.conflict(`${d.inventoryCode} no longer has enough milk`);
-      request.allocations.push({ inventory: d._id, batch: d.batch, quantityMl: i.quantityMl, allocatedBy: req.user._id });
+      if (res.modifiedCount !== 1) throw ApiError.conflict(`${d.inventoryCode} was just reserved by someone else. Refresh and choose again.`);
+      r.allocations.push({
+        inventory: d._id,
+        batch: d.batch ? d.batch._id : null,
+        batchNumber: d.batch ? d.batch.batchNumber : null,
+        bottleNumber: d.bottleNumber,
+        storageUnit: d.storageUnit,
+        expirationDate: d.expirationDate,
+        quantityMl: d.currentVolumeMl,
+        allocatedBy: req.user._id,
+        allocatedAt: now,
+      });
     }
-    setStatus(request, 'ForPreparation', req.user._id);
-    await request.save({ session });
-    await syncRecipient(request, session);
-    await audit.log({ req, action: 'request.allocated', entityType: 'Request', entityId: request._id, details: { items: items.length }, session });
-    return request;
+    r.reservation = { reservedBy: req.user._id, reservedAt: now, reservedQuantityMl: selectedMl };
+    setStatus(r, 'Reserved', req.user._id, remarks);
+    await r.save({ session });
+    await syncRecipient(r, session);
+    await audit.log({ req, action: 'request.reserved', entityType: 'Request', entityId: r._id, details: { bottles: inventoryIds.length, quantityMl: selectedMl }, session });
+    return r;
   });
-}
-
-async function releaseAllocations(req, request, session, remarks) {
-  for (const a of request.allocations) {
-    await Inventory.updateOne(
-      { _id: a.inventory },
-      {
-        $inc: { allocatedVolumeMl: -a.quantityMl },
-        $push: { movements: { type: 'Allocation', by: req.user._id, quantityMl: -a.quantityMl, relatedRequest: request._id, remarks } },
-      },
-      { session }
-    );
-  }
-  request.allocations = [];
-}
-
-async function deallocate(req, id, reason) {
-  return withTransaction(async (session) => {
-    const { request } = await load(req, id, session);
-    assertAction(request, 'deallocate');
-    await releaseAllocations(req, request, session, `Allocation released: ${reason}`);
-    setStatus(request, 'Approved', req.user._id, reason);
-    await request.save({ session });
-    await syncRecipient(request, session);
-    await audit.log({ req, action: 'request.deallocated', entityType: 'Request', entityId: request._id, details: { reason }, session });
-    return request;
-  });
-}
-
-// ---------- dispensing and delivery ----------
-
-async function prepare(req, id) {
-  const { request } = await load(req, id);
-  assertAction(request, 'prepare');
-  setStatus(request, 'ReadyForRelease', req.user._id);
-  await request.save();
-  await syncRecipient(request);
-  await audit.log({ req, action: 'request.prepared', entityType: 'Request', entityId: request._id });
-  await notifyRecipient(request, 'Milk ready', 'Your milk is prepared and ready for release.');
+  await notifyRecipient(request, 'Milk reserved', `Milk for request ${request.requestNumber} is reserved. The milk bank will tell you when to receive it.`);
+  await notifyAdmins(request, 'Milk reserved', `${request.requestNumber}: ${request.reservation.reservedQuantityMl} mL reserved in ${request.allocations.length} bottle(s).`, 'reserved');
   return request;
 }
 
-/** Milk leaves the bank: allocated volumes are deducted from the bottles. */
+// ---------- dispensing and hand-over ----------
+
+/**
+ * Records the release of the reserved bottles. Every bottle must still be
+ * Reserved for this request; they all become Dispensed in one transaction.
+ */
 async function dispense(req, id, input) {
-  let courier = null;
-  if (input.method === 'Delivery' && input.courierId) {
-    courier = await User.findById(input.courierId);
-    if (!courier || courier.accountStatus !== 'Active' || !hasPermission(courier, 'delivery.manage')) throw ApiError.badRequest('Choose active staff with delivery permission');
-  }
+  assertAdmin(req.user);
   return withTransaction(async (session) => {
     const { request } = await load(req, id, session);
     assertAction(request, 'dispense');
-    let total = 0;
-    for (const a of request.allocations) {
-      const res = await Inventory.updateOne(
-        { _id: a.inventory, allocatedVolumeMl: { $gte: a.quantityMl }, currentVolumeMl: { $gte: a.quantityMl } },
-        {
-          $inc: { allocatedVolumeMl: -a.quantityMl, currentVolumeMl: -a.quantityMl },
-          $push: { movements: { type: 'Dispense', by: req.user._id, quantityMl: a.quantityMl, relatedRequest: request._id, remarks: `Dispensed for ${request.requestNumber} (${input.method})` } },
-        },
-        { session }
-      );
-      if (res.modifiedCount !== 1) throw ApiError.conflict('Allocated milk is no longer in stock; release and re-allocate');
-      total += a.quantityMl;
-    }
-    if (total <= 0) throw ApiError.conflict('Nothing is allocated');
+    if (request.dispensing && request.dispensing.releaseDate) throw ApiError.conflict('This request was already dispensed');
+    const reserved = reservedMl(request);
+    if (!request.allocations.length) throw ApiError.conflict('No milk is reserved for this request');
+    if (input.dispensedQuantityMl > reserved) throw ApiError.conflict(`Released quantity cannot exceed the reserved ${reserved} mL`);
+
+    const releasedAt = input.releasedAt || new Date();
+    const ids = request.allocations.map((a) => a.inventory);
+    const res = await Inventory.updateMany(
+      { _id: { $in: ids }, status: 'Reserved', reservedFor: request._id },
+      {
+        $set: { status: 'Dispensed' },
+        $push: { movements: { type: 'Dispense', by: req.user._id, previousStatus: 'Reserved', newStatus: 'Dispensed', relatedRequest: request._id, remarks: `Dispensed for ${request.requestNumber} (${input.method})` } },
+      },
+      { session }
+    );
+    if (res.modifiedCount !== ids.length) throw ApiError.conflict('Some reserved bottles are no longer reserved for this request. Cancel and reserve again.');
+
     request.dispensing = {
-      dispensedQuantityMl: total,
-      releaseDate: new Date(),
-      receivingPerson: input.receivingPerson,
+      dispensedQuantityMl: input.dispensedQuantityMl,
+      releaseDate: releasedAt,
       dispensedBy: req.user._id,
       method: input.method,
-      deliveryDetails: input.method === 'Delivery' ? { address: input.address, courier: courier ? courier._id : null } : {},
+      remarks: input.remarks,
     };
-    setStatus(request, 'ForPickupOrDelivery', req.user._id, input.remarks);
+    request.statusHistory.push({ from: 'Reserved', to: 'Reserved', by: req.user._id, note: `Dispensed ${input.dispensedQuantityMl} mL (${input.method})` });
     await request.save({ session });
-    await syncRecipient(request, session);
-    await audit.log({ req, action: 'request.dispensed', entityType: 'Request', entityId: request._id, details: { quantityMl: total, method: input.method }, session });
-    return request;
-  }).then(async (request) => {
-    await notifyRecipient(request, 'Milk released', input.method === 'Delivery' ? 'Your milk is out for delivery.' : 'Your milk is ready for pickup.');
-    if (courier) {
-      await notifications.notify(courier._id, {
-        type: 'request.delivery',
-        title: 'New delivery',
-        body: `Request ${request.requestNumber} is assigned to you for delivery.`,
-        link: { entityType: 'Request', entityId: request._id },
-        dedupeKey: `request-delivery:${request._id}`,
-      });
-    }
+    await audit.log({ req, action: 'request.dispensed', entityType: 'Request', entityId: request._id, details: { quantityMl: input.dispensedQuantityMl, method: input.method }, session });
     return request;
   });
 }
 
 /**
- * Completes the hand-over. For inpatient requests the receiving ward staff
- * acknowledgment (e.g. at PCGH) is required.
+ * Signed hand-over. The signature is a new upload made for this hand-over
+ * only. It is stored first; the confirmation PDF is generated and stored next;
+ * only then is the request marked Done.
  */
-async function complete(req, id, input) {
+async function handover(req, id, input, signatureFile) {
+  assertAdmin(req.user);
+  if (!signatureFile) throw ApiError.badRequest('The signature of the person receiving the milk is required', [{ field: 'signature', message: 'Ask the recipient to sign' }]);
+  fileService.assertAllowed(signatureFile, 'signature', 'signature');
+
   const { request } = await load(req, id);
-  assertAction(request, 'complete');
-  const now = new Date();
-  const d = request.dispensing;
-  if (d.method === 'Pickup' && !(input.receivingPerson || d.receivingPerson)) throw ApiError.badRequest('Enter the name of the person who received the milk');
-  if (request.requestType === 'Inpatient' && !input.acknowledgedBy) throw ApiError.badRequest('Inpatient deliveries need the receiving ward staff acknowledgment');
-  if (input.receivingPerson) d.receivingPerson = input.receivingPerson;
-  // deliveryDetails is a nested path, so it always exists on the document.
-  if (d.method === 'Delivery') d.deliveryDetails.deliveredAt = now;
-  d.deliveryDetails.acknowledgedBy = input.acknowledgedBy || d.receivingPerson;
-  d.deliveryDetails.acknowledgedAt = now;
-  d.completedAt = now;
-  setStatus(request, 'Completed', req.user._id, input.remarks);
-  await request.save();
-  await syncRecipient(request);
-  await audit.log({ req, action: 'request.completed', entityType: 'Request', entityId: request._id });
-  await notifyRecipient(request, 'Milk request completed', 'Your milk request is complete. Thank you.');
+  assertAction(request, 'handover');
+  if (!request.dispensing || !request.dispensing.releaseDate) throw ApiError.conflict('Record the dispensing first');
+  if (input.quantityReceivedMl > request.dispensing.dispensedQuantityMl) {
+    throw ApiError.badRequest(`Received quantity cannot exceed the released ${request.dispensing.dispensedQuantityMl} mL`);
+  }
+
+  const handedOverAt = input.handedOverAt || new Date();
+  const uploaded = [];
+  try {
+    const signature = await fileService.createFile(
+      signatureFile,
+      'signature',
+      { uploadedBy: req.user._id, related: { model: 'Request', id: request._id }, protectedRecord: true },
+      { field: 'signature' }
+    );
+    uploaded.push(signature);
+
+    const recipient = await Recipient.findById(request.recipient).select('recipientCode');
+    await request.populate('dispensing.dispensedBy', 'fullName');
+    const pdfBuffer = await buildDispensingPdf({
+      requestNumber: request.requestNumber,
+      recipientCode: recipient && recipient.recipientCode,
+      recipientName: request.recipientName,
+      childName: request.childName,
+      requestType: request.requestType,
+      facility: request.facility,
+      ward: request.ward,
+      requestedQuantityMl: request.requestedQuantityMl,
+      dispensedQuantityMl: request.dispensing.dispensedQuantityMl,
+      quantityReceivedMl: input.quantityReceivedMl,
+      method: request.dispensing.method,
+      bottles: request.allocations,
+      dispensedAt: request.dispensing.releaseDate,
+      releasedBy: request.dispensing.dispensedBy && request.dispensing.dispensedBy.fullName,
+      receivedByName: input.receivedByName,
+      relationship: input.relationship,
+      handedOverAt,
+      signaturePng: signatureFile.buffer,
+    });
+    const pdf = await fileService.createFile(
+      { buffer: pdfBuffer, size: pdfBuffer.length, mimetype: 'application/pdf', originalname: `dispensing-${request.requestNumber}.pdf` },
+      'signed-pdf',
+      { uploadedBy: req.user._id, related: { model: 'Request', id: request._id }, protectedRecord: true }
+    );
+    uploaded.push(pdf);
+
+    // Claim the request only if it is still Reserved and not handed over yet.
+    const saved = await Request.findOneAndUpdate(
+      { _id: request._id, status: 'Reserved', 'handover.signature': null },
+      {
+        $set: {
+          status: 'Done',
+          handover: {
+            receivedByName: input.receivedByName,
+            relationship: input.relationship,
+            quantityReceivedMl: input.quantityReceivedMl,
+            handedOverAt,
+            signature: signature._id,
+            confirmationPdf: pdf._id,
+            recordedBy: req.user._id,
+          },
+        },
+        $push: { statusHistory: { from: 'Reserved', to: 'Done', by: req.user._id, note: input.remarks || `Received by ${input.receivedByName}` } },
+      },
+      { returnDocument: 'after', runValidators: true }
+    );
+    if (!saved) throw ApiError.conflict('This request was already handed over or canceled');
+    await syncRecipient(saved);
+    await audit.log({ req, action: 'request.handed_over', entityType: 'Request', entityId: saved._id, details: { quantityMl: input.quantityReceivedMl, receivedBy: input.receivedByName } });
+    await notifyRecipient(saved, 'Milk received', `Request ${saved.requestNumber} is complete. Your dispensing confirmation is in MilkLink.`);
+    return saved;
+  } catch (err) {
+    // Nothing was marked Done: remove the files made for this attempt.
+    for (const f of uploaded) {
+      await storage.destroy(f).catch(() => {});
+      await File.deleteOne({ _id: f._id }).catch(() => {});
+    }
+    throw err;
+  }
+}
+
+// ---------- cancellation ----------
+
+/** Admin cancels with a reason. Bottles still Reserved go back to Released; dispensed bottles stay dispensed. */
+async function cancel(req, id, reason) {
+  assertAdmin(req.user);
+  const request = await withTransaction(async (session) => {
+    const { request: r } = await load(req, id, session);
+    assertAction(r, 'cancel');
+    if (r.allocations.length) {
+      await Inventory.updateMany(
+        { _id: { $in: r.allocations.map((a) => a.inventory) }, status: 'Reserved', reservedFor: r._id },
+        {
+          $set: { status: 'Released', reservedFor: null },
+          $push: { movements: { type: 'Allocation', by: req.user._id, previousStatus: 'Reserved', newStatus: 'Released', relatedRequest: r._id, remarks: `Reservation released: ${r.requestNumber} canceled` } },
+        },
+        { session }
+      );
+    }
+    const now = new Date();
+    r.cancellation = { reason, canceledBy: req.user._id, canceledAt: now };
+    setStatus(r, 'Canceled', req.user._id, reason);
+    await r.save({ session });
+    await syncRecipient(r, session);
+    await audit.log({ req, action: 'request.canceled', entityType: 'Request', entityId: r._id, details: { reason }, session });
+    return r;
+  });
+  await notifyRecipient(request, 'Milk request canceled', `Request ${request.requestNumber} was canceled. Reason: ${reason}`);
+  await notifyAdmins(request, 'Milk request canceled', `${request.requestNumber} was canceled. Reason: ${reason}`, 'canceled');
   return request;
 }
 
-async function cancel(req, id, reason) {
-  return withTransaction(async (session) => {
-    const { request, owner } = await load(req, id, session);
-    assertAction(request, 'cancel');
-    if (owner && !isStaff(req.user) && !['Submitted', 'UnderReview', 'ForCorrection', 'WaitingForMilkAvailability', 'Approved'].includes(request.status)) {
-      throw ApiError.conflict('Your milk is already being prepared. Please contact the milk bank.');
-    }
-    if (request.allocations.length) await releaseAllocations(req, request, session, `Request cancelled: ${reason}`);
-    setStatus(request, 'Cancelled', req.user._id, reason);
-    await request.save({ session });
-    await syncRecipient(request, session);
-    await audit.log({ req, action: 'request.cancelled', entityType: 'Request', entityId: request._id, details: { reason }, session });
-    return request;
-  });
-}
-
-async function couriers() {
-  return User.find({ accountStatus: 'Active', $or: [{ role: 'Staff', permissions: 'delivery.manage' }, { role: { $in: ['Admin', 'SuperAdmin'] } }] })
-    .select('fullName role')
-    .sort({ fullName: 1 })
-    .limit(200);
-}
+// ---------- recipient-facing summaries ----------
 
 async function stock() {
   return { availableMl: await availableMl() };
@@ -558,12 +571,11 @@ async function eligibility(user) {
       requestedQuantityMl: a ? a.assessedQuantityMl : null,
       applicationReference: app ? app.referenceNumber : null,
     },
-    // Enough released milk now for the assessed quantity; otherwise the family may choose to wait.
     sufficient: a ? available >= a.assessedQuantityMl : false,
   };
 }
 
 module.exports = {
-  create, list, mine, get, validation, update, attachDocument, review, recheck,
-  suggestion, allocate, deallocate, prepare, dispense, complete, cancel, couriers, stock, eligibility,
+  create, list, mine, get, review, attachDocument, availability, reserve, dispense, handover, cancel, stock, eligibility,
+  availableFilter,
 };

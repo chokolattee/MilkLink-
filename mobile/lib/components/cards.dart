@@ -155,6 +155,8 @@ class FigureGrid extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: MilkLinkSpacing.md, vertical: 6),
       child: LayoutBuilder(builder: (context, c) {
         const gap = 12.0;
+        // No width limit (e.g. inside a Row): stack at natural width.
+        if (!c.hasBoundedWidth) return Column(mainAxisSize: MainAxisSize.min, children: tiles);
         final cols = c.maxWidth >= 560 ? 3 : 2;
         final w = (c.maxWidth - gap * (cols - 1)) / cols;
         return Wrap(spacing: gap, runSpacing: gap, children: [for (final t in tiles) SizedBox(width: w, child: t)]);
@@ -265,7 +267,7 @@ class FactList extends StatelessWidget {
           padding: const EdgeInsets.only(bottom: 10),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(label, style: theme.textTheme.bodySmall),
-            Text(value == null || value.isEmpty ? 'â€”' : value, style: theme.textTheme.bodyLarge),
+            Text(value == null || value.isEmpty ? '—' : value, style: theme.textTheme.bodyLarge),
           ]),
         ),
     ]);

@@ -12,7 +12,12 @@ function formatIssues(error) {
 function validate(schema, source = 'body') {
   return (req, res, next) => {
     const result = schema.safeParse(req[source] ?? {});
-    if (!result.success) return next(ApiError.badRequest('Validation failed', formatIssues(result.error)));
+    if (!result.success) {
+      const issues = formatIssues(result.error);
+      // The reasons go in the message too, so every client shows why, not just "Validation failed".
+      const reasons = issues.map((i) => (i.field ? `${i.field}: ${i.message}` : i.message)).join('; ');
+      return next(ApiError.badRequest(`Validation failed: ${reasons}`.slice(0, 500), issues));
+    }
     req.valid = req.valid || {};
     req.valid[source] = result.data;
     return next();

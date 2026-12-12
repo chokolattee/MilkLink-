@@ -41,7 +41,7 @@ const REPORTS = [
   { key: 'inpatient-outpatient', title: 'Inpatient and Outpatient', permissions: ['requests.manage'], filters: ['facility'] },
   {
     key: 'requested-approved-dispensed',
-    title: 'Requested vs. Approved vs. Dispensed',
+    title: 'Requested vs. Reserved vs. Dispensed',
     permissions: ['requests.manage', 'inventory.manage'],
     filters: ['facility', 'recipient'],
   },

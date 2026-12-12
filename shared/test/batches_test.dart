@@ -47,15 +47,6 @@ void main() {
     });
   });
 
-  group('released inventory moves', () {
-    test('expired bottles can only be disposed', () {
-      expect(commonTargets(['Expired']), ['Disposed']);
-    });
-    test('released bottles can move freezer', () {
-      expect(commonTargets(['Released']), contains('Released'));
-    });
-  });
-
   group('batch route guards', () {
     test('laboratory staff can view but not create batches', () async {
       final lab = await signedIn(permissions: ['laboratory.manage']);

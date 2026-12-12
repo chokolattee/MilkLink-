@@ -1,4 +1,6 @@
-﻿import 'package:flutter/material.dart';
+﻿import 'dart:async';
+
+import 'package:flutter/material.dart';
 import 'package:milklink_shared/milklink_shared.dart';
 import 'package:milklink_website/ui_kit/ui_kit.dart';
 
@@ -7,6 +9,7 @@ import '../../components/layout.dart';
 import '../../components/paged_query.dart';
 import '../../components/portal_table.dart';
 import '../../components/records.dart';
+import '../operations/storage_pages.dart' show receiveCollection;
 
 const _scheduleStatuses = scheduleStatusFlow;
 
@@ -54,10 +57,33 @@ class _OutpostFieldState extends State<_OutpostField> {
       isExpanded: true,
       decoration: const InputDecoration(labelText: 'Outpost (optional)'),
       items: [
-        const DropdownMenuItem<String?>(value: null, child: Text('â€”')),
+        const DropdownMenuItem<String?>(value: null, child: Text('—')),
         for (final n in names) DropdownMenuItem<String?>(value: n, child: Text(n)),
       ],
       onChanged: (v) => widget.controller.text = v ?? '',
+    );
+  }
+}
+
+/// Read-only outpost of a linked schedule, from its Outpost record.
+class _LinkedOutpost extends StatelessWidget {
+  const _LinkedOutpost(this.o);
+  final Map<String, dynamic> o;
+
+  @override
+  Widget build(BuildContext context) {
+    final days = ((o['operatingDays'] as List?) ?? const []).join(', ');
+    final details = [
+      [o['address'], o['barangay'] == null ? null : 'Brgy. ${o['barangay']}'].where((x) => x != null && '$x'.isNotEmpty).join(', '),
+      [days, o['operatingHours']].where((x) => x != null && '$x'.isNotEmpty).join(' '),
+      o['contactNumber'],
+    ].where((x) => x != null && '$x'.isNotEmpty).join(' · ');
+    return InputDecorator(
+      decoration: const InputDecoration(labelText: 'Outpost (from the collection request)', prefixIcon: Icon(Icons.storefront_outlined)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+        Text('${o['name']}${o['active'] == false ? ' (inactive)' : ''}', style: Theme.of(context).textTheme.titleSmall),
+        if (details.isNotEmpty) Text(details, style: Theme.of(context).textTheme.bodySmall),
+      ]),
     );
   }
 }
@@ -100,24 +126,46 @@ class _SchedulesPageState extends State<SchedulesPage> {
   }
 
   Future<void> _assign(RecordRow s) async {
-    try {
-      final people = asMaps((await _api.get('/schedules/personnel')).data);
-      if (!mounted) return;
-      final chosen = await showDialog<String>(
-        context: context,
-        builder: (ctx) => SimpleDialog(
-          title: Text('Assign pickup personnel Â· ${s['scheduleCode']}'),
-          children: [
-            if (people.isEmpty) const Padding(padding: EdgeInsets.all(16), child: Text('No collection staff are available.')),
-            for (final p in people)
-              SimpleDialogOption(onPressed: () => Navigator.pop(ctx, '${p['_id']}'), child: Text('${p['fullName']} (${p['role']})')),
-          ],
+    final body = await showDialog<Map<String, dynamic>>(context: context, builder: (_) => _AssignPersonnelDialog(api: _api, schedule: s));
+    if (body == null) return;
+    final manual = body.containsKey('manual');
+    await _run(() => _api.post('/schedules/${s['_id']}/assign', body: body),
+        manual ? 'Personnel assigned. They have no account, so contact them directly.' : 'Personnel assigned and notified.');
+  }
+
+  Future<void> _showPersonnel(RecordRow s) async {
+    final p = PickupPersonnel.of(s);
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Pickup personnel · ${s['scheduleCode']}'),
+        content: SizedBox(
+          width: 420,
+          child: p == null
+              ? const Text('Nobody is assigned yet.')
+              : Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  _PersonnelTag(p),
+                  const SizedBox(height: 12),
+                  FieldList([
+                    ('Name', p.name),
+                    if (p.username != null) ('Username', p.username),
+                    ('Contact number', p.contactNumber ?? 'Not given'),
+                    ('Notifications', p.hasAccount ? 'Sent in MilkLink' : 'None. Coordinate by phone.'),
+                  ]),
+                ]),
         ),
-      );
-      if (chosen != null) await _run(() => _api.post('/schedules/${s['_id']}/assign', body: {'personnelId': chosen}), 'Personnel assigned.');
-    } catch (e) {
-      if (mounted) showSnack(context, errorText(e));
-    }
+        actions: [
+          if (openScheduleStatuses.contains(s['status']) && s['status'] != 'Requested')
+            TextButton(
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  _assign(s);
+                },
+                child: const Text('Change')),
+          FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+        ],
+      ),
+    );
   }
 
   Future<void> _reschedule(RecordRow s) async {
@@ -132,7 +180,7 @@ class _SchedulesPageState extends State<SchedulesPage> {
 
   Future<void> _close(RecordRow s, String action, String title) async {
     final reason = await showDecisionDialog(context,
-        title: title, message: '${s['scheduleCode']} Â· ${s['donorName']}', confirm: title, requireReason: true, destructive: true);
+        title: title, message: '${s['scheduleCode']} · ${s['donorName']}', confirm: title, requireReason: true, destructive: true);
     if (reason == null) return;
     await _run(() => _api.post('/schedules/${s['_id']}/$action', body: {'reason': reason}), 'Schedule updated.');
   }
@@ -180,8 +228,10 @@ class _SchedulesPageState extends State<SchedulesPage> {
                 text: (r) => '${r['pickupAddress'] ?? ''}'),
             TableCol.field('Contact', 'contactNumber'),
             TableCol.field('Outpost', 'outpost', sortKey: 'outpost'),
-            TableCol('Assigned', (r) => Text('${mapOf(r['assignedPersonnel'])['fullName'] ?? '—'}'),
-                text: (r) => '${mapOf(r['assignedPersonnel'])['fullName'] ?? ''}'),
+            TableCol('Assigned', (r) {
+              final p = PickupPersonnel.of(r);
+              return p == null ? const Text('—') : _PersonnelTag(p, compact: true);
+            }, text: (r) => PickupPersonnel.of(r)?.detail ?? ''),
             TableCol.status('Status', 'status', sortKey: 'status'),
           ],
           rowActions: [
@@ -189,7 +239,11 @@ class _SchedulesPageState extends State<SchedulesPage> {
                 visible: (r) => r['status'] == 'Requested'),
             RowAction('Reject request', Icons.block, (r) => _close(r, 'reject', 'Reject request'),
                 visible: (r) => r['status'] == 'Requested', destructive: true),
-            RowAction('Assign personnel', Icons.person_add_alt, _assign, visible: (r) => open(r) && r['status'] != 'Requested'),
+            RowAction('Assign personnel', Icons.person_add_alt, _assign,
+                visible: (r) => open(r) && r['status'] != 'Requested' && PickupPersonnel.of(r) == null),
+            RowAction('Change personnel', Icons.manage_accounts_outlined, _assign,
+                visible: (r) => open(r) && r['status'] != 'Requested' && PickupPersonnel.of(r) != null),
+            RowAction('Personnel details', Icons.badge_outlined, _showPersonnel, visible: (r) => PickupPersonnel.of(r) != null),
             RowAction('Mark completed', Icons.task_alt, (r) => _run(() => _api.post('/schedules/${r['_id']}/complete'), 'Collection completed. The donor was notified.'),
                 visible: (r) => r['status'] == 'Collected'),
             RowAction(
@@ -202,6 +256,207 @@ class _SchedulesPageState extends State<SchedulesPage> {
             RowAction('Cancel pickup', Icons.cancel_outlined, (r) => _close(r, 'cancel', 'Cancel pickup'), visible: open, destructive: true),
           ],
         ),
+      ],
+    );
+  }
+}
+
+/// Shows who is assigned and whether they have a MilkLink account.
+class _PersonnelTag extends StatelessWidget {
+  const _PersonnelTag(this.p, {this.compact = false});
+  final PickupPersonnel p;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final icon = Icon(p.hasAccount ? Icons.verified_user_outlined : Icons.person_outline,
+        size: 16, color: p.hasAccount ? scheme.primary : scheme.onSurfaceVariant);
+    final tag = Text(p.hasAccount ? 'Account' : 'No account',
+        style: Theme.of(context).textTheme.labelSmall?.copyWith(color: p.hasAccount ? scheme.primary : scheme.onSurfaceVariant));
+    if (compact) {
+      return Tooltip(
+        message: p.hasAccount ? 'MilkLink account · notified in the app' : 'No MilkLink account${p.contactNumber == null ? '' : ' · ${p.contactNumber}'}',
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          icon,
+          const SizedBox(width: 4),
+          Flexible(child: Text(p.name, overflow: TextOverflow.ellipsis)),
+        ]),
+      );
+    }
+    return Row(children: [icon, const SizedBox(width: 6), tag]);
+  }
+}
+
+/// Assigns pickup personnel: search an existing staff account, or enter a
+/// collector who has no MilkLink account. Pops the request body for
+/// POST /schedules/:id/assign, or null when cancelled.
+class _AssignPersonnelDialog extends StatefulWidget {
+  const _AssignPersonnelDialog({required this.api, required this.schedule});
+  final ApiClient api;
+  final RecordRow schedule;
+
+  @override
+  State<_AssignPersonnelDialog> createState() => _AssignPersonnelDialogState();
+}
+
+class _AssignPersonnelDialogState extends State<_AssignPersonnelDialog> {
+  late final PickupPersonnel? _current = PickupPersonnel.of(widget.schedule);
+  late bool _manual = _current?.hasAccount == false;
+  final _form = GlobalKey<FormState>();
+  final _q = TextEditingController();
+  late final _name = TextEditingController(text: _manual ? _current?.name : '');
+  late final _contact = TextEditingController(text: _manual ? _current?.contactNumber : '');
+  Timer? _debounce;
+  List<Map<String, dynamic>> _results = [];
+  Map<String, dynamic>? _picked;
+  bool _loading = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _search();
+  }
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    for (final c in [_q, _name, _contact]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  void _onQuery(String _) {
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 300), _search);
+  }
+
+  Future<void> _search() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final q = _q.text.trim();
+      final r = await widget.api.get('/schedules/personnel', query: {if (q.isNotEmpty) 'q': q});
+      if (mounted) setState(() => _results = asMaps(r.data));
+    } catch (e) {
+      if (mounted) setState(() => _error = errorText(e));
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  bool get _canSave => _manual ? _name.text.trim().length >= 2 : _picked != null;
+
+  void _save() {
+    if (_manual) {
+      if (!_form.currentState!.validate()) return;
+      Navigator.pop(context, assignManualBody(_name.text, _contact.text));
+    } else {
+      Navigator.pop(context, assignAccountBody('${_picked!['_id']}'));
+    }
+  }
+
+  Widget _accountPanel(BuildContext context) {
+    final currentId = '${mapOf(widget.schedule['assignedPersonnel'])['_id']}';
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      TextField(
+        controller: _q,
+        autofocus: true,
+        decoration: const InputDecoration(
+          labelText: 'Search staff by name, username, email or contact',
+          prefixIcon: Icon(Icons.search),
+        ),
+        onChanged: _onQuery,
+        onSubmitted: (_) => _search(),
+      ),
+      SizedBox(height: 4, child: _loading ? const LinearProgressIndicator() : null),
+      if (_error != null) ErrorBanner(_error!),
+      // A Column, not a ListView: AlertDialog measures intrinsic width, which
+      // viewports cannot report. The dialog's own scroll view handles long lists.
+      _results.isEmpty && !_loading
+            ? const Padding(
+                padding: EdgeInsets.symmetric(vertical: 16),
+                child: Text('No active staff with collection permission match. Enter the personnel manually instead.'),
+              )
+            : Column(mainAxisSize: MainAxisSize.min, children: [
+                for (final p in _results)
+                  ListTile(
+                    dense: true,
+                    selected: _picked?['_id'] == p['_id'],
+                    leading: Icon(_picked?['_id'] == p['_id'] ? Icons.radio_button_checked : Icons.radio_button_unchecked),
+                    title: Text('${p['fullName']}${'${p['_id']}' == currentId ? ' (current)' : ''}'),
+                    subtitle: Text([
+                      if (p['username'] != null) '@${p['username']}',
+                      '${p['role']}',
+                      if (p['contactNumber'] != null) '${p['contactNumber']}',
+                    ].join(' · ')),
+                    onTap: () => setState(() => _picked = p),
+                  ),
+              ]),
+      const SizedBox(height: 8),
+      const InfoBanner('The selected staff member is notified in MilkLink.'),
+    ]);
+  }
+
+  Widget _manualPanel() {
+    return Form(
+      key: _form,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        const InfoBanner('Use this for hospital collection personnel without a MilkLink account. '
+            'No account is created and no app notification is sent. Contact them directly.'),
+        const SizedBox(height: 8),
+        TextFormField(
+          controller: _name,
+          autofocus: true,
+          maxLength: 150,
+          decoration: const InputDecoration(labelText: 'Full name *'),
+          validator: manualPersonnelNameError,
+          onChanged: (_) => setState(() {}),
+        ),
+        TextFormField(
+          controller: _contact,
+          maxLength: 20,
+          keyboardType: TextInputType.phone,
+          decoration: const InputDecoration(labelText: 'Contact number (optional)'),
+          validator: manualPersonnelContactError,
+        ),
+      ]),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final current = _current;
+    return AlertDialog(
+      title: Text('${current == null ? 'Assign' : 'Change'} pickup personnel · ${widget.schedule['scheduleCode']}'),
+      content: SizedBox(
+        width: 560,
+        child: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            if (current != null) ...[
+              Text('Currently assigned: ${current.detail}', style: Theme.of(context).textTheme.bodySmall),
+              const SizedBox(height: 12),
+            ],
+            SegmentedButton<bool>(
+              segments: const [
+                ButtonSegment(value: false, label: Text('Select existing account'), icon: Icon(Icons.manage_search)),
+                ButtonSegment(value: true, label: Text('Enter personnel without an account'), icon: Icon(Icons.edit_note)),
+              ],
+              selected: {_manual},
+              onSelectionChanged: (v) => setState(() => _manual = v.first),
+            ),
+            const SizedBox(height: 16),
+            if (_manual) _manualPanel() else _accountPanel(context),
+          ]),
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        FilledButton(onPressed: _canSave ? _save : null, child: Text(current == null ? 'Assign' : 'Save assignment')),
       ],
     );
   }
@@ -315,11 +570,50 @@ class _CollectionFormPageState extends State<CollectionFormPage> {
   bool _saving = false;
   String? _error;
 
+  // Linked schedule and the donor's declaration (estimates only, never saved as collected).
+  Map<String, dynamic>? _schedule;
+  List<Map<String, dynamic>> _declared = const [];
+  bool _loadingSchedule = false;
+  bool _measured = false;
+
   @override
   void initState() {
     super.initState();
     if (widget.donorId != null) _loadDonor(widget.donorId!);
+    if (widget.scheduleId != null) _loadSchedule(widget.scheduleId!);
   }
+
+  /// Prefills bags, outpost and location from the linked schedule. Each bag starts
+  /// with the donor's estimate; staff replace it with the measured volume.
+  Future<void> _loadSchedule(String id) async {
+    setState(() => _loadingSchedule = true);
+    try {
+      final s = mapOf((await widget.auth.api.get('/schedules/$id')).data);
+      if (!mounted) return;
+      final declared = asMaps(s['estimatedBags']);
+      setState(() {
+        _schedule = s;
+        _declared = declared;
+        if (_location.text.isEmpty && s['pickupAddress'] != null) _location.text = '${s['pickupAddress']}'.characters.take(200).toString();
+        if (declared.isNotEmpty) {
+          for (final b in _bags) {
+            b.dispose();
+          }
+          _bags
+            ..clear()
+            ..addAll(declared.map((d) => BagEntry()
+              ..volume.text = '${d['volumeMl'] ?? ''}'
+              ..label.text = '${d['label'] ?? ''}'));
+        }
+      });
+    } catch (e) {
+      if (mounted) setState(() => _error = 'Could not load the linked schedule: ${errorText(e)}');
+    } finally {
+      if (mounted) setState(() => _loadingSchedule = false);
+    }
+  }
+
+  num get _declaredTotal => _declared.fold<num>(0, (s, d) => s + (num.tryParse('${d['volumeMl']}') ?? 0));
 
   Future<void> _loadDonor(String id) async {
     try {
@@ -356,9 +650,16 @@ class _CollectionFormPageState extends State<CollectionFormPage> {
       return;
     }
     if (!_form.currentState!.validate()) return;
+    if (_declared.isNotEmpty && !_measured) {
+      setState(() => _error = 'Confirm that each bag was measured on receipt. The prefilled volumes are the donor\'s estimates.');
+      return;
+    }
+    final differs = _declared.isNotEmpty && (_declared.length != _bags.length || _declaredTotal != _total);
     final ok = await confirmDialog(context,
         title: 'Save collection?',
-        message: '${_bags.length} bag(s), total ${formatMl(_total)}, for ${_donor!['fullName']}. Bag codes are generated on save.',
+        message: '${_bags.length} bag(s), total ${formatMl(_total)} measured, for ${_donor!['fullName']}. '
+            '${differs ? 'This differs from the donor\'s declaration (${_declared.length} bag(s), ${formatMl(_declaredTotal)}). ' : ''}'
+            'The measured bags become the official collection. Bag codes are generated on save.',
         confirm: 'Save');
     if (!ok) return;
     setState(() {
@@ -371,7 +672,7 @@ class _CollectionFormPageState extends State<CollectionFormPage> {
       if (widget.scheduleId != null) 'scheduleId': widget.scheduleId,
       'collectionDate': _collectedAt.toUtc().toIso8601String(),
       'collectionTime': '${two(_collectedAt.hour)}:${two(_collectedAt.minute)}',
-      if (_outpost.text.trim().isNotEmpty) 'outpost': _outpost.text.trim(),
+      // No outpost is sent: the server takes it from the linked schedule, if any.
       if (_location.text.trim().isNotEmpty) 'location': _location.text.trim(),
       'bloodSampleStatus': _blood,
       if (_notes.text.trim().isNotEmpty) 'notes': _notes.text.trim(),
@@ -414,7 +715,6 @@ class _CollectionFormPageState extends State<CollectionFormPage> {
 
   @override
   Widget build(BuildContext context) {
-    final children = asMaps(_donor?['children']);
     return Form(
       key: _form,
       child: PortalPage(
@@ -430,6 +730,13 @@ class _CollectionFormPageState extends State<CollectionFormPage> {
         ],
         children: [
           if (_error != null) ...[ErrorBanner(_error!), gap],
+          if (_loadingSchedule) ...[const LinearProgressIndicator(), gap],
+          if (_schedule != null) ...[
+            InfoBanner('Linked to ${_schedule!['scheduleCode']} '
+                '(${collectionMethodOf(_schedule!) == 'DropOff' ? 'drop-off' : 'pickup'}, ${when(_schedule!['pickupAt'])}). '
+                '${_declared.isEmpty ? 'The donor did not declare bags; enter each bag received.' : 'The donor declared ${_declared.length} bag(s), ${formatMl(_declaredTotal)} in total. The bags below start with those estimates: replace each with the measured volume.'}'),
+            gap,
+          ],
           Panel(
             title: 'Donor and collection',
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -452,7 +759,10 @@ class _CollectionFormPageState extends State<CollectionFormPage> {
                   icon: const Icon(Icons.schedule),
                   label: Text('Collected: ${formatDateTime(_collectedAt)}'),
                 )),
-                FormSpan(_OutpostField(api: widget.auth.api, controller: _outpost)),
+                // Shown only for the linked schedule's own Outpost record, read-only. Hidden for
+                // unscheduled collections and schedules without an outpost (e.g. hospital pickup).
+                if (_schedule?['outpostDetails'] is Map)
+                  FormSpan(_LinkedOutpost(mapOf(_schedule!['outpostDetails']))),
                 FormSpan(DropdownButtonFormField<String>(
                   initialValue: _blood,
                   decoration: const InputDecoration(labelText: 'Blood sample status'),
@@ -466,13 +776,27 @@ class _CollectionFormPageState extends State<CollectionFormPage> {
           ),
           gap,
           Panel(
-            title: 'Milk bags (${_bags.length}) Â· total ${formatMl(_total)}',
+            title: 'Milk bags (${_bags.length}) · total ${formatMl(_total)}',
             trailing: TextButton.icon(
               onPressed: _bags.length >= 100 ? null : () => setState(() => _bags.add(BagEntry())),
               icon: const Icon(Icons.add),
               label: const Text('Add bag'),
             ),
-            child: Column(children: [for (var i = 0; i < _bags.length; i++) _bagRow(i, _bags[i], children)]),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              if (_declared.isNotEmpty && _declared.length != _bags.length)
+                InfoBanner('Received ${_bags.length} bag(s); the donor declared ${_declared.length}. The received bags are saved as the official count.',
+                    icon: Icons.warning_amber_outlined),
+              for (var i = 0; i < _bags.length; i++) _bagRow(i, _bags[i]),
+              if (_declared.isNotEmpty)
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  value: _measured,
+                  onChanged: (v) => setState(() => _measured = v ?? false),
+                  title: const Text('I measured each bag on receipt and entered the actual volumes'),
+                  subtitle: Text('Declared: ${_declared.length} bag(s), ${formatMl(_declaredTotal)} · Received: ${_bags.length} bag(s), ${formatMl(_total)}'),
+                ),
+            ]),
           ),
           gap,
           Panel(
@@ -484,7 +808,8 @@ class _CollectionFormPageState extends State<CollectionFormPage> {
     );
   }
 
-  Widget _bagRow(int i, BagEntry bag, List<Map<String, dynamic>> children) {
+  Widget _bagRow(int i, BagEntry bag) {
+    final declared = i < _declared.length ? _declared[i] : null;
     return Padding(
       key: ObjectKey(bag),
       padding: const EdgeInsets.only(bottom: 8),
@@ -495,27 +820,24 @@ class _CollectionFormPageState extends State<CollectionFormPage> {
           child: TextFormField(
             controller: bag.volume,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: const InputDecoration(labelText: 'Volume (mL)'),
+            decoration: InputDecoration(
+              labelText: 'Measured volume (mL)',
+              helperText: declared == null ? (_declared.isEmpty ? null : 'Not declared') : 'Declared ${formatMl(declared['volumeMl'] ?? 0)}',
+            ),
             validator: bagVolumeError,
             onChanged: (_) => setState(() {}),
           ),
         ),
         const SizedBox(width: 12),
-        if (children.isNotEmpty) ...[
-          SizedBox(
-            width: 220,
-            child: DropdownButtonFormField<String?>(
-              initialValue: bag.childId,
-              decoration: const InputDecoration(labelText: 'Child (optional)'),
-              items: [
-                const DropdownMenuItem(value: null, child: Text('â€”')),
-                ...children.map((c) => DropdownMenuItem(value: '${c['_id']}', child: Text('${c['name']}'))),
-              ],
-              onChanged: (v) => bag.childId = v,
-            ),
+        // Read-only: taken from the donor's registered children, never picked by staff.
+        SizedBox(
+          width: 200,
+          child: InputDecorator(
+            decoration: const InputDecoration(labelText: 'Child', enabled: false),
+            child: Text(collectionChildName(_donor, schedule: _schedule), overflow: TextOverflow.ellipsis),
           ),
-          const SizedBox(width: 12),
-        ],
+        ),
+        const SizedBox(width: 12),
         Expanded(
           child: TextFormField(controller: bag.label, maxLength: 200, decoration: const InputDecoration(labelText: 'Label (optional)', counterText: '')),
         ),
@@ -621,11 +943,11 @@ class _DonationWorkspaceState extends State<DonationWorkspace> {
         final user = widget.auth.user!;
         final donor = mapOf(d['donor']);
         final details = mapOf(d['collectionDetails']);
-        final childNames = {for (final c in asMaps(donor['children'])) '${c['_id']}': '${c['name']}'};
         final bags = asMaps(d['bags']);
+        final inventory = {for (final i in asMaps(d['bagInventory'])) '${i['bagCode']}': i};
         return DetailWorkspace(
           title: '${d['donationCode']}',
-          subtitle: '${donor['firstName'] ?? ''} ${donor['lastName'] ?? ''} Â· ${donor['donorCode'] ?? ''}',
+          subtitle: '${donor['firstName'] ?? ''} ${donor['lastName'] ?? ''} · ${donor['donorCode'] ?? ''}',
           status: '${d['collectionStatus']}',
           onBack: () => milkLinkGo(context, Modules.donations.path),
           actions: [
@@ -634,8 +956,7 @@ class _DonationWorkspaceState extends State<DonationWorkspace> {
                 onPressed: _busy
                     ? null
                     : () async {
-                        final body = await showDialog<Map<String, dynamic>>(context: context, builder: (_) => _ReceiveDialog(api: _api));
-                        if (body != null) await _run(reload, () => _api.post('/donations/${widget.id}/receive', body: body), 'Bags received into storage.');
+                        if (await receiveCollection(context, _api, {...d, '_id': widget.id})) await reload();
                       },
                 icon: const Icon(Icons.kitchen),
                 label: const Text('Receive into storage'),
@@ -646,7 +967,30 @@ class _DonationWorkspaceState extends State<DonationWorkspace> {
                     ? null
                     : () async {
                         final body = await showDialog<Map<String, dynamic>>(context: context, builder: (_) => const _ScreeningDialog());
-                        if (body != null) await _run(reload, () => _api.patch('/donations/${widget.id}/screening', body: body), 'Screening status saved.');
+                        if (body == null) return;
+                        setState(() => _busy = true);
+                        try {
+                          final auto = mapOf(mapOf((await _api.patch('/donations/${widget.id}/screening', body: body)).data)['autoBatch']);
+                          final made = asMaps(auto['batches']);
+                          if (mounted) {
+                            ScaffoldMessenger.of(this.context).showSnackBar(SnackBar(
+                              content: Text(made.isEmpty
+                                  ? 'Screening status saved.'
+                                  : 'Screening cleared. Draft batch ${made.map((b) => b['batchNumber']).join(', ')} created.'),
+                              action: made.isEmpty
+                                  ? null
+                                  : SnackBarAction(
+                                      label: 'Open batch',
+                                      onPressed: () => milkLinkGo(this.context, '${Modules.batches.path}/${made.first['_id'] ?? made.first['id']}'),
+                                    ),
+                            ));
+                          }
+                          await reload();
+                        } catch (e) {
+                          if (mounted) showSnack(this.context, errorText(e));
+                        } finally {
+                          if (mounted) setState(() => _busy = false);
+                        }
                       },
                 icon: const Icon(Icons.verified_outlined),
                 label: const Text('Record screening'),
@@ -681,7 +1025,7 @@ class _DonationWorkspaceState extends State<DonationWorkspace> {
               ]),
             ),
             Panel(
-              title: 'Bags (${d['bagCount']}) Â· ${ml(d['totalVolumeMl'])}',
+              title: 'Bags (${d['bagCount']}) · ${ml(d['totalVolumeMl'])}',
               child: SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 child: DataTable(
@@ -691,20 +1035,55 @@ class _DonationWorkspaceState extends State<DonationWorkspace> {
                     DataColumn(label: Text('Collected')),
                     DataColumn(label: Text('Child')),
                     DataColumn(label: Text('Label')),
+                    DataColumn(label: Text('Storage status')),
+                    DataColumn(label: Text('Location')),
+                    DataColumn(label: Text('Batch')),
                   ],
                   rows: [
                     for (final b in bags)
-                      DataRow(cells: [
-                        DataCell(SelectableText('${b['bagCode']}')),
-                        DataCell(Text(ml(b['volumeMl']))),
-                        DataCell(Text(day(b['collectionDate']))),
-                        DataCell(Text(childNames['${b['childId']}'] ?? 'â€”')),
-                        DataCell(Text('${b['label'] ?? 'â€”'}')),
-                      ]),
+                      () {
+                        final inv = inventory['${b['bagCode']}'];
+                        final batch = inv == null ? null : mapOf(inv['batch']);
+                        return DataRow(cells: [
+                          DataCell(SelectableText('${b['bagCode']}')),
+                          DataCell(Text(ml(b['volumeMl']))),
+                          DataCell(Text(day(b['collectionDate']))),
+                          DataCell(Text(bagChildName(donor, b['childId']))),
+                          DataCell(Text('${b['label'] ?? '—'}')),
+                          DataCell(inv == null
+                              ? const Text('Not received')
+                              : StatusBadge(storageStatusLabels['${inv['status']}'] ?? '${inv['status']}')),
+                          DataCell(Text(inv == null ? '—' : [inv['facility'], inv['storageUnit']].whereType<Object>().join(' · '))),
+                          DataCell(batch == null || batch['batchNumber'] == null
+                              ? const Text('—')
+                              : TextButton(
+                                  onPressed: () => milkLinkGo(context, '${Modules.batches.path}/${batch['_id'] ?? batch['id']}'),
+                                  child: Text('${batch['batchNumber']}'),
+                                )),
+                        ]);
+                      }(),
                   ],
                 ),
               ),
             ),
+            if (asMaps(d['batches']).isNotEmpty)
+              Panel(
+                title: 'Milk batches using this donation',
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  if (asMaps(d['batches']).any((bt) => bt['autoCreated'] == true && bt['status'] == 'Draft'))
+                    const InfoBanner('Draft batches were created automatically when screening was cleared. '
+                        'Open one to review its bottles, then start processing.'),
+                  for (final bt in asMaps(d['batches']))
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(bt['autoCreated'] == true ? Icons.auto_awesome_outlined : Icons.science_outlined),
+                      title: Text('${bt['batchNumber']}${bt['autoCreated'] == true ? ' · created automatically' : ''}'),
+                      subtitle: Text('${bt['bottleCount'] ?? 0} bottle(s) · ${ml(bt['totalVolumeMl'])} · created ${when(bt['createdAt'])}'),
+                      trailing: StatusBadge('${bt['status']}'),
+                      onTap: () => milkLinkGo(context, '${Modules.batches.path}/${bt['_id'] ?? bt['id']}'),
+                    ),
+                ]),
+              ),
           ],
           side: [
             Panel(
@@ -712,88 +1091,16 @@ class _DonationWorkspaceState extends State<DonationWorkspace> {
               child: StatusTimeline([
                 for (final h in asMaps(d['statusHistory']))
                   TimelineStep(
-                    '${h['from'] != null ? '${statusLabel('${h['from']}')} â†’ ' : ''}${statusLabel('${h['to']}')}',
+                    '${h['from'] != null ? '${statusLabel('${h['from']}')} → ' : ''}${statusLabel('${h['to']}')}',
                     done: true,
                     at: parseDate(h['at']),
-                    note: [if (h['by'] is Map) '${h['by']['fullName']}', if (h['note'] != null) '${h['note']}'].join(' Â· '),
+                    note: [if (h['by'] is Map) '${h['by']['fullName']}', if (h['note'] != null) '${h['note']}'].join(' · '),
                   ),
               ]),
             ),
           ],
         );
       },
-    );
-  }
-}
-
-class _ReceiveDialog extends StatefulWidget {
-  const _ReceiveDialog({required this.api});
-  final ApiClient api;
-
-  @override
-  State<_ReceiveDialog> createState() => _ReceiveDialogState();
-}
-
-class _ReceiveDialogState extends State<_ReceiveDialog> {
-  List<Map<String, dynamic>> _units = [];
-  String? _unitId;
-  final _remarks = TextEditingController();
-  String? _error;
-
-  @override
-  void initState() {
-    super.initState();
-    widget.api.get('/storage-units').then((r) {
-      if (mounted) setState(() => _units = asMaps(r.data));
-    }).catchError((Object e) {
-      if (mounted) setState(() => _error = errorText(e));
-    });
-  }
-
-  @override
-  void dispose() {
-    _remarks.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    // Units meant for pending screening are listed first.
-    int rank(Map u) => u['purpose'] == 'PendingScreening' ? 0 : 1;
-    final sorted = [..._units]..sort((a, b) => rank(a).compareTo(rank(b)));
-    return AlertDialog(
-      scrollable: true,
-      title: const Text('Receive into storage'),
-      content: SizedBox(
-        width: 520,
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          const InfoBanner('Each bag becomes an inventory record with status Pending Screening.'),
-          if (_error != null) ErrorBanner(_error!),
-          DropdownButtonFormField<String>(
-            initialValue: _unitId,
-            isExpanded: true,
-            decoration: const InputDecoration(labelText: 'Storage unit'),
-            items: [
-              for (final u in sorted)
-                DropdownMenuItem(value: '${u['_id']}', child: Text('${u['code']} Â· ${u['name']} (${u['facility']}, ${u['purpose']})')),
-            ],
-            onChanged: (v) => setState(() => _unitId = v),
-          ),
-          TextField(controller: _remarks, maxLength: 1000, decoration: const InputDecoration(labelText: 'Remarks (optional)')),
-        ]),
-      ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-        FilledButton(
-          onPressed: _unitId == null
-              ? null
-              : () => Navigator.pop(context, {
-                    'storageUnitId': _unitId,
-                    if (_remarks.text.trim().isNotEmpty) 'remarks': _remarks.text.trim(),
-                  }),
-          child: const Text('Receive'),
-        ),
-      ],
     );
   }
 }

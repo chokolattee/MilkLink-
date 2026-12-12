@@ -281,10 +281,10 @@ class _ContentManagementPageState extends State<ContentManagementPage> {
           onRowTap: _edit,
           columns: [
             TableCol.field('Title', 'title', sortKey: 'title', flex: 3),
-            TableCol('Category', (r) => Text('${r['category'] ?? 'â€”'}', overflow: TextOverflow.ellipsis), flex: 2, sortKey: 'category', text: (r) => '${r['category'] ?? ''}'),
+            TableCol('Category', (r) => Text('${r['category'] ?? '—'}', overflow: TextOverflow.ellipsis), flex: 2, sortKey: 'category', text: (r) => '${r['category'] ?? ''}'),
             TableCol('Tags', (r) {
               final tags = contentTags(r);
-              return tags.isEmpty ? const Text('â€”') : Text(tags.map((t) => '#$t').join(' '), overflow: TextOverflow.ellipsis, maxLines: 2);
+              return tags.isEmpty ? const Text('—') : Text(tags.map((t) => '#$t').join(' '), overflow: TextOverflow.ellipsis, maxLines: 2);
             }, flex: 2, text: (r) => contentTags(r).join(', ')),
             TableCol('Audience', (r) => Text(_audience(r), overflow: TextOverflow.ellipsis), flex: 2, text: _audience),
             TableCol.status('Status', 'status', sortKey: 'status'),
@@ -341,7 +341,7 @@ class _ParticipantsDialogState extends State<_ParticipantsDialog> {
     final people = asMaps(_event['participants']).where((p) => p['status'] == 'Registered').toList();
     final attended = people.where((p) => p['attendance'] == 'Attended').length;
     return AlertDialog(
-      title: Text('Participants Â· ${_event['title']}'),
+      title: Text('Participants · ${_event['title']}'),
       content: SizedBox(
         width: 720,
         height: 480,
@@ -356,8 +356,8 @@ class _ParticipantsDialogState extends State<_ParticipantsDialog> {
                       () {
                         final u = mapOf(p['user']);
                         return ListTile(
-                          title: Text('${u['fullName'] ?? 'â€”'}'),
-                          subtitle: Text('${statusLabel('${u['role'] ?? ''}')} Â· ${u['contactNumber'] ?? ''}'),
+                          title: Text('${u['fullName'] ?? '—'}'),
+                          subtitle: Text('${statusLabel('${u['role'] ?? ''}')} · ${u['contactNumber'] ?? ''}'),
                           trailing: SegmentedButton<String>(
                             segments: const [
                               ButtonSegment(value: 'Attended', label: Text('Attended')),

@@ -54,7 +54,8 @@ class QuickActionGrid extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: MilkLinkSpacing.md, vertical: 6),
       child: LayoutBuilder(builder: (context, c) {
         const gap = 10.0;
-        final w = (c.maxWidth - gap * 2) / 3;
+        // Three per row when there is a width limit; otherwise a natural tile width.
+        final w = c.hasBoundedWidth ? ((c.maxWidth - gap * 2) / 3).clamp(0.0, double.infinity) : 120.0;
         return Wrap(spacing: gap, runSpacing: gap, children: [
           for (final a in actions)
             SizedBox(

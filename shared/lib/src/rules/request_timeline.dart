@@ -65,9 +65,9 @@ List<TimelineStep> requestTimeline(Map<String, dynamic> r) {
 List<TimelineStep> historyTimeline(dynamic statusHistory, String Function(String status) label) => [
       for (final h in asMaps(statusHistory))
         TimelineStep(
-          '${h['from'] != null ? '${label('${h['from']}')} â†’ ' : ''}${label('${h['to']}')}',
+          '${h['from'] != null ? '${label('${h['from']}')} → ' : ''}${label('${h['to']}')}',
           done: true,
           at: parseDate(h['at']),
-          note: [if (h['by'] is Map) '${(h['by'] as Map)['fullName']}', if (h['note'] != null) '${h['note']}'].join(' Â· '),
+          note: [if (h['by'] is Map) '${(h['by'] as Map)['fullName']}', if (h['note'] != null) '${h['note']}'].join(' · '),
         ),
     ];

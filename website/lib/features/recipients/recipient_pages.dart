@@ -192,9 +192,9 @@ class _RecipientManagementPageState extends State<RecipientManagementPage> {
                 text: (r) => '${mapOf(r['guardian'])['contactNumber'] ?? ''}'),
             TableCol('Registered', (r) => Text(day(r['registrationDate'])), sortKey: 'registrationDate', text: (r) => day(r['registrationDate'])),
             TableCol.status('Status', 'status', sortKey: 'status'),
-            TableCol('Latest request', (r) => Text('${mapOf(r['latestRequest'])['requestNumber'] ?? 'â€”'}'),
+            TableCol('Latest request', (r) => Text('${mapOf(r['latestRequest'])['requestNumber'] ?? '—'}'),
                 text: (r) => '${mapOf(r['latestRequest'])['requestNumber'] ?? ''}'),
-            TableCol('Request status', (r) => r['latestRequestStatus'] == null ? const Text('â€”') : StatusBadge(requestLabel(r['latestRequestStatus'])),
+            TableCol('Request status', (r) => r['latestRequestStatus'] == null ? const Text('—') : StatusBadge(requestLabel(r['latestRequestStatus'])),
                 sortKey: 'latestRequestStatus', text: (r) => r['latestRequestStatus'] == null ? '' : requestLabel(r['latestRequestStatus'])),
           ],
           rowActions: [
@@ -284,7 +284,7 @@ class _RecipientRecordPageState extends State<RecipientRecordPage> {
         final archived = rec['archivedAt'] != null;
         return DetailWorkspace(
           title: '${mapOf(rec['child'])['name'] ?? 'Recipient'}',
-          subtitle: '${rec['recipientCode']} Â· registered ${day(rec['registrationDate'])}',
+          subtitle: '${rec['recipientCode']} · registered ${day(rec['registrationDate'])}',
           status: archived ? 'Archived' : '${rec['status']}',
           onBack: () => milkLinkGo(context, Modules.recipients.path),
           actions: [

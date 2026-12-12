@@ -323,7 +323,7 @@ class _RequestTracker extends StatelessWidget {
     final theme = Theme.of(context);
     final dropOff = collectionMethodOf(r) == 'DropOff';
     final bags = asMaps(r['estimatedBags']);
-    final collector = mapOf(r['assignedPersonnel'])['fullName'];
+    final collector = mapOf(r['assignedPersonnel'])['fullName'] ?? mapOf(r['manualPersonnel'])['fullName'];
     Widget line(IconData icon, String text) => Padding(
           padding: const EdgeInsets.only(bottom: 6),
           child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -498,6 +498,10 @@ class _CollectionRequestDialogState extends State<_CollectionRequestDialog> {
   bool _loading = true;
   String? _error;
 
+  /// Registered children; the donor chooses one only when there are several.
+  List<Map<String, dynamic>> _children = const [];
+  String? _childId;
+
   /// Expected bags: the donor's estimate only. Staff measure the real bags at collection.
   final List<BagEntry> _bags = [BagEntry()];
 
@@ -520,6 +524,7 @@ class _CollectionRequestDialogState extends State<_CollectionRequestDialog> {
         _method ??= defaultCollectionMethod(_donorType);
         _contactNumber.text = '${donor['contactNumber'] ?? ''}';
         _posts = asMaps(results[1].data);
+        _children = registeredChildren(donor);
         _loading = false;
       });
     } catch (e) {
@@ -552,6 +557,7 @@ class _CollectionRequestDialogState extends State<_CollectionRequestDialog> {
     final pickup = method == 'Pickup';
     final p = _pickup;
     final err = bagError ??
+        (_children.length > 1 && _childId == null ? 'Choose which child this milk is for' : null) ??
         (pickup && p == null ? 'Choose or add a pickup address' : null) ??
         collectionRequestError(
           method: method,
@@ -580,6 +586,8 @@ class _CollectionRequestDialogState extends State<_CollectionRequestDialog> {
       if (!pickup && _contactNumber.text.trim().isNotEmpty) 'contactNumber': _contactNumber.text.trim(),
       if (!pickup && _contactPerson.text.trim().isNotEmpty) 'contactPerson': _contactPerson.text.trim(),
       if (_notes.text.trim().isNotEmpty) 'notes': _notes.text.trim(),
+      // With one child the server links it automatically.
+      if (_childId != null) 'childId': _childId,
       'estimatedBags': [
         for (final b in _bags) {'volumeMl': num.parse(b.volume.text.trim()), if (b.label.text.trim().isNotEmpty) 'label': b.label.text.trim()},
       ],
@@ -596,6 +604,19 @@ class _CollectionRequestDialogState extends State<_CollectionRequestDialog> {
         Text('Donation details', style: theme.textTheme.titleMedium?.copyWith(color: MilkLinkColors.heading, fontWeight: FontWeight.w700)),
         const Text('Your estimate of the bags you will donate. Staff measure each bag when they receive your milk.'),
         const SizedBox(height: 12),
+        if (_children.length > 1) ...[
+          DropdownButtonFormField<String>(
+            initialValue: _childId,
+            isExpanded: true,
+            decoration: const InputDecoration(labelText: 'This milk is for *'),
+            items: [for (final c in _children) DropdownMenuItem(value: '${c['_id']}', child: Text('${c['name']}'))],
+            onChanged: (v) => setState(() => _childId = v),
+          ),
+          const SizedBox(height: 12),
+        ] else if (_children.length == 1) ...[
+          Text('For ${_children.first['name']}', style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600)),
+          const SizedBox(height: 12),
+        ],
         for (var i = 0; i < _bags.length; i++)
           Card(
             margin: const EdgeInsets.only(bottom: 8),

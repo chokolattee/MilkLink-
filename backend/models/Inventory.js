@@ -35,6 +35,9 @@ const inventorySchema = new Schema(
     storageDate: { type: Date, default: Date.now },
     expirationDate: { type: Date, default: null },
     status: { type: String, enum: statuses.inventoryStatuses, required: true },
+    // Set while a released bottle is Reserved for (or Dispensed to) a milk request.
+    // Reservation is whole-bottle: a reserved bottle is never offered to another request.
+    reservedFor: { type: ObjectId, ref: 'Request', default: null },
     movements: { type: [movementSchema], default: [] },
     // A started transfer waits here until the receiving side confirms it.
     pendingTransfer: {
@@ -65,6 +68,7 @@ inventorySchema.index({ bagCode: 1 }, { unique: true, partialFilterExpression: {
 inventorySchema.index({ batch: 1, bottleNumber: 1 }, { unique: true, partialFilterExpression: { unitType: 'Bottle' } });
 inventorySchema.index({ status: 1, facility: 1, storageUnit: 1 });
 inventorySchema.index({ expirationDate: 1 });
+inventorySchema.index({ reservedFor: 1 }, { partialFilterExpression: { reservedFor: { $type: 'objectId' } } });
 
 baseToJSON(inventorySchema);
 

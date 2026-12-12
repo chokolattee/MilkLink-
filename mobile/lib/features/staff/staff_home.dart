@@ -17,7 +17,7 @@ String applicantName(String kind, Map<String, dynamic> r) {
     return _name([p['firstName'], p['lastName']]);
   }
   final g = mapOf(r['guardian']);
-  return '${_name([g['firstName'], g['lastName']])} Â· child ${mapOf(r['child'])['name'] ?? 'â€”'}';
+  return '${_name([g['firstName'], g['lastName']])} · child ${mapOf(r['child'])['name'] ?? '—'}';
 }
 
 /// Donor or recipient applications for staff.
@@ -91,7 +91,6 @@ const staffQueues = <String, (String, IconData, String)>{
   'pickupsToday': ('Pickups today', Icons.today_outlined, '/app/schedules'),
   'myPickupsToday': ('My pickups today', Icons.person_pin_circle_outlined, '/app/schedules'),
   'donationsToReceive': ('Donations to receive', Icons.move_to_inbox_outlined, '/app/donations'),
-  'pendingTransfers': ('Transfers to confirm', Icons.swap_horiz, '/app/transfers'),
   'screeningPending': ('Awaiting screening decision', Icons.fact_check_outlined, '/app/donations'),
   'labTestsWaiting': ('Batches awaiting lab tests', Icons.biotech_outlined, '/app/laboratory'),
   'bagsAwaitingPasteurization': ('Bags awaiting pasteurization', Icons.local_fire_department_outlined, '/app/batches'),
@@ -152,7 +151,7 @@ class StaffHome extends StatelessWidget {
                 for (final s in stock)
                   ListTile(
                     contentPadding: EdgeInsets.zero,
-                    title: Text('${s['count']} ${s['unitType'] == 'Bottle' ? 'bottles' : 'bags'} Â· ${ml(s['volumeMl'])}'),
+                    title: Text('${s['count']} ${s['unitType'] == 'Bottle' ? 'bottles' : 'bags'} · ${ml(s['volumeMl'])}'),
                     trailing: StatusBadge('${s['status']}'),
                   ),
               ]),
@@ -172,12 +171,12 @@ class StaffHome extends StatelessWidget {
 Widget _activityTile(Map<String, dynamic> a, {bool actor = false}) => ListTile(
       contentPadding: EdgeInsets.zero,
       leading: const Icon(Icons.history),
-      title: Text(statusLabel('${a['action']}'.replaceAll('_', ' ').replaceAll('.', ' Â· '))),
+      title: Text(statusLabel('${a['action']}'.replaceAll('_', ' ').replaceAll('.', ' · '))),
       subtitle: Text([
         when(a['createdAt']),
         if (actor && a['actor'] is Map) '${a['actor']['fullName']}',
         if (a['entityType'] != null) '${a['entityType']}',
-      ].join(' Â· ')),
+      ].join(' · ')),
     );
 
 // ============================================================ admin
@@ -253,7 +252,7 @@ class AdminHome extends StatelessWidget {
                       ListTile(
                         contentPadding: EdgeInsets.zero,
                         title: Text('${s['donorName']}'),
-                        subtitle: Text('${when(s['pickupAt'])}${s['outpost'] == null ? '' : ' Â· ${s['outpost']}'}'),
+                        subtitle: Text('${when(s['pickupAt'])}${s['outpost'] == null ? '' : ' · ${s['outpost']}'}'),
                         trailing: StatusBadge('${s['status']}'),
                       ),
                   ]),

@@ -106,7 +106,7 @@ List<_Slot> _slotsFor(AppUser user) {
         [Modules.notifications],
       ];
     case Portal.admin:
-      // Home Â· Approvals Â· Inventory Â· Alerts Â· More (milk requests are listed on More).
+      // Home · Approvals · Inventory · Alerts · More (milk requests are listed on More).
       return [
         [Modules.home],
         [Modules.approvals],
@@ -143,7 +143,6 @@ const _sectionOf = {
   'laboratory': 'Laboratory and Processing',
   'pasteurization': 'Laboratory and Processing',
   'storage': 'Storage',
-  'transfers': 'Storage',
   'storage-units': 'Storage',
   'reports': 'Administration',
   'users': 'Administration',

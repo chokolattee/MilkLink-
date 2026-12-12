@@ -71,7 +71,7 @@ class _DonorPickerState extends State<DonorPicker> {
         child: ListTile(
           leading: const Icon(Icons.person),
           title: Text('${s['fullName']}'),
-          subtitle: Text('${s['donorCode']} Â· ${s['contactNumber']}'),
+          subtitle: Text('${s['donorCode']} · ${s['contactNumber']}'),
           trailing: IconButton(tooltip: 'Change donor', icon: const Icon(Icons.close), onPressed: () => widget.onSelected(null)),
         ),
       );
@@ -90,7 +90,7 @@ class _DonorPickerState extends State<DonorPicker> {
       ..._results.map((d) => ListTile(
             dense: true,
             title: Text('${d['fullName']}'),
-            subtitle: Text('${d['donorCode']} Â· ${d['contactNumber']}'),
+            subtitle: Text('${d['donorCode']} · ${d['contactNumber']}'),
             onTap: () => widget.onSelected(d),
           )),
     ]);

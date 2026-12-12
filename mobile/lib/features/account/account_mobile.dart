@@ -143,7 +143,7 @@ class _SyncMobileState extends State<SyncMobile> {
         style: wideButton,
         onPressed: q.busy ? null : () => q.syncNow(force: true),
         icon: const Icon(Icons.sync),
-        label: Text(q.busy ? 'Syncingâ€¦' : 'Sync now'),
+        label: Text(q.busy ? 'Syncing…' : 'Sync now'),
       )),
       if (items.isEmpty) const EmptyState('Nothing waiting on this phone.', icon: Icons.cloud_done_outlined),
       for (final i in items)
@@ -401,7 +401,7 @@ class _AccountMobileState extends State<AccountMobile> {
                 FilledButton(
                   style: wideButton,
                   onPressed: _busy == null ? _saveContact : null,
-                  child: Text(_busy == 'contact' ? 'Savingâ€¦' : 'Save contact details'),
+                  child: Text(_busy == 'contact' ? 'Saving…' : 'Save contact details'),
                 ),
               ]),
             ),
@@ -439,7 +439,7 @@ class _AccountMobileState extends State<AccountMobile> {
                 FilledButton(
                   style: wideButton,
                   onPressed: _busy == null ? _changePassword : null,
-                  child: Text(_busy == 'password' ? 'Changingâ€¦' : 'Change password'),
+                  child: Text(_busy == 'password' ? 'Changing…' : 'Change password'),
                 ),
               ]),
             ),

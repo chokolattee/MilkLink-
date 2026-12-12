@@ -506,7 +506,7 @@ class _ContentEditorDialogState extends State<ContentEditorDialog> {
         ]),
         const SizedBox(height: 6),
         for (final a in contentAudiences.where(_audience.contains))
-          Text('â€¢ $a: ${contentAudienceDescriptions[a]}', style: Theme.of(context).textTheme.bodySmall),
+          Text('• $a: ${contentAudienceDescriptions[a]}', style: Theme.of(context).textTheme.bodySmall),
       ]),
     );
   }

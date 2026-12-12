@@ -136,27 +136,11 @@ const storageStatusLabels = {
   'AwaitingPasteurization': 'Awaiting pasteurization',
   'Processing': 'Processing',
   'PendingApproval': 'Pending approval',
-  'Released': 'Released',
+  // Stored as 'Released': approved bottles that requests may allocate.
+  'Released': 'Ready for dispensing',
   'Expired': 'Expired',
   'Disposed': 'Disposed',
 };
-
-/// Same rules as backend utils/transferRules.js. The backend re-checks them.
-const storageTransitions = <String, List<String>>{
-  'PendingScreening': ['PendingScreening', 'Quarantine', 'AwaitingPasteurization', 'Disposed'],
-  'Quarantine': ['Quarantine', 'AwaitingPasteurization', 'Disposed'],
-  'AwaitingPasteurization': ['AwaitingPasteurization', 'Quarantine', 'Disposed'],
-  'PendingApproval': ['PendingApproval'],
-  'Released': ['Released', 'Quarantine', 'Disposed'],
-  'Expired': ['Disposed'],
-};
-
-/// Target statuses allowed for every selected item.
-List<String> commonTargets(Iterable<String> fromStatuses) {
-  final sets = fromStatuses.map((s) => (storageTransitions[s] ?? const <String>[]).toSet()).toList();
-  if (sets.isEmpty) return const [];
-  return sets.reduce((a, b) => a.intersection(b)).toList();
-}
 
 const storageUnitPurposes = ['PendingScreening', 'Quarantine', 'AwaitingPasteurization', 'Processing', 'PasteurizedStorage', 'General'];
 

@@ -28,5 +28,8 @@ export 'src/rules/operation_rules.dart';
 export 'src/rules/request_timeline.dart';
 export 'src/rules/application_rules.dart';
 export 'src/rules/portal_rules.dart';
+export 'src/rules/personnel_rules.dart';
+export 'src/rules/child_rules.dart';
+export 'src/rules/processing_rules.dart';
 export 'src/offline/offline_queue.dart';
 export 'src/realtime/notification_center.dart';

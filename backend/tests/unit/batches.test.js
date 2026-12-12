@@ -1,5 +1,4 @@
 const { nextStatus, bottlePlanErrors, MAX_BOTTLES } = require('../../utils/batchRules');
-const { transitionError } = require('../../utils/transferRules');
 const v = require('../../validators/operationsValidators');
 
 describe('batch stages', () => {
@@ -52,18 +51,6 @@ describe('bottle plan', () => {
   });
 });
 
-describe('released inventory transfers', () => {
-  const ok = { hasUnit: true, remarks: 'r' };
-  test('released bottles can change freezer or be set aside', () => {
-    expect(transitionError('Released', 'Released', ok)).toBeNull();
-    expect(transitionError('Released', 'Quarantine', ok)).toBeNull();
-  });
-  test('expired bottles can only be disposed', () => {
-    expect(transitionError('Expired', 'Released', ok)).toMatch(/Cannot move/);
-    expect(transitionError('Expired', 'Disposed', ok)).toBeNull();
-  });
-});
-
 describe('batch validators', () => {
   test('approval needs a future expiration date', () => {
     expect(v.approval.safeParse({ decision: 'Approved' }).success).toBe(false);
@@ -75,5 +62,19 @@ describe('batch validators', () => {
   test('completed cooling needs a storage unit', () => {
     expect(v.coolingStep.safeParse({ status: 'Completed' }).success).toBe(false);
     expect(v.coolingStep.safeParse({ status: 'Failed' }).success).toBe(true);
+  });
+  test('lab step needs tests that agree with the result', () => {
+    const pass = { name: 'Bacterial count', result: 'Passed' };
+    const fail = { name: 'Bacterial count', result: 'Failed' };
+    expect(v.labStep.safeParse({ result: 'Passed' }).success).toBe(false);
+    expect(v.labStep.safeParse({ result: 'Passed', tests: [pass] }).success).toBe(true);
+    expect(v.labStep.safeParse({ result: 'Passed', tests: [pass, fail] }).success).toBe(false);
+    expect(v.labStep.safeParse({ result: 'Failed', tests: [pass] }).success).toBe(false);
+    expect(v.labStep.safeParse({ result: 'Failed', tests: [fail] }).success).toBe(true);
+  });
+  test('completed pasteurization needs machine and readings', () => {
+    expect(v.pasteurizationStep.safeParse({ status: 'Completed' }).success).toBe(false);
+    expect(v.pasteurizationStep.safeParse({ status: 'Completed', machine: 'P-1', temperatureC: 62.5, holdMinutes: 30 }).success).toBe(true);
+    expect(v.pasteurizationStep.safeParse({ status: 'Failed' }).success).toBe(true);
   });
 });

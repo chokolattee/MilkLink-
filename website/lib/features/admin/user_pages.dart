@@ -107,7 +107,6 @@ class _UserManagementPageState extends State<UserManagementPage> {
       title: 'User Management',
       subtitle: 'All MilkLink accounts. Donor and recipient logins are issued from Account Distribution.',
       actions: [
-        OutlinedButton.icon(onPressed: () => milkLinkGo(context, Modules.accounts.path), icon: const Icon(Icons.key_outlined), label: const Text('Account distribution')),
         FilledButton.icon(
           onPressed: () async {
             if (await createStaffAccount(context, _auth)) await _q.load();
@@ -130,7 +129,7 @@ class _UserManagementPageState extends State<UserManagementPage> {
             TableCol('Role', (r) => Text(statusLabel('${r['role']}')), sortKey: 'role', text: (r) => statusLabel('${r['role']}')),
             TableCol('Permissions', (r) {
               final p = ((r['permissions'] as List?) ?? const []).map((e) => permissionLabels['$e'] ?? '$e').join(', ');
-              return Text(p.isEmpty ? 'â€”' : p, maxLines: 2, overflow: TextOverflow.ellipsis);
+              return Text(p.isEmpty ? '—' : p, maxLines: 2, overflow: TextOverflow.ellipsis);
             }, flex: 2, text: (r) => ((r['permissions'] as List?) ?? const []).map((e) => permissionLabels['$e'] ?? '$e').join(', ')),
             TableCol('Created', (r) => Text(day(r['createdAt'])), sortKey: 'createdAt', text: (r) => day(r['createdAt'])),
             TableCol('Last sign-in', (r) => Text(when(r['lastLoginAt'])), sortKey: 'lastLoginAt', text: (r) => when(r['lastLoginAt'])),

@@ -1,15 +1,17 @@
 // Collection records with individually measured bags, receiving into the
 // pending-screening freezer, and donor screening clearance.
-const { Donation, Donor, Schedule, Inventory, StorageUnit, Counter, File } = require('../models');
+const { Donation, Donor, Schedule, Inventory, StorageUnit, Counter, File, MilkBatch } = require('../models');
 const ApiError = require('../utils/ApiError');
 const { paginate, searchRegex, sortFrom } = require('../utils/query');
 const { withTransaction } = require('../utils/transaction');
 const { hasPermission } = require('../utils/permissions');
 const { applyScope, assertInScope } = require('../utils/scope');
 const audit = require('./auditService');
+const batchService = require('./batchService');
 const notifications = require('./notificationService');
 const fileService = require('./fileService');
 const { OPEN, loadEligibleDonor } = require('./scheduleService');
+const storageUnits = require('./storageUnitService');
 
 async function notifyDonor(donorId, type, title, body, donationId, key) {
   const donor = await Donor.findById(donorId).select('user');
@@ -35,6 +37,10 @@ async function create(req, input, idempotencyKey) {
   for (const b of input.bags) {
     if (b.childId && !childIds.has(String(b.childId))) throw ApiError.badRequest('A bag refers to a child not registered to this donor');
   }
+  // Staff no longer pick a child. A donor with exactly one registered child is
+  // unambiguous, so bags are linked to that child. With none or several, nothing
+  // records which child the milk is for, so childId stays null ("Not specified").
+  const onlyChildId = donor.children.length === 1 ? donor.children[0]._id : null;
 
   try {
     const donation = await withTransaction(async (session) => {
@@ -43,6 +49,7 @@ async function create(req, input, idempotencyKey) {
         schedule = await Schedule.findById(input.scheduleId).session(session);
         if (!schedule || String(schedule.donor) !== String(donor._id)) throw ApiError.badRequest('Schedule does not belong to this donor');
         if (!OPEN.includes(schedule.status)) throw ApiError.conflict(`Schedule is already ${schedule.status}`);
+        if (schedule.outpost) assertInScope(req.user, 'outpost', schedule.outpost);
       }
 
       const donationCode = await Counter.next('DO', session);
@@ -55,13 +62,16 @@ async function create(req, input, idempotencyKey) {
             schedule: schedule ? schedule._id : null,
             collectionDate: input.collectionDate,
             collectionTime: input.collectionTime,
-            collectionOutpost: input.outpost || (schedule && schedule.outpost) || undefined,
+            // A scheduled collection keeps its schedule's outpost (or none, e.g. a hospital
+            // pickup); the client cannot substitute another. Unscheduled ones use the form value.
+            collectionOutpost: (schedule ? schedule.outpost : input.outpost) || undefined,
             bags: input.bags.map((b, i) => ({
               bagCode: `${donationCode}-${String(i + 1).padStart(2, '0')}`,
               volumeMl: b.volumeMl,
               collectionDate: b.collectionDate || input.collectionDate,
               donor: donor._id,
-              childId: b.childId || null,
+              // The schedule's chosen child wins over the single-child rule.
+              childId: b.childId || (schedule && schedule.child) || onlyChildId,
               label: b.label,
               initialStorageStatus: 'PendingScreening',
             })),
@@ -132,17 +142,28 @@ async function list(req, query, pagination) {
       { collectionDate: -1 }
     ),
     select: '-bags.label',
-    populate: { path: 'donor', select: 'donorCode firstName lastName' },
+    populate: { path: 'donor', select: 'donorCode firstName lastName donorType' },
   });
 }
 
 async function get(id) {
   const d = await Donation.findById(id)
-    .populate('donor', 'donorCode firstName lastName contactNumber children eligibilityStatus')
+    .populate('donor', 'donorCode firstName lastName contactNumber children eligibilityStatus donorType')
     .populate('collectionDetails.recordedBy collectionDetails.pickupPersonnel statusHistory.by', 'fullName')
     .populate('collectionDetails.signedWaiver', 'originalFilename mimeType');
   if (!d) throw ApiError.notFound('Donation not found');
-  return d;
+  // Traceability: where each bag is now, and which batches used them.
+  const [bagInventory, batches] = await Promise.all([
+    Inventory.find({ donation: d._id, unitType: 'Bag' })
+      .select('inventoryCode bagCode status facility storageUnit storageDate currentVolumeMl batch')
+      .populate('batch', 'batchNumber status'),
+    MilkBatch.find({ donations: d._id }).select('batchNumber status approvalStatus createdAt bottleCount totalVolumeMl notes').sort({ createdAt: 1 }),
+  ]);
+  return {
+    ...d.toJSON(),
+    bagInventory: bagInventory.map((i) => i.toJSON()),
+    batches: batches.map((b) => ({ ...b.toJSON(), autoCreated: /^Created automatically/.test(b.notes || '') })),
+  };
 }
 
 /** Donor view: quantities and statuses only, never editable. */
@@ -158,23 +179,65 @@ async function mine(user) {
     .populate('schedule', 'scheduleCode collectionMethod outpost pickupAt estimatedBags estimatedVolumeMl');
 }
 
+// Raw milk expires 14 days after the earliest expression date of its bags.
+const RAW_SHELF_LIFE_DAYS = 14;
+
+/** Why a unit cannot take collected milk, or null when it can. */
+function receivingUnitError(unit) {
+  if (!unit) return 'Storage unit not found';
+  if (!unit.active) return `${unit.code} is inactive. Choose an active storage unit.`;
+  if (unit.storageType !== 'Unpasteurized') return `${unit.code} is a Pasteurized unit. Collected milk goes into an Unpasteurized unit.`;
+  if (unit.capacityMl == null) return `${unit.code} has no maximum capacity set. An admin must set it before milk can be received.`;
+  return null;
+}
+
 /**
- * Receives a recorded collection at the milk bank: one Inventory record per bag,
- * placed in the chosen unit with status PendingScreening (Quarantine if the
- * donation's screening already failed).
+ * Receives a collected donation (collectionStatus Recorded) into an active
+ * Unpasteurized unit: one Inventory record per bag of this donation only, placed
+ * in the chosen unit with status PendingScreening (Quarantine if the donation's
+ * screening already failed). The whole donation is stored together, so the unit
+ * must have room for all of it. Everything happens in one transaction: if any
+ * step fails, nothing is created and the donation stays Recorded.
  */
 async function receive(req, id, { storageUnitId, remarks }) {
-  const unit = await StorageUnit.findById(storageUnitId);
-  if (!unit || !unit.active) throw ApiError.badRequest('Choose an active storage unit');
-  assertInScope(req.user, 'facility', unit.facility);
+  const precheck = await StorageUnit.findById(storageUnitId);
+  const unitError = receivingUnitError(precheck);
+  if (unitError) throw ApiError.badRequest(unitError);
+  assertInScope(req.user, 'facility', precheck.facility);
 
   return withTransaction(async (session) => {
+    // Claiming the unit first makes concurrent receipts into it conflict, so the
+    // capacity check below always sees the other receipt's bags.
+    const unit = await StorageUnit.findOneAndUpdate(
+      { _id: storageUnitId },
+      { $set: { lastReceivedAt: new Date() } },
+      { returnDocument: 'after', session }
+    );
+    const err = receivingUnitError(unit);
+    if (err) throw ApiError.badRequest(err);
+
+    // Atomic status change: a repeated or concurrent request finds no Recorded donation.
     const donation = await Donation.findOneAndUpdate(
       { _id: id, collectionStatus: 'Recorded' },
       { $set: { collectionStatus: 'Received' }, $push: { statusHistory: { from: 'Recorded', to: 'Received', by: req.user._id, note: remarks } } },
       { returnDocument: 'after', session }
     );
-    if (!donation) throw ApiError.conflict('Donation not found or already received');
+    if (!donation) throw ApiError.conflict('Donation not found, not in Collected status, or already stored');
+    if (!donation.bags.length) throw ApiError.conflict('This donation has no recorded bags');
+    if (await Inventory.exists({ donation: donation._id, unitType: 'Bag' }).session(session)) {
+      throw ApiError.conflict('This donation already has inventory records');
+    }
+
+    // Only this donation's own bags: never every bag of the donor.
+    const totalMl = donation.bags.reduce((sum, b) => sum + (b.volumeMl || 0), 0);
+    const occupied = (await storageUnits.occupiedByCode([unit.code], session))[unit.code] || 0;
+    const remaining = unit.capacityMl - occupied;
+    if (totalMl > remaining) {
+      throw ApiError.conflict(`${unit.code} has ${Math.max(remaining, 0)} mL free; this donation needs ${totalMl} mL. Choose another unit.`);
+    }
+
+    const earliest = new Date(Math.min(...donation.bags.map((b) => new Date(b.collectionDate).getTime())));
+    const expirationDate = new Date(earliest.getTime() + RAW_SHELF_LIFE_DAYS * 86400000);
 
     const status = donation.screeningStatus === 'Failed' ? 'Quarantine' : 'PendingScreening';
     const now = new Date();
@@ -189,6 +252,7 @@ async function receive(req, id, { storageUnitId, remarks }) {
         facility: unit.facility,
         storageUnit: unit.code,
         storageDate: now,
+        expirationDate,
         status,
         movements: [
           {
@@ -206,18 +270,28 @@ async function receive(req, id, { storageUnitId, remarks }) {
       })),
       { session, ordered: true }
     );
-    await audit.log({ req, action: 'donation.received', entityType: 'Donation', entityId: donation._id, details: { storageUnit: unit.code, bags: donation.bagCount }, session });
-    return donation;
-  }).then(async (donation) => {
+    // Screening already cleared before the milk arrived: batch it now.
+    let autoBatch = null;
+    if (donation.screeningStatus === 'Cleared') {
+      const { batches, skipped } = await batchService.autoBatchDonation(req, donation, session);
+      if (batches.length) {
+        donation.batches.push(...batches.map((b) => b._id));
+        await donation.save({ session });
+      }
+      autoBatch = { batches: batches.map((b) => ({ _id: b._id, batchNumber: b.batchNumber })), skipped };
+    }
+    await audit.log({ req, action: 'donation.received', entityType: 'Donation', entityId: donation._id, details: { storageUnit: unit.code, bags: donation.bagCount, autoBatch }, session });
+    return { donation, autoBatch };
+  }).then(async ({ donation, autoBatch }) => {
     await notifyDonor(donation.donor, 'donation.received', 'Donation received', `Donation ${donation.donationCode} was received at the milk bank and is awaiting screening.`, donation._id, `donation:${donation._id}:received`);
-    return donation;
+    return { ...donation.toJSON(), autoBatch };
   });
 }
 
 /**
  * Records the screening outcome decided by authorized staff. Failed screening
- * moves stored bags to Quarantine. Clearance does not move milk: a storage
- * transfer to the awaiting-pasteurization freezer is a separate, confirmed step.
+ * moves stored bags to Quarantine. Clearance moves stored bags to
+ * AwaitingPasteurization and puts them into Draft batches (batchService.autoBatchDonation).
  */
 async function setScreening(req, id, { screeningStatus, notes }) {
   return withTransaction(async (session) => {
@@ -239,11 +313,20 @@ async function setScreening(req, id, { screeningStatus, notes }) {
         await item.save({ session });
       }
     }
-    await audit.log({ req, action: 'donation.screening_decided', entityType: 'Donation', entityId: donation._id, details: { from, to: screeningStatus }, session });
-    return donation;
-  }).then(async (donation) => {
+    let autoBatch = null;
+    if (screeningStatus === 'Cleared') {
+      const { batches, skipped } = await batchService.autoBatchDonation(req, donation, session);
+      if (batches.length) {
+        donation.batches.push(...batches.map((b) => b._id));
+        await donation.save({ session });
+      }
+      autoBatch = { batches: batches.map((b) => ({ _id: b._id, batchNumber: b.batchNumber })), skipped };
+    }
+    await audit.log({ req, action: 'donation.screening_decided', entityType: 'Donation', entityId: donation._id, details: { from, to: screeningStatus, autoBatch }, session });
+    return { donation, autoBatch };
+  }).then(async ({ donation, autoBatch }) => {
     await notifyDonor(donation.donor, 'donation.screening', 'Donation update', `The screening status of donation ${donation.donationCode} was updated.`, donation._id, `donation:${donation._id}:screening:${screeningStatus}`);
-    return donation;
+    return { ...donation.toJSON(), autoBatch };
   });
 }
 

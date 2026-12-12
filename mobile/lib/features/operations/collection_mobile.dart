@@ -1,4 +1,6 @@
-﻿import 'package:flutter/material.dart';
+﻿import 'dart:async';
+
+import 'package:flutter/material.dart';
 import 'package:milklink_shared/milklink_shared.dart';
 import 'package:milklink_mobile/ui_kit/ui_kit.dart';
 
@@ -44,8 +46,7 @@ Future<List<String>> outpostNames(ApiClient api) async {
 }
 
 class OutpostField extends StatefulWidget {
-  const OutpostField({super.key, required this.api, required this.controller});
-  final ApiClient api;
+  const OutpostField({super.key, required this.api, required this.controller});  final ApiClient api;
   final TextEditingController controller;
 
   @override
@@ -75,7 +76,7 @@ class _OutpostFieldState extends State<OutpostField> {
       isExpanded: true,
       decoration: const InputDecoration(labelText: 'Outpost (optional)'),
       items: [
-        const DropdownMenuItem<String?>(value: null, child: Text('â€”')),
+        const DropdownMenuItem<String?>(value: null, child: Text('—')),
         for (final n in names) DropdownMenuItem<String?>(value: n, child: Text(n)),
       ],
       onChanged: (v) => widget.controller.text = v ?? '',
@@ -111,16 +112,11 @@ class _SchedulesMobileState extends State<SchedulesMobile> {
   }
 
   Future<void> _assign(Map<String, dynamic> s) async {
-    try {
-      final people = asMaps((await _api.get('/schedules/personnel')).data);
-      if (!mounted) return;
-      final chosen = await showActionSheet<String>(context, title: 'Assign pickup personnel', actions: [
-        for (final p in people) SheetAction('${p['_id']}', '${p['fullName']}', Icons.person_outline, hint: '${p['role']}'),
-      ]);
-      if (chosen != null && mounted) await _run(() => _api.post('/schedules/${s['_id']}/assign', body: {'personnelId': chosen}), 'Personnel assigned.');
-    } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorText(e))));
-    }
+    final body = await showOpsSheet<Map<String, dynamic>>(context, _AssignPersonnelSheet(api: _api, schedule: s));
+    if (body == null || !mounted) return;
+    final manual = body.containsKey('manual');
+    await _run(() => _api.post('/schedules/${s['_id']}/assign', body: body),
+        manual ? 'Personnel assigned. They have no account, so contact them directly.' : 'Personnel assigned and notified.');
   }
 
   Future<void> _actions(Map<String, dynamic> s) async {
@@ -130,7 +126,10 @@ class _SchedulesMobileState extends State<SchedulesMobile> {
       if (status == 'Requested') const SheetAction('confirm', 'Confirm schedule', Icons.check),
       if (status == 'Requested') const SheetAction('reject', 'Reject request', Icons.block, destructive: true),
       if (open) const SheetAction('collect', 'Record collection', Icons.add_task),
-      if (open && status != 'Requested') const SheetAction('assign', 'Assign personnel', Icons.person_add_alt),
+      if (open && status != 'Requested')
+        PickupPersonnel.of(s) == null
+            ? const SheetAction('assign', 'Assign personnel', Icons.person_add_alt)
+            : const SheetAction('assign', 'Change personnel', Icons.manage_accounts_outlined),
       if (open) const SheetAction('reschedule', 'Reschedule', Icons.event_repeat),
       if (status == 'Collected') const SheetAction('complete', 'Mark completed', Icons.task_alt),
       if (open) const SheetAction('missed', 'Mark missed', Icons.event_busy, destructive: true),
@@ -185,7 +184,7 @@ class _SchedulesMobileState extends State<SchedulesMobile> {
         sorts: const [MobileSort('pickupAt', 'Soonest first', ascending: true), MobileSort('pickupAt', 'Latest first')],
         itemBuilder: (context, s) {
           final actionable = openScheduleStatuses.contains(s['status']) || s['status'] == 'Collected';
-          final who = mapOf(s['assignedPersonnel'])['fullName'];
+          final who = PickupPersonnel.of(s);
           return RecordCard(
             title: '${s['donorName']}',
             subtitle: '${s['scheduleCode']} · ${collectionMethodOf(s) == 'DropOff' ? 'Drop-off' : 'Pickup'} · ${when(s['pickupAt'])}',
@@ -194,13 +193,164 @@ class _SchedulesMobileState extends State<SchedulesMobile> {
               (Icons.place_outlined, '${s['pickupAddress'] ?? ''}'),
               (Icons.phone_outlined, '${s['contactNumber'] ?? ''}'),
               if (s['outpost'] != null) (Icons.storefront_outlined, '${s['outpost']}'),
-              (Icons.person_outline, who == null ? 'Not assigned' : 'Assigned: $who'),
+              if (who == null)
+                (Icons.person_outline, 'Not assigned')
+              else
+                (who.hasAccount ? Icons.verified_user_outlined : Icons.person_outline, 'Assigned: ${who.detail}'),
             ],
             onActions: actionable ? () => _actions(s) : null,
           );
         },
       ),
     );
+  }
+}
+
+/// Assigns pickup personnel: search an existing staff account, or enter a
+/// collector who has no MilkLink account. Pops the request body for
+/// POST /schedules/:id/assign, or null when dismissed.
+class _AssignPersonnelSheet extends StatefulWidget {
+  const _AssignPersonnelSheet({required this.api, required this.schedule});
+  final ApiClient api;
+  final Map<String, dynamic> schedule;
+
+  @override
+  State<_AssignPersonnelSheet> createState() => _AssignPersonnelSheetState();
+}
+
+class _AssignPersonnelSheetState extends State<_AssignPersonnelSheet> {
+  late final PickupPersonnel? _current = PickupPersonnel.of(widget.schedule);
+  late bool _manual = _current?.hasAccount == false;
+  final _form = GlobalKey<FormState>();
+  final _q = TextEditingController();
+  late final _name = TextEditingController(text: _manual ? _current?.name : '');
+  late final _contact = TextEditingController(text: _manual ? _current?.contactNumber : '');
+  Timer? _debounce;
+  List<Map<String, dynamic>> _results = [];
+  Map<String, dynamic>? _picked;
+  bool _loading = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _search();
+  }
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    for (final c in [_q, _name, _contact]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  void _onQuery(String _) {
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 300), _search);
+  }
+
+  Future<void> _search() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final q = _q.text.trim();
+      final r = await widget.api.get('/schedules/personnel', query: {if (q.isNotEmpty) 'q': q});
+      if (mounted) setState(() => _results = asMaps(r.data));
+    } catch (e) {
+      if (mounted) setState(() => _error = errorText(e));
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  bool get _canSave => _manual ? _name.text.trim().length >= 2 : _picked != null;
+
+  void _save() {
+    if (_manual) {
+      if (!_form.currentState!.validate()) return;
+      Navigator.pop(context, assignManualBody(_name.text, _contact.text));
+    } else {
+      Navigator.pop(context, assignAccountBody('${_picked!['_id']}'));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final current = _current;
+    final currentId = '${mapOf(widget.schedule['assignedPersonnel'])['_id']}';
+    return opsSheet(context, '${current == null ? 'Assign' : 'Change'} pickup personnel', [
+      if (current != null) ...[
+        Text('Currently assigned: ${current.detail}', style: Theme.of(context).textTheme.bodySmall),
+        const SizedBox(height: 12),
+      ],
+      SegmentedButton<bool>(
+        segments: const [
+          ButtonSegment(value: false, label: Text('Existing account'), icon: Icon(Icons.manage_search)),
+          ButtonSegment(value: true, label: Text('No account'), icon: Icon(Icons.edit_note)),
+        ],
+        selected: {_manual},
+        onSelectionChanged: (v) => setState(() => _manual = v.first),
+      ),
+      const SizedBox(height: 12),
+      if (_manual)
+        Form(
+          key: _form,
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            const InfoBanner('Enter personnel without an account, such as hospital collection staff. '
+                'No account is created and no app notification is sent. Contact them directly.'),
+            const SizedBox(height: 8),
+            TextFormField(
+              controller: _name,
+              maxLength: 150,
+              decoration: const InputDecoration(labelText: 'Full name *'),
+              validator: manualPersonnelNameError,
+              onChanged: (_) => setState(() {}),
+            ),
+            TextFormField(
+              controller: _contact,
+              maxLength: 20,
+              keyboardType: TextInputType.phone,
+              decoration: const InputDecoration(labelText: 'Contact number (optional)'),
+              validator: manualPersonnelContactError,
+            ),
+          ]),
+        )
+      else ...[
+        TextField(
+          controller: _q,
+          decoration: const InputDecoration(labelText: 'Search name, username, email or contact', prefixIcon: Icon(Icons.search)),
+          onChanged: _onQuery,
+          onSubmitted: (_) => _search(),
+        ),
+        SizedBox(height: 4, child: _loading ? const LinearProgressIndicator() : null),
+        if (_error != null) ErrorBanner(_error!),
+        if (_results.isEmpty && !_loading)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 16),
+            child: Text('No active staff with collection permission match. Choose "No account" to enter the personnel manually.'),
+          ),
+        for (final p in _results)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            selected: _picked?['_id'] == p['_id'],
+            leading: Icon(_picked?['_id'] == p['_id'] ? Icons.radio_button_checked : Icons.radio_button_unchecked),
+            title: Text('${p['fullName']}${'${p['_id']}' == currentId ? ' (current)' : ''}'),
+            subtitle: Text([
+              if (p['username'] != null) '@${p['username']}',
+              '${p['role']}',
+              if (p['contactNumber'] != null) '${p['contactNumber']}',
+            ].join(' · ')),
+            onTap: () => setState(() => _picked = p),
+          ),
+        const InfoBanner('The selected staff member is notified in MilkLink.'),
+      ],
+      const SizedBox(height: 12),
+      FilledButton(style: wideButton, onPressed: _canSave ? _save : null, child: Text(current == null ? 'Assign' : 'Save assignment')),
+    ]);
   }
 }
 
@@ -301,11 +451,66 @@ class _CollectionFormMobileState extends State<CollectionFormMobile> {
   bool _saving = false;
   String? _error;
 
+  // Linked schedule and the donor's declaration (estimates only, never saved as collected).
+  Map<String, dynamic>? _schedule;
+  List<Map<String, dynamic>> _declared = const [];
+  bool _measured = false;
+
   @override
   void initState() {
     super.initState();
     if (widget.donorId != null) _loadDonor(widget.donorId!);
+    if (widget.scheduleId != null) _loadSchedule(widget.scheduleId!);
   }
+
+  /// Prefills bags, outpost and location from the linked schedule. Each bag starts
+  /// with the donor's estimate; staff replace it with the measured volume.
+  Future<void> _loadSchedule(String id) async {
+    try {
+      final s = mapOf((await widget.auth.api.get('/schedules/$id')).data);
+      if (!mounted) return;
+      final declared = asMaps(s['estimatedBags']);
+      setState(() {
+        _schedule = s;
+        _declared = declared;
+        if (_location.text.isEmpty && s['pickupAddress'] != null) _location.text = '${s['pickupAddress']}'.characters.take(200).toString();
+        if (declared.isNotEmpty) {
+          for (final b in _bags) {
+            b.dispose();
+          }
+          _bags
+            ..clear()
+            ..addAll(declared.map((d) => BagEntry()
+              ..volume.text = '${d['volumeMl'] ?? ''}'
+              ..label.text = '${d['label'] ?? ''}'));
+        }
+      });
+    } catch (e) {
+      if (mounted) setState(() => _error = 'Could not load the linked schedule: ${errorText(e)}');
+    }
+  }
+
+  /// Read-only outpost of the linked schedule, from its Outpost record.
+  Widget _linkedOutpost(Map<String, dynamic> o) {
+    final days = ((o['operatingDays'] as List?) ?? const []).join(', ');
+    final details = [
+      [o['address'], o['barangay'] == null ? null : 'Brgy. ${o['barangay']}'].where((x) => x != null && '$x'.isNotEmpty).join(', '),
+      [days, o['operatingHours']].where((x) => x != null && '$x'.isNotEmpty).join(' '),
+      o['contactNumber'],
+    ].where((x) => x != null && '$x'.isNotEmpty).join(' · ');
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: InputDecorator(
+        decoration: const InputDecoration(labelText: 'Outpost (from the collection request)', prefixIcon: Icon(Icons.storefront_outlined)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+          Text('${o['name']}${o['active'] == false ? ' (inactive)' : ''}', style: Theme.of(context).textTheme.titleSmall),
+          if (details.isNotEmpty) Text(details, style: Theme.of(context).textTheme.bodySmall),
+        ]),
+      ),
+    );
+  }
+
+  num get _declaredTotal => _declared.fold<num>(0, (s, d) => s + (num.tryParse('${d['volumeMl']}') ?? 0));
 
   Future<void> _loadDonor(String id) async {
     try {
@@ -347,7 +552,7 @@ class _CollectionFormMobileState extends State<CollectionFormMobile> {
       if (widget.scheduleId != null) 'scheduleId': widget.scheduleId,
       'collectionDate': _collectedAt.toUtc().toIso8601String(),
       'collectionTime': '${two(_collectedAt.hour)}:${two(_collectedAt.minute)}',
-      if (_outpost.text.trim().isNotEmpty) 'outpost': _outpost.text.trim(),
+      // No outpost is sent: the server takes it from the linked schedule, if any.
       if (_location.text.trim().isNotEmpty) 'location': _location.text.trim(),
       'bloodSampleStatus': _blood,
       if (_notes.text.trim().isNotEmpty) 'notes': _notes.text.trim(),
@@ -386,7 +591,6 @@ class _CollectionFormMobileState extends State<CollectionFormMobile> {
 
   @override
   Widget build(BuildContext context) {
-    final children = asMaps(_donor?['children']);
     return StepForm(
       submitLabel: 'Save collection',
       submitting: _saving,
@@ -398,6 +602,9 @@ class _CollectionFormMobileState extends State<CollectionFormMobile> {
           subtitle: widget.scheduleId != null ? 'Saving marks the linked pickup as Collected.' : null,
           check: () => _donor == null ? 'Choose the donor.' : null,
           builder: (_) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            if (_schedule != null)
+              InfoBanner('Linked to ${_schedule!['scheduleCode']} (${collectionMethodOf(_schedule!) == 'DropOff' ? 'drop-off' : 'pickup'}). '
+                  '${_declared.isEmpty ? 'No bags were declared.' : 'Declared: ${_declared.length} bag(s), ${formatMl(_declaredTotal)}.'}'),
             if (widget.donorId == null)
               DonorPicker(api: widget.auth.api, selected: _donor, onSelected: (d) => setState(() => _donor = d))
             else if (_donor != null)
@@ -418,7 +625,10 @@ class _CollectionFormMobileState extends State<CollectionFormMobile> {
               label: Text('Collected: ${formatDateTime(_collectedAt)}'),
             ),
             const SizedBox(height: 12),
-            OutpostField(api: widget.auth.api, controller: _outpost),
+            // Shown only for the linked schedule's own Outpost record, read-only. Hidden for
+            // unscheduled collections and schedules without an outpost (e.g. hospital pickup).
+            if (_schedule?['outpostDetails'] is Map)
+              _linkedOutpost(mapOf(_schedule!['outpostDetails'])),
             DropdownButtonFormField<String>(
               initialValue: _blood,
               decoration: const InputDecoration(labelText: 'Blood sample status'),
@@ -431,15 +641,33 @@ class _CollectionFormMobileState extends State<CollectionFormMobile> {
         ),
         FormStep(
           title: 'Milk bags',
-          subtitle: 'Measure and enter each bag separately. Bag codes are generated on save.',
-          check: () => _bags.isEmpty ? 'Add at least one bag.' : null,
+          subtitle: _declared.isEmpty
+              ? 'Measure and enter each bag separately. Bag codes are generated on save.'
+              : 'Bags start with the donor\'s estimates. Replace each with the measured volume.',
+          check: () {
+            if (_bags.isEmpty) return 'Add at least one bag.';
+            if (_declared.isNotEmpty && !_measured) return 'Confirm that each bag was measured on receipt.';
+            return null;
+          },
           builder: (_) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            for (var i = 0; i < _bags.length; i++) _bagCard(i, _bags[i], children),
+            if (_declared.isNotEmpty && _declared.length != _bags.length)
+              InfoBanner('Received ${_bags.length} bag(s); the donor declared ${_declared.length}. The received bags are saved as the official count.',
+                  icon: Icons.warning_amber_outlined),
+            for (var i = 0; i < _bags.length; i++) _bagCard(i, _bags[i]),
+            if (_declared.isNotEmpty)
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                controlAffinity: ListTileControlAffinity.leading,
+                value: _measured,
+                onChanged: (v) => setState(() => _measured = v ?? false),
+                title: const Text('I measured each bag on receipt'),
+                subtitle: Text('Declared ${_declared.length} · ${formatMl(_declaredTotal)}\nReceived ${_bags.length} · ${formatMl(_total)}'),
+              ),
             OutlinedButton.icon(
               style: wideOutlined,
               onPressed: _bags.length >= 100 ? null : () => setState(() => _bags.add(BagEntry())),
               icon: const Icon(Icons.add),
-              label: Text('Add bag (${_bags.length} Â· ${formatMl(_total)})'),
+              label: Text('Add bag (${_bags.length} · ${formatMl(_total)})'),
             ),
           ]),
         ),
@@ -447,11 +675,11 @@ class _CollectionFormMobileState extends State<CollectionFormMobile> {
           title: 'Review and save',
           builder: (_) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             FactList([
-              ('Donor', _donor == null ? null : '${_donor!['fullName']} Â· ${_donor!['donorCode']}'),
+              ('Donor', _donor == null ? null : '${_donor!['fullName']} · ${_donor!['donorCode']}'),
               ('Collected', formatDateTime(_collectedAt)),
-              ('Outpost', _outpost.text.trim()),
+              ('Outpost', mapOf(_schedule?['outpostDetails'])['name']?.toString()),
               ('Blood sample', bloodSampleStatuses[_blood]),
-              ('Bags', '${_bags.length} Â· total ${formatMl(_total)}'),
+              ('Bags', '${_bags.length} · total ${formatMl(_total)}'),
             ]),
             TextFormField(controller: _notes, maxLength: 2000, maxLines: 3, decoration: const InputDecoration(labelText: 'Notes (optional)')),
           ]),
@@ -460,7 +688,8 @@ class _CollectionFormMobileState extends State<CollectionFormMobile> {
     );
   }
 
-  Widget _bagCard(int i, BagEntry bag, List<Map<String, dynamic>> children) {
+  Widget _bagCard(int i, BagEntry bag) {
+    final declared = i < _declared.length ? _declared[i] : null;
     return Card(
       key: ObjectKey(bag),
       margin: const EdgeInsets.only(bottom: 12),
@@ -468,27 +697,26 @@ class _CollectionFormMobileState extends State<CollectionFormMobile> {
         padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Row(children: [
-            Expanded(child: Text('Bag ${i + 1}', style: Theme.of(context).textTheme.titleSmall)),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('Bag ${i + 1}', style: Theme.of(context).textTheme.titleSmall),
+                // Read-only: taken from the donor's registered children, never picked by staff.
+                Text('Child: ${collectionChildName(_donor, schedule: _schedule)}', style: Theme.of(context).textTheme.bodySmall),
+              ]),
+            ),
             if (_bags.length > 1)
               IconButton(tooltip: 'Remove bag ${i + 1}', icon: const Icon(Icons.delete_outline), onPressed: () => setState(() => _bags.removeAt(i).dispose())),
           ]),
           TextFormField(
             controller: bag.volume,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: const InputDecoration(labelText: 'Volume (mL) *'),
+            decoration: InputDecoration(
+              labelText: 'Measured volume (mL) *',
+              helperText: declared == null ? (_declared.isEmpty ? null : 'Not declared') : 'Declared ${formatMl(declared['volumeMl'] ?? 0)}',
+            ),
             validator: bagVolumeError,
             onChanged: (_) => setState(() {}),
           ),
-          if (children.isNotEmpty)
-            DropdownButtonFormField<String?>(
-              initialValue: bag.childId,
-              decoration: const InputDecoration(labelText: 'Child (optional)'),
-              items: [
-                const DropdownMenuItem(value: null, child: Text('â€”')),
-                ...children.map((c) => DropdownMenuItem(value: '${c['_id']}', child: Text('${c['name']}'))),
-              ],
-              onChanged: (v) => bag.childId = v,
-            ),
           TextFormField(controller: bag.label, maxLength: 200, decoration: const InputDecoration(labelText: 'Label (optional)', counterText: '')),
         ]),
       ),
@@ -540,8 +768,8 @@ class _DonationsMobileState extends State<DonationsMobile> {
             subtitle: '${d['firstName'] ?? ''} ${d['lastName'] ?? ''}'.trim(),
             status: '${r['collectionStatus']}',
             lines: [
-              (Icons.event, '${day(r['collectionDate'])}${r['collectionOutpost'] == null ? '' : ' Â· ${r['collectionOutpost']}'}'),
-              (Icons.water_drop_outlined, '${r['bagCount'] ?? 0} bags Â· ${ml(r['totalVolumeMl'])}'),
+              (Icons.event, '${day(r['collectionDate'])}${r['collectionOutpost'] == null ? '' : ' · ${r['collectionOutpost']}'}'),
+              (Icons.water_drop_outlined, '${r['bagCount'] ?? 0} bags · ${ml(r['totalVolumeMl'])}'),
               (Icons.fact_check_outlined, 'Screening: ${statusLabel('${r['screeningStatus']}')}'),
             ],
             onTap: () => milkLinkGo(context, '/app/donations/${r['_id']}'),
@@ -580,15 +808,15 @@ class _DonationDetailMobileState extends State<DonationDetailMobile> {
       builder: (context, d, reload) {
         final donor = mapOf(d['donor']);
         final details = mapOf(d['collectionDetails']);
-        final childNames = {for (final c in asMaps(donor['children'])) '${c['_id']}': '${c['name']}'};
+        final inventory = {for (final i in asMaps(d['bagInventory'])) '${i['bagCode']}': i};
         return [
           if (_busy) const LinearProgressIndicator(),
           StatusCard(
             title: '${d['donationCode']}',
             status: '${d['collectionStatus']}',
             icon: Icons.inventory_2_outlined,
-            message: '${donor['firstName'] ?? ''} ${donor['lastName'] ?? ''} Â· ${donor['donorCode'] ?? ''}\n'
-                '${d['bagCount']} bags Â· ${ml(d['totalVolumeMl'])} Â· screening ${statusLabel('${d['screeningStatus']}').toLowerCase()}',
+            message: '${donor['firstName'] ?? ''} ${donor['lastName'] ?? ''} · ${donor['donorCode'] ?? ''}\n'
+                '${d['bagCount']} bags · ${ml(d['totalVolumeMl'])} · screening ${statusLabel('${d['screeningStatus']}').toLowerCase()}',
           ),
           if (d['collectionStatus'] == 'Recorded' && user.can(['storage.manage']))
             Inset(FilledButton.icon(
@@ -596,8 +824,32 @@ class _DonationDetailMobileState extends State<DonationDetailMobile> {
               onPressed: _busy
                   ? null
                   : () async {
-                      final body = await showOpsSheet<Map<String, dynamic>>(context, _ReceiveSheet(api: _api));
-                      if (body != null) await _run(() => _api.post('$_base/receive', body: body), 'Bags received into storage.', reload);
+                      final body = await showOpsSheet<Map<String, dynamic>>(
+                          context, _ReceiveSheet(api: _api, bags: asMaps(d['bags']), cleared: d['screeningStatus'] == 'Cleared'));
+                      if (body == null) return;
+                      setState(() => _busy = true);
+                      try {
+                        final auto = mapOf(mapOf((await _api.post('$_base/receive', body: body)).data)['autoBatch']);
+                        final made = asMaps(auto['batches']);
+                        if (mounted) {
+                          ScaffoldMessenger.of(this.context).showSnackBar(SnackBar(
+                            content: Text(made.isEmpty
+                                ? 'Bags received into storage.'
+                                : 'Bags received. Draft batch ${made.map((b) => b['batchNumber']).join(', ')} created.'),
+                            action: made.isEmpty
+                                ? null
+                                : SnackBarAction(
+                                    label: 'Open batch',
+                                    onPressed: () => milkLinkGo(this.context, '${Modules.batches.path}/${made.first['_id'] ?? made.first['id']}'),
+                                  ),
+                          ));
+                        }
+                        await reload();
+                      } catch (e) {
+                        if (mounted) showSnack(this.context, errorText(e));
+                      } finally {
+                        if (mounted) setState(() => _busy = false);
+                      }
                     },
               icon: const Icon(Icons.kitchen),
               label: const Text('Receive into storage'),
@@ -609,7 +861,30 @@ class _DonationDetailMobileState extends State<DonationDetailMobile> {
                   ? null
                   : () async {
                       final body = await showOpsSheet<Map<String, dynamic>>(context, const _ScreeningSheet());
-                      if (body != null) await _run(() => _api.patch('$_base/screening', body: body), 'Screening status saved.', reload);
+                      if (body == null) return;
+                      setState(() => _busy = true);
+                      try {
+                        final auto = mapOf(mapOf((await _api.patch('$_base/screening', body: body)).data)['autoBatch']);
+                        final made = asMaps(auto['batches']);
+                        if (mounted) {
+                          ScaffoldMessenger.of(this.context).showSnackBar(SnackBar(
+                            content: Text(made.isEmpty
+                                ? 'Screening status saved.'
+                                : 'Screening cleared. Draft batch ${made.map((b) => b['batchNumber']).join(', ')} created.'),
+                            action: made.isEmpty
+                                ? null
+                                : SnackBarAction(
+                                    label: 'Open batch',
+                                    onPressed: () => milkLinkGo(this.context, '${Modules.batches.path}/${made.first['_id'] ?? made.first['id']}'),
+                                  ),
+                          ));
+                        }
+                        await reload();
+                      } catch (e) {
+                        if (mounted) showSnack(this.context, errorText(e));
+                      } finally {
+                        if (mounted) setState(() => _busy = false);
+                      }
                     },
               icon: const Icon(Icons.verified_outlined),
               label: const Text('Record screening'),
@@ -639,19 +914,48 @@ class _DonationDetailMobileState extends State<DonationDetailMobile> {
             ]),
           ),
           SectionCard(
-            title: 'Bags (${d['bagCount']}) Â· ${ml(d['totalVolumeMl'])}',
+            title: 'Bags (${d['bagCount']}) · ${ml(d['totalVolumeMl'])}',
             child: Column(children: [
               for (final b in asMaps(d['bags']))
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.water_drop_outlined),
-                  title: SelectableText('${b['bagCode']}'),
-                  subtitle: Text([day(b['collectionDate']), if (childNames['${b['childId']}'] != null) childNames['${b['childId']}']!, if (b['label'] != null) '${b['label']}']
-                      .join(' Â· ')),
-                  trailing: Text(ml(b['volumeMl'])),
-                ),
+                () {
+                  final inv = inventory['${b['bagCode']}'];
+                  final batch = inv == null ? const <String, dynamic>{} : mapOf(inv['batch']);
+                  final location = inv == null ? null : [inv['facility'], inv['storageUnit']].whereType<Object>().join(' · ');
+                  return ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.water_drop_outlined),
+                    title: SelectableText('${b['bagCode']} · ${ml(b['volumeMl'])}'),
+                    subtitle: Text([
+                      day(b['collectionDate']),
+                      'Child: ${bagChildName(donor, b['childId'])}',
+                      if (b['label'] != null) '${b['label']}',
+                      inv == null ? 'Not received' : 'Location: ${location!.isEmpty ? '—' : location}',
+                      if (batch['batchNumber'] != null) 'Batch ${batch['batchNumber']}',
+                    ].join('\n')),
+                    isThreeLine: true,
+                    trailing: inv == null ? null : StatusBadge(storageStatusLabels['${inv['status']}'] ?? '${inv['status']}'),
+                    onTap: batch['batchNumber'] == null ? null : () => milkLinkGo(context, '${Modules.batches.path}/${batch['_id'] ?? batch['id']}'),
+                  );
+                }(),
             ]),
           ),
+          if (asMaps(d['batches']).isNotEmpty)
+            SectionCard(
+              title: 'Milk batches',
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                if (asMaps(d['batches']).any((bt) => bt['autoCreated'] == true && bt['status'] == 'Draft'))
+                  const InfoBanner('Draft batches were created automatically when screening was cleared. Open one to review it, then start processing.'),
+                for (final bt in asMaps(d['batches']))
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(bt['autoCreated'] == true ? Icons.auto_awesome_outlined : Icons.science_outlined),
+                    title: Text('${bt['batchNumber']}${bt['autoCreated'] == true ? ' · created automatically' : ''}'),
+                    subtitle: Text('${bt['bottleCount'] ?? 0} bottle(s) · ${ml(bt['totalVolumeMl'])}'),
+                    trailing: StatusBadge('${bt['status']}'),
+                    onTap: () => milkLinkGo(context, '${Modules.batches.path}/${bt['_id'] ?? bt['id']}'),
+                  ),
+              ]),
+            ),
           SectionCard(
             title: 'History',
             child: ProgressTimeline([
@@ -660,7 +964,7 @@ class _DonationDetailMobileState extends State<DonationDetailMobile> {
                   '${h['from'] != null ? '${statusLabel('${h['from']}')} to ' : ''}${statusLabel('${h['to']}')}',
                   done: true,
                   at: parseDate(h['at']),
-                  note: [if (h['by'] is Map) '${h['by']['fullName']}', if (h['note'] != null) '${h['note']}'].join(' Â· '),
+                  note: [if (h['by'] is Map) '${h['by']['fullName']}', if (h['note'] != null) '${h['note']}'].join(' · '),
                 ),
             ]),
           ),
@@ -672,11 +976,15 @@ class _DonationDetailMobileState extends State<DonationDetailMobile> {
 
 /// Storage units for a dropdown, those matching [purpose] first.
 class StorageUnitField extends StatefulWidget {
-  const StorageUnitField({super.key, required this.api, required this.value, required this.onChanged, this.purpose, this.label = 'Storage unit'});
+  const StorageUnitField(
+      {super.key, required this.api, required this.value, required this.onChanged, this.purpose, this.storageType, this.label = 'Storage unit'});
   final ApiClient api;
   final String? value;
   final ValueChanged<String?> onChanged;
   final String? purpose;
+
+  /// When set ('Unpasteurized' or 'Pasteurized'), only active units of that type are listed.
+  final String? storageType;
   final String label;
 
   @override
@@ -690,7 +998,7 @@ class _StorageUnitFieldState extends State<StorageUnitField> {
   @override
   void initState() {
     super.initState();
-    widget.api.get('/storage-units').then((r) {
+    widget.api.get('/storage-units', query: widget.storageType == null ? null : {'storageType': widget.storageType!}).then((r) {
       if (mounted) setState(() => _units = asMaps(r.data));
     }).catchError((Object e) {
       if (mounted) setState(() => _error = errorText(e));
@@ -703,11 +1011,21 @@ class _StorageUnitFieldState extends State<StorageUnitField> {
     final units = [..._units]..sort((a, b) => rank(a).compareTo(rank(b)));
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (_error != null) ErrorBanner(_error!),
+      if (widget.storageType != null && _error == null && _units.isEmpty)
+        InfoBanner('No active ${widget.storageType} storage unit exists. An admin must first configure one.'),
       DropdownButtonFormField<String>(
         initialValue: widget.value,
         isExpanded: true,
         decoration: InputDecoration(labelText: widget.label),
-        items: [for (final u in units) DropdownMenuItem(value: '${u['_id']}', child: Text('${u['code']} Â· ${u['name']} (${u['facility']}, ${u['purpose']})'))],
+        items: [
+          for (final u in units)
+            DropdownMenuItem(
+              value: '${u['_id']}',
+              child: Text(widget.storageType == null
+                  ? '${u['code']} · ${u['name']} (${u['facility']}, ${u['purpose']})'
+                  : '${u['code']} · ${u['name']} · ${u['remainingMl'] == null ? 'no capacity set' : '${ml(u['remainingMl'])} free'}'),
+            ),
+        ],
         onChanged: widget.onChanged,
       ),
     ]);
@@ -715,8 +1033,10 @@ class _StorageUnitFieldState extends State<StorageUnitField> {
 }
 
 class _ReceiveSheet extends StatefulWidget {
-  const _ReceiveSheet({required this.api});
+  const _ReceiveSheet({required this.api, required this.bags, required this.cleared});
   final ApiClient api;
+  final List<Map<String, dynamic>> bags;
+  final bool cleared;
 
   @override
   State<_ReceiveSheet> createState() => _ReceiveSheetState();
@@ -735,8 +1055,23 @@ class _ReceiveSheetState extends State<_ReceiveSheet> {
   @override
   Widget build(BuildContext context) {
     return opsSheet(context, 'Receive into storage', [
-      const InfoBanner('Each bag becomes an inventory record with status Pending Screening.'),
-      StorageUnitField(api: widget.api, value: _unitId, purpose: 'PendingScreening', onChanged: (v) => setState(() => _unitId = v)),
+      InfoBanner(widget.cleared
+          ? 'Screening is already cleared: the bags go to the pasteurization freezer and into a Draft batch. '
+              'A link to the batch appears after you save.'
+          : 'Each bag becomes an inventory record with status Pending Screening.'),
+      Text('${widget.bags.length} bag(s) · ${ml(widget.bags.fold<num>(0, (s, b) => s + ((b['volumeMl'] as num?) ?? 0)))}',
+          style: Theme.of(context).textTheme.titleSmall),
+      for (final b in widget.bags)
+        ListTile(
+          dense: true,
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.water_drop_outlined),
+          title: Text('${b['bagCode']}'),
+          trailing: Text(ml(b['volumeMl'])),
+        ),
+      StorageUnitField(
+          api: widget.api, value: _unitId, purpose: 'PendingScreening', storageType: 'Unpasteurized', onChanged: (v) => setState(() => _unitId = v)),
+      const Text('The whole collection goes into one fridge with enough room. Expiration is 14 days after the earliest expression date.'),
       TextField(controller: _remarks, maxLength: 1000, decoration: const InputDecoration(labelText: 'Remarks (optional)')),
       FilledButton(
         style: wideButton,

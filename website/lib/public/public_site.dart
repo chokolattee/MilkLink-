@@ -447,7 +447,7 @@ class _Header extends StatelessWidget {
                     onTap: () => onLink(PublicSection.about),
                     borderRadius: BorderRadius.circular(8),
                     child: Semantics(
-                      label: 'MilkLink â€“ Pasig City Human Milk Bank',
+                      label: 'MilkLink – Pasig City Human Milk Bank',
                       child: Row(mainAxisSize: MainAxisSize.min, children: [
                         MilkLinkAssets.logo(height: 54),
                         const SizedBox(width: 14),
@@ -782,7 +782,7 @@ class _TextBlock extends StatelessWidget {
                         child: Row(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text('â€¢  ', style: style),
+                              Text('•  ', style: style),
                               Expanded(
                                   child: SelectableText(
                                       line.trimLeft().substring(2),
@@ -1237,7 +1237,7 @@ class _Footer extends StatelessWidget {
             const Divider(color: Colors.white24),
             const SizedBox(height: 8),
             Text(
-                'Â© ${DateTime.now().year} MilkLink. Personal data is handled under RA 10173, the Data Privacy Act of 2012.',
+                '© ${DateTime.now().year} MilkLink. Personal data is handled under RA 10173, the Data Privacy Act of 2012.',
                 style: light),
           ]),
         ),

@@ -115,6 +115,19 @@ async function create(req, input, idempotencyKey = null) {
       throw ApiError.badRequest('Enter the complete pickup address', [{ field: 'pickupAddress', message: 'Required' }]);
     }
   }
+  // Child the milk is for: the one chosen (must be registered to this donor), the only
+  // registered child, or none. A donor with several children must choose; staff may leave it.
+  let child = null;
+  if (input.childId) {
+    const found = donor.children.find((c) => String(c._id) === String(input.childId));
+    if (!found) throw ApiError.badRequest('Choose one of your registered children', [{ field: 'childId', message: 'Not a registered child of this donor' }]);
+    child = found._id;
+  } else if (donor.children.length === 1) {
+    child = donor.children[0]._id;
+  } else if (donor.children.length > 1 && !staff) {
+    throw ApiError.badRequest('Choose which child this milk is for', [{ field: 'childId', message: 'Required' }]);
+  }
+
   const contactNumber = snapshot?.contactNumber || input.contactNumber || donor.contactNumber;
   if (!contactNumber) throw ApiError.badRequest('Enter a contact number', [{ field: 'contactNumber', message: 'Required' }]);
 
@@ -131,6 +144,7 @@ async function create(req, input, idempotencyKey = null) {
       pickupAt: input.pickupAt,
       outpost: outpostName,
       contactPerson: snapshot?.contactPerson || input.contactPerson,
+      child,
       pickupAddressSnapshot: snapshot,
       notes: input.notes,
       estimatedBags: input.estimatedBags || [],
@@ -176,12 +190,13 @@ async function list(req, query, pagination) {
   const rx = searchRegex(query.q);
   if (rx) filter.$or = [{ scheduleCode: rx }, { donorName: rx }];
   const sort = sortFrom(query.sort, { scheduleCode: 'scheduleCode', pickupAt: 'pickupAt', donorName: 'donorName', status: 'status', outpost: 'outpost' }, { pickupAt: 1 });
-  return paginate(Schedule, filter, pagination, { sort, populate: { path: 'assignedPersonnel', select: 'fullName' } });
+  return paginate(Schedule, filter, pagination, { sort, populate: { path: 'assignedPersonnel', select: 'fullName username contactNumber' } });
 }
 
 async function mine(user) {
   if (!user.donor) return [];
-  return Schedule.find({ donor: user.donor }).sort({ pickupAt: -1 }).limit(50).populate('assignedPersonnel', 'fullName');
+  // Donors see the collector's name only; manual contact numbers stay with staff.
+  return Schedule.find({ donor: user.donor }).sort({ pickupAt: -1 }).limit(50).select('-manualPersonnel.contactNumber -assignmentHistory').populate('assignedPersonnel', 'fullName');
 }
 
 async function load(req, id) {
@@ -191,6 +206,30 @@ async function load(req, id) {
   if (!owner && !isStaff(req.user)) throw ApiError.notFound('Schedule not found');
   if (!owner && s.outpost) assertInScope(req.user, 'outpost', s.outpost);
   return { s, owner };
+}
+
+/**
+ * One schedule for staff, for example to prefill Record Collection with the
+ * donor's declared bags. The declared bags are estimates only; the measured
+ * bags saved on the Donation are the official collection.
+ */
+async function get(req, id) {
+  const { s } = await load(req, id);
+  await s.populate('assignedPersonnel', 'fullName username contactNumber');
+  const out = s.toJSON();
+  // The child's name comes from the donor's registered children (null when not set).
+  if (s.child) {
+    const donor = await Donor.findById(s.donor).select('children._id children.name').lean();
+    out.childName = donor?.children?.find((c) => String(c._id) === String(s.child))?.name || null;
+  } else {
+    out.childName = null;
+  }
+  // The schedule stores the outpost by name; attach that Outpost record (or null).
+  // Hospital pickups without an outpost stay without one.
+  out.outpostDetails = s.outpost
+    ? await Outpost.findOne({ name: s.outpost }).select('name barangay address contactPerson contactNumber operatingDays operatingHours active isSample').lean()
+    : null;
+  return out;
 }
 
 function assertOpen(s) {
@@ -258,35 +297,76 @@ async function eligibleDonors({ q, id }) {
   }));
 }
 
-/** Lists staff who can be assigned to pickups. */
-async function personnel(req) {
-  const filter = { accountStatus: 'Active', $or: [{ role: 'Staff', permissions: 'collection.manage' }, { role: { $in: ['Admin', 'SuperAdmin'] } }] };
-  return User.find(filter).select('fullName role outposts').sort({ fullName: 1 }).limit(200);
+/**
+ * Lists staff accounts who can be assigned to pickups, optionally searched by
+ * name, username, email or contact number. Donor and recipient accounts never match.
+ */
+async function personnel(req, { q } = {}) {
+  const filter = { accountStatus: 'Active', $and: [{ $or: [{ role: 'Staff', permissions: 'collection.manage' }, { role: { $in: ['Admin', 'SuperAdmin'] } }] }] };
+  const rx = searchRegex(q);
+  if (rx) filter.$and.push({ $or: [{ fullName: rx }, { username: rx }, { email: rx }, { contactNumber: rx }] });
+  return User.find(filter).select('fullName username role contactNumber outposts').sort({ fullName: 1 }).limit(rx ? 30 : 200);
 }
 
-async function assign(req, id, personnelId) {
+/**
+ * Assigns an existing staff account ({ personnelId }) or a collector without an
+ * account ({ manual: { fullName, contactNumber } }). A manual collector gets no
+ * user account and no in-app notification; staff coordinate by phone.
+ */
+/**
+ * Writes an assignment as one atomic update. Only the assignment fields are
+ * validated, so an older schedule whose unrelated fields no longer meet the
+ * current schema (for example a missing contact number) can still be assigned;
+ * a full document save() rejected those with a generic "Validation failed".
+ * The status filter also stops a race with a concurrent cancel or completion.
+ */
+async function writeAssignment(s, update) {
+  const updated = await Schedule.findOneAndUpdate(
+    { _id: s._id, status: { $in: OPEN.filter((x) => x !== 'Requested') } },
+    update,
+    { returnDocument: 'after', runValidators: true }
+  ).populate('assignedPersonnel', 'fullName username contactNumber');
+  if (!updated) throw ApiError.conflict('This schedule changed while you were assigning personnel. Reload and try again.');
+  return updated;
+}
+
+async function assign(req, id, { personnelId, manual }) {
   const { s } = await load(req, id);
   assertOpen(s);
+  if (s.status === 'Requested') throw ApiError.conflict('Confirm the request before assigning collection personnel');
+
+  if (manual) {
+    const entry = { fullName: manual.fullName };
+    if (manual.contactNumber) entry.contactNumber = manual.contactNumber;
+    const updated = await writeAssignment(s, {
+      $set: { assignedPersonnel: null, manualPersonnel: entry, status: 'Assigned' },
+      $push: { assignmentHistory: { manualName: entry.fullName, manualContact: entry.contactNumber, by: req.user._id, at: new Date() } },
+    });
+    await audit.log({ req, action: 'schedule.assigned', entityType: 'Schedule', entityId: s._id, details: { manualPersonnel: entry.fullName } });
+    await notifyDonor(updated, 'Pickup assigned', 'Staff have been assigned to your milk pickup.');
+    return updated;
+  }
+
   const person = await User.findById(personnelId);
   if (!person || person.accountStatus !== 'Active' || !hasPermission(person, 'collection.manage')) {
-    throw ApiError.badRequest('Choose active staff with collection permission');
+    throw ApiError.badRequest('Choose active staff with collection permission', [{ field: 'personnelId', message: 'This account cannot be assigned to pickups' }]);
   }
-  if (s.status === 'Requested') throw ApiError.conflict('Confirm the request before assigning collection personnel');
   if (s.collectionMethod !== 'DropOff') await assertPersonnelFree(person._id, s.pickupAt, s._id);
-  s.assignedPersonnel = person._id;
-  s.assignmentHistory.push({ personnel: person._id, by: req.user._id });
-  s.status = 'Assigned';
-  await s.save();
+  const updated = await writeAssignment(s, {
+    $set: { assignedPersonnel: person._id, status: 'Assigned' },
+    $unset: { manualPersonnel: 1 },
+    $push: { assignmentHistory: { personnel: person._id, by: req.user._id, at: new Date() } },
+  });
   await audit.log({ req, action: 'schedule.assigned', entityType: 'Schedule', entityId: s._id, details: { personnel: String(person._id) } });
   await notifications.notify(person._id, {
     type: 'schedule.assigned',
     title: 'New pickup assignment',
-    body: `Pickup ${s.scheduleCode} was assigned to you.`,
-    link: { entityType: 'Schedule', entityId: s._id },
-    dedupeKey: `schedule-assign:${s._id}:${s.assignmentHistory.length}`,
+    body: `Pickup ${updated.scheduleCode} was assigned to you.`,
+    link: { entityType: 'Schedule', entityId: updated._id },
+    dedupeKey: `schedule-assign:${updated._id}:${updated.assignmentHistory.length}`,
   });
-  await notifyDonor(s, 'Pickup assigned', 'Staff have been assigned to your milk pickup.');
-  return s;
+  await notifyDonor(updated, 'Pickup assigned', 'Staff have been assigned to your milk pickup.');
+  return updated;
 }
 
 async function reschedule(req, id, { pickupAt, reason }) {
@@ -327,5 +407,5 @@ async function markMissed(req, id, reason) {
 }
 
 module.exports = {
-  OPEN, loadEligibleDonor, create, list, mine, confirm, reject, complete, eligibleDonors, personnel, assign, reschedule, cancel, markMissed,
+  OPEN, loadEligibleDonor, create, list, mine, get, confirm, reject, complete, eligibleDonors, personnel, assign, reschedule, cancel, markMissed,
 };

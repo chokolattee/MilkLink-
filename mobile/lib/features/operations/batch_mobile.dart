@@ -61,7 +61,7 @@ class _BatchesMobileState extends State<BatchesMobile> {
           status: batchStage(b['status']),
           lines: [
             (Icons.event, 'Created ${day(b['createdAt'])}${mapOf(b['createdBy'])['fullName'] == null ? '' : ' by ${mapOf(b['createdBy'])['fullName']}'}'),
-            (Icons.local_drink_outlined, '${b['bottleCount'] ?? (b['bottles'] as List?)?.length ?? 'â€”'} bottle(s) Â· ${ml(b['totalVolumeMl'])}'),
+            (Icons.local_drink_outlined, '${b['bottleCount'] ?? (b['bottles'] as List?)?.length ?? '—'} bottle(s) · ${ml(b['totalVolumeMl'])}'),
           ],
           onTap: () => milkLinkGo(context, '/app/batches/${b['_id']}'),
         ),
@@ -157,7 +157,7 @@ class _BatchCreateMobileState extends State<BatchCreateMobile> {
           '(at most $maxBottleMl mL per bottle, $maxBottles bottles per batch).')),
       if (_error != null) Inset(ErrorBanner(_error!)),
       SectionCard(
-        title: 'Bottles (${_bottles.length}/$maxBottles) Â· ${formatMl(total)}',
+        title: 'Bottles (${_bottles.length}/$maxBottles) · ${formatMl(total)}',
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           if (_bottles.isEmpty) const Text('Select bags below, then pour them into a bottle.'),
           for (var i = 0; i < _bottles.length; i++)
@@ -168,7 +168,7 @@ class _BatchCreateMobileState extends State<BatchCreateMobile> {
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Text('Bottle ${i + 1}', style: Theme.of(context).textTheme.titleSmall),
-                    Text('${_bottles[i].bags.map((x) => x['bagCode']).join(', ')} Â· bags hold ${formatMl(_bottles[i].poured)}',
+                    Text('${_bottles[i].bags.map((x) => x['bagCode']).join(', ')} · bags hold ${formatMl(_bottles[i].poured)}',
                         style: Theme.of(context).textTheme.bodySmall),
                   ]),
                 ),
@@ -189,7 +189,7 @@ class _BatchCreateMobileState extends State<BatchCreateMobile> {
             style: wideButton,
             onPressed: _bottles.isEmpty || _saving ? null : _save,
             icon: const Icon(Icons.save),
-            label: Text(_saving ? 'Creatingâ€¦' : 'Create batch'),
+            label: Text(_saving ? 'Creating…' : 'Create batch'),
           ),
         ]),
       ),
@@ -209,8 +209,8 @@ class _BatchCreateMobileState extends State<BatchCreateMobile> {
               contentPadding: EdgeInsets.zero,
               value: _selected.contains('${b['_id']}'),
               onChanged: (v) => setState(() => v == true ? _selected.add('${b['_id']}') : _selected.remove('${b['_id']}')),
-              title: Text('${b['bagCode']} Â· ${ml(b['currentVolumeMl'])}'),
-              subtitle: Text('${mapOf(b['donation'])['donationCode'] ?? ''} Â· ${b['facility']} / ${b['storageUnit']} Â· stored ${day(b['storageDate'])}'),
+              title: Text('${b['bagCode']} · ${ml(b['currentVolumeMl'])}'),
+              subtitle: Text('${mapOf(b['donation'])['donationCode'] ?? ''} · ${b['facility']} / ${b['storageUnit']} · stored ${day(b['storageDate'])}'),
             ),
         ]),
       ),
@@ -282,8 +282,10 @@ class _BatchDetailMobileState extends State<BatchDetailMobile> {
             subtitle: Text([
               if (r['date'] != null || r['approvedAt'] != null) when(r['date'] ?? r['approvedAt']),
               if (who != null) '$who',
+              if (labTestsSummary(r).isNotEmpty) labTestsSummary(r),
+              if (pasteurizationSummary(r).isNotEmpty) pasteurizationSummary(r),
               if (r['notes'] != null) '${r['notes']}',
-            ].join(' Â· ')),
+            ].join(' · ')),
             trailing: StatusBadge('${r[key] ?? 'Pending'}'),
           );
         }
@@ -294,7 +296,7 @@ class _BatchDetailMobileState extends State<BatchDetailMobile> {
             title: '${b['batchNumber']}',
             status: batchStage(status),
             icon: Icons.science_outlined,
-            message: '${b['bottleCount']} bottle(s) Â· ${ml(b['totalVolumeMl'])} Â· created ${when(b['createdAt'])}',
+            message: '${b['bottleCount']} bottle(s) · ${ml(b['totalVolumeMl'])} · created ${when(b['createdAt'])}',
           ),
           if (draft) ...[
             Inset(FilledButton.icon(
@@ -336,7 +338,7 @@ class _BatchDetailMobileState extends State<BatchDetailMobile> {
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   leading: const Icon(Icons.local_drink_outlined),
-                  title: Text('Bottle ${bt['bottleNumber']} Â· ${ml(bt['volumeMl'])}'),
+                  title: Text('Bottle ${bt['bottleNumber']} · ${ml(bt['volumeMl'])}'),
                   subtitle: Text(asMaps(bt['bags']).map((x) => '${x['bagCode']} (${ml(x['volumeMl'])})').join(', ')),
                   trailing: () {
                     final inv = inventory.where((i) => i['bottleNumber'] == bt['bottleNumber']).toList();
@@ -360,7 +362,7 @@ class _BatchDetailMobileState extends State<BatchDetailMobile> {
                   '${h['from'] != null ? '${batchStage(h['from'])} to ' : ''}${batchStage(h['to'])}',
                   done: true,
                   at: parseDate(h['at']),
-                  note: [if (h['by'] is Map) '${h['by']['fullName']}', if (h['note'] != null) '${h['note']}'].join(' Â· '),
+                  note: [if (h['by'] is Map) '${h['by']['fullName']}', if (h['note'] != null) '${h['note']}'].join(' · '),
                 ),
             ]),
           ),
@@ -390,10 +392,26 @@ class _BatchStepSheetState extends State<BatchStepSheet> {
   final _notes = TextEditingController();
   String? _unitId;
   DateTime? _expires;
+  final List<LabTestEntry> _tests = [LabTestEntry()];
+  final _machine = TextEditingController();
+  final _temp = TextEditingController();
+  final _hold = TextEditingController();
+
+  bool get _lab => widget.field == 'result';
+  bool get _pasteurizer => widget.field == 'status' && !widget.needsUnit;
+
+  String? get _stepError {
+    if (_lab) return labStepError(_outcome, _tests);
+    if (_pasteurizer) return pasteurizationError(_outcome, machine: _machine.text, temperature: _temp.text, hold: _hold.text);
+    return null;
+  }
 
   @override
   void dispose() {
     _notes.dispose();
+    _machine.dispose();
+    _temp.dispose();
+    _hold.dispose();
     super.dispose();
   }
 
@@ -401,6 +419,7 @@ class _BatchStepSheetState extends State<BatchStepSheet> {
 
   bool get _valid {
     if (_outcome == null) return false;
+    if (_stepError != null) return false;
     if (widget.needsUnit && _positive && _unitId == null) return false;
     if (widget.approval && _positive && _expires == null) return false;
     if (widget.approval && !_positive && _notes.text.trim().isEmpty) return false;
@@ -418,6 +437,52 @@ class _BatchStepSheetState extends State<BatchStepSheet> {
         onSelectionChanged: (s) => setState(() => _outcome = s.isEmpty ? null : s.first),
       ),
       const SizedBox(height: 12),
+      if (_lab) ...[
+        for (var i = 0; i < _tests.length; i++) ...[
+          Row(children: [
+            Expanded(child: Text('Test ${i + 1}', style: Theme.of(context).textTheme.titleSmall)),
+            if (_tests.length > 1) IconButton(tooltip: 'Remove test', icon: const Icon(Icons.delete_outline), onPressed: () => setState(() => _tests.removeAt(i))),
+          ]),
+          TextFormField(
+              key: ObjectKey(_tests[i]),
+              initialValue: _tests[i].name,
+              decoration: const InputDecoration(labelText: 'Test name'),
+              onChanged: (v) => setState(() => _tests[i].name = v)),
+          DropdownButtonFormField<String>(
+            key: ObjectKey(('r', _tests[i])),
+            initialValue: _tests[i].result,
+            decoration: const InputDecoration(labelText: 'Result'),
+            items: const [DropdownMenuItem(value: 'Passed', child: Text('Passed')), DropdownMenuItem(value: 'Failed', child: Text('Failed'))],
+            onChanged: (v) => setState(() => _tests[i].result = v),
+          ),
+          TextFormField(
+              key: ObjectKey(('f', _tests[i])),
+              initialValue: _tests[i].reference,
+              decoration: const InputDecoration(labelText: 'Lab reference (optional)'),
+              onChanged: (v) => _tests[i].reference = v),
+          const SizedBox(height: 8),
+        ],
+        TextButton.icon(
+            icon: const Icon(Icons.add),
+            label: const Text('Add test'),
+            onPressed: _tests.length >= 20 ? null : () => setState(() => _tests.add(LabTestEntry()))),
+      ],
+      if (_pasteurizer && _positive) ...[
+        TextField(controller: _machine, decoration: const InputDecoration(labelText: 'Pasteurizer / machine'), onChanged: (_) => setState(() {})),
+        TextField(
+            controller: _temp,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: const InputDecoration(labelText: 'Recorded temperature (°C)'),
+            onChanged: (_) => setState(() {})),
+        TextField(
+            controller: _hold,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: const InputDecoration(labelText: 'Holding time (minutes)'),
+            onChanged: (_) => setState(() {})),
+        const SizedBox(height: 8),
+      ],
+      if (_outcome != null && _stepError != null)
+        Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(_stepError!, style: TextStyle(color: Theme.of(context).colorScheme.error))),
       if (widget.needsUnit && _positive)
         StorageUnitField(
             api: widget.api, value: _unitId, purpose: 'PasteurizedStorage', label: 'Freezer for the cooled bottles', onChanged: (v) => setState(() => _unitId = v)),
@@ -447,6 +512,12 @@ class _BatchStepSheetState extends State<BatchStepSheet> {
                   widget.field: _outcome,
                   if (_notes.text.trim().isNotEmpty) 'notes': _notes.text.trim(),
                   if (widget.needsUnit && _positive) 'storageUnitId': _unitId,
+                  if (_lab) 'tests': [for (final t in _tests) t.toJson()],
+                  if (_pasteurizer && _positive) ...{
+                    'machine': _machine.text.trim(),
+                    'temperatureC': double.parse(_temp.text.trim()),
+                    'holdMinutes': double.parse(_hold.text.trim()),
+                  },
                   if (widget.approval && _positive) 'expirationDate': DateTime(_expires!.year, _expires!.month, _expires!.day, 23, 59).toUtc().toIso8601String(),
                 })
             : null,

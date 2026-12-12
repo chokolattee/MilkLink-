@@ -28,19 +28,6 @@ Future<AuthController> signedIn({String role = 'Staff', List<String> permissions
 }
 
 void main() {
-  group('storage transfer targets', () {
-    test('mixed selections only offer moves allowed for every item', () {
-      expect(commonTargets(['PendingScreening', 'Quarantine']).toSet(), {'Quarantine', 'AwaitingPasteurization', 'Disposed'});
-    });
-    test('quarantine cannot go back to pending screening', () {
-      expect(commonTargets(['Quarantine']), isNot(contains('PendingScreening')));
-    });
-    test('unknown statuses offer nothing', () {
-      expect(commonTargets(['Disposed']), isEmpty);
-      expect(commonTargets(const []), isEmpty);
-    });
-  });
-
   group('collection form', () {
     test('bag volume must be a positive number', () {
       expect(bagVolumeError(''), isNotNull);

@@ -5,7 +5,7 @@ import 'package:milklink_mobile/ui_kit/ui_kit.dart';
 /// Display text for API values.
 String day(dynamic v) => formatDate(parseDate(v));
 String when(dynamic v) => formatDateTime(parseDate(v));
-String ml(dynamic v) => v == null ? 'â€”' : formatMl(v);
+String ml(dynamic v) => v == null ? '—' : formatMl(v);
 Map<String, dynamic> mapOf(dynamic v) => v is Map ? Map<String, dynamic>.from(v) : <String, dynamic>{};
 
 /// A GET whose failure should not block the screen (returns an empty list).

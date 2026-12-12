@@ -39,21 +39,25 @@ List<NavGroup> webNav(AppUser user) {
         NavGroup('Requests', [Modules.requests, Modules.requestHistory]),
         NavGroup('Collection', [Modules.schedules, Modules.donations]),
         NavGroup('Laboratory and Processing', [Modules.batches, Modules.laboratory, Modules.pasteurization]),
-        NavGroup('Storage', [Modules.storage, Modules.transfers]),
+        NavGroup('Storage', [Modules.storage]),
         NavGroup('Distribution', [Modules.dispensing, Modules.deliveries]),
         const NavGroup('Information', [Modules.news]),
         const NavGroup('Account', [Modules.notifications, Modules.account]),
       ];
+    // Admins see each feature once: Staff Management, Laboratory Records,
+    // Pasteurization, Storage Facilities and News and Events are filtered or
+    // read-only views of User Management, Milk Batches, Inventory and Storage
+    // and Content Management. Their routes stay for staff and old links.
     case Portal.admin:
       groups = [
         NavGroup('Overview', [Modules.home, Modules.reports, Modules.auditLogs]),
         NavGroup('People', [
-          Modules.users, Modules.staff, Modules.accounts, Modules.donors, Modules.donorApplications, Modules.recipients, Modules.recipientApplications,
+          Modules.users, Modules.accounts, Modules.donors, Modules.donorApplications, Modules.recipients, Modules.recipientApplications,
         ]),
-        NavGroup('Operations', [Modules.donations, Modules.schedules, Modules.batches, Modules.laboratory, Modules.pasteurization, Modules.storage, Modules.transfers]),
+        NavGroup('Operations', [Modules.schedules, Modules.donations, Modules.storage, Modules.batches]),
         NavGroup('Distribution', [Modules.requests, Modules.dispensing, Modules.requestHistory]),
-        NavGroup('Facilities', [Modules.storageUnits, Modules.outposts]),
-        NavGroup('Content', [Modules.content, Modules.news]),
+        NavGroup('Facilities', [Modules.outposts]),
+        NavGroup('Content', [Modules.content]),
         NavGroup('System', [Modules.siteSettings, Modules.notifications, Modules.account]),
       ];
   }

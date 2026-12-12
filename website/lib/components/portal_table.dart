@@ -356,7 +356,7 @@ class _PortalTableState extends State<PortalTable> {
           items: const [10, 20, 50, 100].map((n) => DropdownMenuItem(value: n, child: Text('$n'))).toList(),
           onChanged: (n) => n == null ? null : q.setPageSize(n),
         ),
-        Text('$fromâ€“$to of ${q.total}'),
+        Text('$from–$to of ${q.total}'),
         IconButton(tooltip: 'First page', onPressed: q.page > 1 ? () => q.setPage(1) : null, icon: const Icon(Icons.first_page)),
         IconButton(tooltip: 'Previous page', onPressed: q.page > 1 ? () => q.setPage(q.page - 1) : null, icon: const Icon(Icons.chevron_left)),
         IconButton(

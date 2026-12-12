@@ -1,27 +1,32 @@
 // Pure rules for milk requests (no DB imports) so they can be unit-tested.
+//
+// TCHMB flow: Pending -> Reserved -> Done, or Canceled from Pending/Reserved.
+// Reserving whole released bottles is the approval; there is no separate
+// Approved status. Dispensing is recorded on a Reserved request; the request
+// becomes Done only when the hand-over signature is stored.
 
-const CLOSED = ['Completed', 'Rejected', 'Cancelled'];
+const CLOSED = ['Done', 'Canceled'];
 
 // action -> allowed current statuses
 const ACTION_FROM = {
-  startReview: ['Submitted'],
-  correction: ['Submitted', 'UnderReview'],
-  resubmit: ['ForCorrection'],
-  reject: ['Submitted', 'UnderReview', 'WaitingForMilkAvailability'],
-  approve: ['Submitted', 'UnderReview'],
-  recheck: ['WaitingForMilkAvailability'],
-  allocate: ['Approved'],
-  deallocate: ['ForPreparation', 'ReadyForRelease'],
-  prepare: ['ForPreparation'],
-  dispense: ['ReadyForRelease'],
-  complete: ['ForPickupOrDelivery'],
-  cancel: ['Submitted', 'UnderReview', 'ForCorrection', 'Approved', 'WaitingForMilkAvailability', 'ForPreparation', 'ReadyForRelease'],
+  reserve: ['Pending'],
+  dispense: ['Reserved'],
+  handover: ['Reserved'],
+  cancel: ['Pending', 'Reserved'],
 };
 
 function actionError(action, status) {
   const from = ACTION_FROM[action];
   if (!from) return `Unknown action ${action}`;
   return from.includes(status) ? null : `Cannot ${action} a request that is ${status}`;
+}
+
+/** Total requested volume = daily requested volume x number of days. */
+function totalVolume(dailyVolumeMl, durationDays) {
+  const daily = Number(dailyVolumeMl);
+  const days = Number(durationDays);
+  if (!(daily > 0) || !(days > 0)) return null;
+  return Math.round(daily * days);
 }
 
 /** Whether an assessment covers the given date. */
@@ -33,66 +38,49 @@ function assessmentCurrent(assessment, now = new Date()) {
 }
 
 /**
- * Validation report shown to reviewers. `blocking` problems stop approval;
- * `warnings` are for the reviewer to judge.
+ * Review notes for the admin. Nothing here decides for the admin: the
+ * reservation itself only checks stock, never clinical criteria.
  */
-function validateRequest({ request, assessment, availableMl, hasPrescription, now = new Date() }) {
-  const blocking = [];
-  const warnings = [];
-  if (!assessmentCurrent(assessment, now)) blocking.push('The recipient has no current assessment');
+function reviewNotes({ request, assessment, availableMl, hasPrescription, hasClinicalAbstract, now = new Date() }) {
+  const notes = [];
+  if (!assessmentCurrent(assessment, now)) notes.push('The recipient has no current milk assessment');
   else if (request.requestedQuantityMl > assessment.assessedQuantityMl) {
-    warnings.push(`Requested ${request.requestedQuantityMl} mL is more than the assessed ${assessment.assessedQuantityMl} mL`);
+    notes.push(`Requested ${request.requestedQuantityMl} mL is more than the assessed ${assessment.assessedQuantityMl} mL`);
   }
-  if (!hasPrescription) warnings.push('No prescription is attached');
-  if (request.requestType === 'Inpatient' && (!request.facility || !request.ward)) blocking.push('Inpatient requests need the facility and ward');
-  if (availableMl < request.requestedQuantityMl) warnings.push(`Only ${availableMl} mL of released milk is available`);
-  return { blocking, warnings, availableMl };
+  if (!hasPrescription) notes.push('No prescription is attached');
+  if (!hasClinicalAbstract) notes.push('No clinical abstract is attached');
+  if (availableMl < request.requestedQuantityMl) notes.push(`Short by ${request.requestedQuantityMl - availableMl} mL: only ${availableMl} mL of released milk is available`);
+  return notes;
 }
 
 /**
- * Approval outcome. Returns { status } or { error }.
- * Enough stock -> Approved. Not enough -> WaitingForMilkAvailability if the
- * family is willing to wait, otherwise the reviewer must lower the quantity or reject.
+ * Checks bottles picked for a reservation.
+ * bottles: [{ code, volumeMl, ok, reason }]. Returns { errors, selectedMl, shortMl }.
  */
-function decideApproval({ approvedQuantityMl, assessedQuantityMl, availableMl, willingToWait }) {
-  if (!(approvedQuantityMl > 0)) return { error: 'Approved quantity must be greater than 0' };
-  if (assessedQuantityMl != null && approvedQuantityMl > assessedQuantityMl) {
-    return { error: `Approved quantity cannot exceed the assessed ${assessedQuantityMl} mL` };
-  }
-  if (availableMl >= approvedQuantityMl) return { status: 'Approved' };
-  if (willingToWait) return { status: 'WaitingForMilkAvailability' };
-  return { error: `Only ${availableMl} mL is available. Lower the quantity, or reject the request.` };
-}
-
-/** Checks an allocation plan. items: [{ quantityMl, availableMl, ok, reason, code }]. */
-function allocationErrors(items, approvedQuantityMl) {
+function reservationCheck(bottles, requestedMl) {
   const errors = [];
-  if (!items.length) errors.push('Choose at least one bottle');
-  let total = 0;
-  for (const i of items) {
-    if (!i.ok) errors.push(`${i.code}: ${i.reason}`);
-    if (!(i.quantityMl > 0)) errors.push(`${i.code}: quantity must be greater than 0`);
-    if (i.quantityMl > i.availableMl) errors.push(`${i.code}: only ${i.availableMl} mL available`);
-    total += i.quantityMl;
+  if (!bottles.length) errors.push('Choose at least one bottle');
+  let selectedMl = 0;
+  for (const b of bottles) {
+    if (!b.ok) errors.push(`${b.code}: ${b.reason}`);
+    else selectedMl += b.volumeMl;
   }
-  if (total > approvedQuantityMl) errors.push(`Allocated ${total} mL is more than the approved ${approvedQuantityMl} mL`);
-  return errors;
+  const shortMl = Math.max(0, requestedMl - selectedMl);
+  if (!errors.length && shortMl > 0) errors.push(`Selected ${selectedMl} mL is ${shortMl} mL short of the requested ${requestedMl} mL`);
+  return { errors, selectedMl, shortMl };
 }
 
-/** First-expiring-first-out suggestion. bottles: [{ id, availableMl, expirationDate }]. */
-function suggestAllocation(bottles, quantityMl) {
-  const sorted = [...bottles].sort((a, b) => new Date(a.expirationDate) - new Date(b.expirationDate));
-  const plan = [];
-  let left = quantityMl;
-  for (const b of sorted) {
-    if (left <= 0) break;
-    const take = Math.min(b.availableMl, left);
-    if (take > 0) {
-      plan.push({ inventoryId: b.id, quantityMl: take });
-      left -= take;
-    }
-  }
-  return { plan, shortMl: Math.max(0, left) };
+/** Why a bottle cannot be reserved, or null when it can. */
+function bottleProblem(bottle, now = new Date()) {
+  if (!bottle) return 'not found';
+  if (bottle.unitType !== 'Bottle') return 'only pasteurized bottles can be reserved';
+  if (bottle.status === 'Reserved') return 'already reserved';
+  if (bottle.status === 'Dispensed') return 'already dispensed';
+  if (bottle.status !== 'Released') return 'not released';
+  if (bottle.expirationDate && new Date(bottle.expirationDate) <= now) return 'expired';
+  if (!(bottle.currentVolumeMl > 0)) return 'empty';
+  if (bottle.allocatedVolumeMl > 0) return 'part of it is allocated elsewhere';
+  return null;
 }
 
-module.exports = { CLOSED, ACTION_FROM, actionError, assessmentCurrent, validateRequest, decideApproval, allocationErrors, suggestAllocation };
+module.exports = { CLOSED, ACTION_FROM, actionError, totalVolume, assessmentCurrent, reviewNotes, reservationCheck, bottleProblem };

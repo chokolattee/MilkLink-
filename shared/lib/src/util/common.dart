@@ -21,8 +21,24 @@ String formatMl(dynamic v) {
 
 const openScheduleStatuses = ['Requested', 'Scheduled', 'Assigned', 'Rescheduled'];
 
-/// Readable message for any error thrown by API calls.
-String errorText(Object e) => e is ApiException ? e.message : 'Something went wrong. Please try again.';
+/// Readable message for any error thrown by API calls. A bare "Validation failed"
+/// is replaced by the field messages the server sent with it.
+String errorText(Object e) {
+  if (e is! ApiException) return 'Something went wrong. Please try again.';
+  final fields = e.fieldErrors;
+  if (e.message.startsWith('Validation failed') && fields.isNotEmpty) {
+    return fields.entries.map((f) => f.value.isEmpty ? '${_fieldLabel(f.key)} is invalid' : '${_fieldLabel(f.key)}: ${f.value}').join('\n');
+  }
+  return e.message;
+}
+
+/// "manual.contactNumber" -> "Contact number".
+String _fieldLabel(String path) {
+  final last = path.split('.').where((p) => p.isNotEmpty && int.tryParse(p) == null).lastOrNull ?? path;
+  var w = last.replaceAllMapped(RegExp(r'(?<=[a-z])([A-Z])'), (m) => ' ${m[1]!.toLowerCase()}').trim();
+  if (w.endsWith(' id')) w = w.substring(0, w.length - 3);
+  return w.isEmpty ? 'Field' : '${w[0].toUpperCase()}${w.substring(1)}';
+}
 
 /// Shared client-side checks. The backend repeats every one of them.
 class Validators {

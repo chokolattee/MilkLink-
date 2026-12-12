@@ -12,7 +12,7 @@ import '../../components/section_tabs.dart';
 // applicationStatuses and applicationTransitions come from milklink_shared (shared with mobile).
 
 String _name(List<dynamic> parts) => parts.where((x) => x != null && '$x'.trim().isNotEmpty).join(' ');
-String _yn(dynamic v) => v == true ? 'Yes' : (v == false ? 'No' : 'â€”');
+String _yn(dynamic v) => v == true ? 'Yes' : (v == false ? 'No' : '—');
 
 // ============================================================ staff list
 
@@ -67,13 +67,13 @@ class _ApplicationsPageState extends State<ApplicationsPage> {
                 final p = mapOf(r['personal']);
                 return Text(_name([p['firstName'], p['lastName']]), overflow: TextOverflow.ellipsis);
               }, sortKey: 'lastName', flex: 2, text: (r) => _name([mapOf(r['personal'])['firstName'], mapOf(r['personal'])['lastName']])),
-              TableCol('Donor type', (r) => Text('${mapOf(r['personal'])['donorType'] ?? 'â€”'}'), text: (r) => '${mapOf(r['personal'])['donorType'] ?? ''}'),
+              TableCol('Donor type', (r) => Text('${mapOf(r['personal'])['donorType'] ?? '—'}'), text: (r) => '${mapOf(r['personal'])['donorType'] ?? ''}'),
             ] else ...[
               TableCol('Parent / guardian', (r) {
                 final g = mapOf(r['guardian']);
                 return Text(_name([g['firstName'], g['lastName']]), overflow: TextOverflow.ellipsis);
               }, flex: 2, text: (r) => _name([mapOf(r['guardian'])['firstName'], mapOf(r['guardian'])['lastName']])),
-              TableCol('Child', (r) => Text('${mapOf(r['child'])['name'] ?? 'â€”'}', overflow: TextOverflow.ellipsis),
+              TableCol('Child', (r) => Text('${mapOf(r['child'])['name'] ?? '—'}', overflow: TextOverflow.ellipsis),
                   sortKey: 'childName', flex: 2, text: (r) => '${mapOf(r['child'])['name'] ?? ''}'),
             ],
             TableCol('Submitted', (r) => Text(day(r['submittedAt'])), sortKey: 'submittedAt', text: (r) => day(r['submittedAt'])),
@@ -214,7 +214,7 @@ class _ApplicationWorkspaceState extends State<ApplicationWorkspace> {
 
         return DetailWorkspace(
           title: '${a['referenceNumber']}',
-          subtitle: '${_donor ? 'Donor' : 'Recipient'} application Â· submitted ${when(a['submittedAt'])} Â· '
+          subtitle: '${_donor ? 'Donor' : 'Recipient'} application · submitted ${when(a['submittedAt'])} · '
               '${a['language'] == 'tl' ? 'Tagalog' : 'English'}',
           status: status,
           onBack: widget.owner ? null : () => milkLinkGo(context, '/app/applications/${widget.kind}'),
@@ -464,7 +464,7 @@ class _ApplicationWorkspaceState extends State<ApplicationWorkspace> {
             dense: true,
             contentPadding: EdgeInsets.zero,
             title: Text('${n['note']}'),
-            subtitle: Text('${when(n['at'])} Â· ${mapOf(n['by'])['fullName'] ?? ''}'),
+            subtitle: Text('${when(n['at'])} · ${mapOf(n['by'])['fullName'] ?? ''}'),
           ),
       ],
     ]);
@@ -510,15 +510,17 @@ class _ApplicationWorkspaceState extends State<ApplicationWorkspace> {
       if (results.isEmpty)
         const Text('No results recorded yet.')
       else if (MemberSite.of(context))
-        // Donor's own view: one row per test, no data table.
+        // Donor's own view: one card per test, no data table.
         Column(children: [
           for (final r in results)
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.science_outlined, color: MilkLinkColors.primary),
-              title: Text('${r['test'] ?? ''}'),
-              subtitle: Text('Tested ${day(r['date'])}'),
-              trailing: StatusBadge('${r['result'] ?? 'Pending'}'),
+            Card(
+              margin: const EdgeInsets.only(bottom: 8),
+              child: ListTile(
+                leading: const Icon(Icons.science_outlined, color: MilkLinkColors.primary),
+                title: Text('${r['test'] ?? ''}'),
+                subtitle: Text('Tested ${day(r['date'])}'),
+                trailing: StatusBadge('${r['result'] ?? 'Pending'}'),
+              ),
             ),
         ])
       else
@@ -542,7 +544,7 @@ class _ApplicationWorkspaceState extends State<ApplicationWorkspace> {
                   DataCell(Text(day(r['date']))),
                   DataCell(Text('${r['source'] ?? 'Manual'}')),
                   DataCell(Text('${r['verificationStatus'] ?? 'Verified'}')),
-                  DataCell(Text(mapOf(r['recordedBy'])['fullName']?.toString() ?? 'â€”')),
+                  DataCell(Text(mapOf(r['recordedBy'])['fullName']?.toString() ?? '—')),
                 ]),
             ],
           ),
@@ -633,9 +635,9 @@ class _ScreeningDialogState extends State<_ScreeningDialog> {
                         'result': _toBackendResult(_selectedResults[test]!),
                         'date': formatDate(_date),
                         'notes': [
-                          'Manual Â· ${_selectedResults[test]!}',
+                          'Manual · ${_selectedResults[test]!}',
                           if (note.isNotEmpty) note,
-                        ].join(' Â· '),
+                        ].join(' · '),
                       },
                   ];
                   Navigator.pop(context, payload);
@@ -739,9 +741,9 @@ class _OcrScreeningDialogState extends State<_OcrScreeningDialog> {
                   'result': _toBackendResult(_extracted[test]),
                   'date': formatDate(_date),
                   'notes': [
-                    'OCR Â· ${_extracted[test] ?? 'Pending Verification'}',
+                    'OCR · ${_extracted[test] ?? 'Pending Verification'}',
                     if (note.isNotEmpty) note,
-                  ].join(' Â· '),
+                  ].join(' · '),
                 },
             ];
             Navigator.pop(context, payload);
@@ -821,11 +823,11 @@ class ScreeningPage extends StatelessWidget {
           actions: [OutlinedButton.icon(onPressed: reload, icon: const Icon(Icons.refresh), label: const Text('Refresh'))],
           children: [
             KpiGrid(cards: [
-              KpiCard(label: 'Eligibility', value: statusLabel('${donor['eligibilityStatus'] ?? 'â€”'}'), icon: Icons.verified_outlined,
+              KpiCard(label: 'Eligibility', value: statusLabel('${donor['eligibilityStatus'] ?? '—'}'), icon: Icons.verified_outlined,
                   tone: statusTone('${donor['eligibilityStatus']}')),
-              KpiCard(label: 'Verification', value: '${donor['verificationStatus'] ?? 'â€”'}', icon: Icons.how_to_reg_outlined,
+              KpiCard(label: 'Verification', value: '${donor['verificationStatus'] ?? '—'}', icon: Icons.how_to_reg_outlined,
                   tone: statusTone('${donor['verificationStatus']}')),
-              KpiCard(label: 'Application', value: apps.isEmpty ? 'â€”' : statusLabel('${apps.first['status']}'), icon: Icons.description_outlined,
+              KpiCard(label: 'Application', value: apps.isEmpty ? '—' : statusLabel('${apps.first['status']}'), icon: Icons.description_outlined,
                   tone: apps.isEmpty ? StatusTone.neutral : statusTone('${apps.first['status']}')),
               KpiCard(label: 'Screening results recorded', value: '${results.length}', icon: Icons.biotech_outlined),
             ]),
@@ -840,7 +842,7 @@ class ScreeningPage extends StatelessWidget {
                           contentPadding: EdgeInsets.zero,
                           leading: const Icon(Icons.science_outlined),
                           title: Text('${r['test']}'),
-                          subtitle: Text([day(r['date']), if (r['notes'] != null) '${r['notes']}'].join(' Â· ')),
+                          subtitle: Text([day(r['date']), if (r['notes'] != null) '${r['notes']}'].join(' · ')),
                           trailing: StatusBadge('${r['result']}'),
                         ),
                     ]),

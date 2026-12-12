@@ -404,7 +404,7 @@ class _MyScheduleMobileState extends State<MyScheduleMobile> {
         sorts: const [MobileSort('pickupAt', 'Latest first'), MobileSort('pickupAt', 'Earliest first', ascending: true)],
         itemBuilder: (context, r) {
           final open = openScheduleStatuses.contains(r['status']);
-          final collector = mapOf(r['assignedPersonnel'])['fullName'];
+          final collector = mapOf(r['assignedPersonnel'])['fullName'] ?? mapOf(r['manualPersonnel'])['fullName'];
           final dropOff = collectionMethodOf(r) == 'DropOff';
           return RecordCard(
             title: when(r['pickupAt']),
@@ -533,6 +533,10 @@ class _CollectionRequestSheetState extends State<_CollectionRequestSheet> {
   bool _loading = true;
   String? _error;
 
+  /// Registered children; the donor chooses one only when there are several.
+  List<Map<String, dynamic>> _children = const [];
+  String? _childId;
+
   @override
   void initState() {
     super.initState();
@@ -549,6 +553,7 @@ class _CollectionRequestSheetState extends State<_CollectionRequestSheet> {
         _method = defaultCollectionMethod(_donorType);
         _contactNumber.text = '${donor['contactNumber'] ?? ''}';
         _posts = asMaps(results[1].data);
+        _children = registeredChildren(donor);
         _loading = false;
       });
     } catch (e) {
@@ -568,7 +573,8 @@ class _CollectionRequestSheetState extends State<_CollectionRequestSheet> {
   void _submit() {
     final pickup = _method == 'Pickup';
     final p = _pickup;
-    final err = (pickup && p == null ? 'Choose or add a pickup address' : null) ??
+    final err = (_children.length > 1 && _childId == null ? 'Choose which child this milk is for' : null) ??
+        (pickup && p == null ? 'Choose or add a pickup address' : null) ??
         collectionRequestError(
           method: _method,
           at: _at,
@@ -596,6 +602,8 @@ class _CollectionRequestSheetState extends State<_CollectionRequestSheet> {
       if (!pickup && _contactNumber.text.trim().isNotEmpty) 'contactNumber': _contactNumber.text.trim(),
       if (!pickup && _contactPerson.text.trim().isNotEmpty) 'contactPerson': _contactPerson.text.trim(),
       if (_notes.text.trim().isNotEmpty) 'notes': _notes.text.trim(),
+      // With one child the server links it automatically.
+      if (_childId != null) 'childId': _childId,
     });
   }
 
@@ -642,6 +650,16 @@ class _CollectionRequestSheetState extends State<_CollectionRequestSheet> {
                     ]),
                   ),
                   const SizedBox(height: 8),
+                  if (_children.length > 1) ...[
+                    DropdownButtonFormField<String>(
+                      initialValue: _childId,
+                      isExpanded: true,
+                      decoration: const InputDecoration(labelText: 'This milk is for *'),
+                      items: [for (final c in _children) DropdownMenuItem(value: '${c['_id']}', child: Text('${c['name']}'))],
+                      onChanged: (v) => setState(() => _childId = v),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
                   if (dropOff) ...[
                     if (_posts.isEmpty)
                       const Text('No collection posts are available right now. Request a hospital pickup instead.')
@@ -747,7 +765,7 @@ class ScreeningMobile extends StatelessWidget {
                         contentPadding: EdgeInsets.zero,
                         leading: const Icon(Icons.science_outlined),
                         title: Text('${r['test']}'),
-                        subtitle: Text([day(r['date']), if (r['notes'] != null) '${r['notes']}'].join(' Â· ')),
+                        subtitle: Text([day(r['date']), if (r['notes'] != null) '${r['notes']}'].join(' · ')),
                         trailing: StatusBadge('${r['result']}'),
                       ),
                   ]),

@@ -90,7 +90,14 @@ class _Sidebar extends StatelessWidget {
       duration: const Duration(milliseconds: 180),
       width: collapsed ? 76 : 272,
       color: MilkLinkColors.heading,
-      child: Column(children: [
+      // Lay out from the width actually given, not the target state: while the
+      // sidebar widens from 76 px the labelled rows would not fit and overflow.
+      child: LayoutBuilder(builder: (context, c) => _content(c.maxWidth < 200)),
+    );
+  }
+
+  Widget _content(bool collapsed) {
+    return Column(children: [
         Container(
           height: 72,
           alignment: Alignment.center,
@@ -125,8 +132,7 @@ class _Sidebar extends StatelessWidget {
             ],
           ]),
         ),
-      ]),
-    );
+      ]);
   }
 }
 

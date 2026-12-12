@@ -108,7 +108,7 @@ class _ApplicationDetailMobileState extends State<ApplicationDetailMobile> {
             title: '${a['referenceNumber']}',
             status: '${a['status']}',
             icon: Icons.description_outlined,
-            message: '${_donor ? 'Donor' : 'Recipient'} application Â· submitted ${when(a['submittedAt'])} Â· '
+            message: '${_donor ? 'Donor' : 'Recipient'} application · submitted ${when(a['submittedAt'])} · '
                 '${a['language'] == 'tl' ? 'Tagalog' : 'English'}',
           ),
           SectionCard(
@@ -167,7 +167,7 @@ class _ApplicationDetailMobileState extends State<ApplicationDetailMobile> {
                     contentPadding: EdgeInsets.zero,
                     title: Text('${r['test']}'),
                     subtitle: Text([day(r['date']), if (r['notes'] != null) '${r['notes']}', if (mapOf(r['recordedBy'])['fullName'] != null) 'by ${mapOf(r['recordedBy'])['fullName']}']
-                        .join(' Â· ')),
+                        .join(' · ')),
                     trailing: StatusBadge('${r['result']}'),
                   ),
               ]),
@@ -178,7 +178,7 @@ class _ApplicationDetailMobileState extends State<ApplicationDetailMobile> {
                     ListTile(
                       contentPadding: EdgeInsets.zero,
                       title: Text('${n['note']}'),
-                      subtitle: Text('${when(n['at'])} Â· ${mapOf(n['by'])['fullName'] ?? ''}'),
+                      subtitle: Text('${when(n['at'])} · ${mapOf(n['by'])['fullName'] ?? ''}'),
                     ),
                 ])),
           _Expand(_donor ? 'Personal information' : 'Parent / guardian and child', () => _applicant(context, a)),

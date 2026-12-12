@@ -468,7 +468,7 @@ const builders = {
     if (refs.recipientId) q.recipient = refs.recipientId;
     applyScope(q, user, 'facility', 'facility');
     const docs = await Request.find(q)
-      .select('requestNumber recipientName childName requestType facility ward requestedQuantityMl approvedQuantityMl dispensing.dispensedQuantityMl status requestDate')
+      .select('requestNumber recipientName childName requestType facility ward requestedQuantityMl reservation.reservedQuantityMl dispensing.dispensedQuantityMl status requestDate')
       .sort({ requestDate: 1 })
       .limit(MAX_ROWS)
       .lean();
@@ -480,7 +480,7 @@ const builders = {
       facility: r.facility,
       ward: r.ward,
       requestedMl: r.requestedQuantityMl,
-      approvedMl: r.approvedQuantityMl,
+      reservedMl: r.reservation && r.reservation.reservedQuantityMl,
       dispensedMl: r.dispensing && r.dispensing.dispensedQuantityMl,
       status: r.status,
       requestDate: r.requestDate,
@@ -494,7 +494,7 @@ const builders = {
         col('facility', 'Facility'),
         col('ward', 'Ward'),
         col('requestedMl', 'Requested (mL)', 'number'),
-        col('approvedMl', 'Approved (mL)', 'number'),
+        col('reservedMl', 'Reserved (mL)', 'number'),
         col('dispensedMl', 'Dispensed (mL)', 'number'),
         col('status', 'Status'),
         col('requestDate', 'Requested', 'date'),
@@ -514,9 +514,9 @@ const builders = {
         $group: {
           _id: '$requestType',
           requests: { $sum: 1 },
-          completed: { $sum: { $cond: [{ $eq: ['$status', 'Completed'] }, 1, 0] } },
+          completed: { $sum: { $cond: [{ $eq: ['$status', 'Done'] }, 1, 0] } },
           requestedMl: { $sum: '$requestedQuantityMl' },
-          approvedMl: { $sum: { $ifNull: ['$approvedQuantityMl', 0] } },
+          reservedMl: { $sum: { $ifNull: ['$reservation.reservedQuantityMl', 0] } },
           dispensedMl: { $sum: { $ifNull: ['$dispensing.dispensedQuantityMl', 0] } },
         },
       },
@@ -527,19 +527,19 @@ const builders = {
       requests: g.requests,
       completed: g.completed,
       requestedMl: g.requestedMl,
-      approvedMl: g.approvedMl,
+      reservedMl: g.reservedMl,
       dispensedMl: g.dispensedMl,
-      fulfilment: percent(g.dispensedMl, g.approvedMl),
+      fulfilment: percent(g.dispensedMl, g.reservedMl),
     }));
     return {
       columns: [
         col('requestType', 'Type'),
         col('requests', 'Requests', 'number'),
-        col('completed', 'Completed', 'number'),
+        col('completed', 'Done', 'number'),
         col('requestedMl', 'Requested (mL)', 'number'),
-        col('approvedMl', 'Approved (mL)', 'number'),
+        col('reservedMl', 'Reserved (mL)', 'number'),
         col('dispensedMl', 'Dispensed (mL)', 'number'),
-        col('fulfilment', 'Dispensed of approved', 'percent'),
+        col('fulfilment', 'Dispensed of reserved', 'percent'),
       ],
       rows,
       summary: [{ label: 'Requests', value: sum(rows, 'requests') }],
@@ -558,36 +558,37 @@ const builders = {
           _id: { $dateToString: { format: '%Y-%m', date: '$requestDate', timezone: 'Asia/Manila' } },
           requests: { $sum: 1 },
           requestedMl: { $sum: '$requestedQuantityMl' },
-          approvedMl: { $sum: { $ifNull: ['$approvedQuantityMl', 0] } },
+          reservedMl: { $sum: { $ifNull: ['$reservation.reservedQuantityMl', 0] } },
           dispensedMl: { $sum: { $ifNull: ['$dispensing.dispensedQuantityMl', 0] } },
         },
       },
       { $sort: { _id: 1 } },
     ]);
+    // Reservation is the approval in the TCHMB process.
     const rows = groups.map((g) => ({
       month: g._id,
       requests: g.requests,
       requestedMl: g.requestedMl,
-      approvedMl: g.approvedMl,
+      reservedMl: g.reservedMl,
       dispensedMl: g.dispensedMl,
-      approvedRate: percent(g.approvedMl, g.requestedMl),
-      dispensedRate: percent(g.dispensedMl, g.approvedMl),
+      reservedRate: percent(g.reservedMl, g.requestedMl),
+      dispensedRate: percent(g.dispensedMl, g.reservedMl),
     }));
-    const t = { requested: sum(rows, 'requestedMl'), approved: sum(rows, 'approvedMl'), dispensed: sum(rows, 'dispensedMl') };
+    const t = { requested: sum(rows, 'requestedMl'), reserved: sum(rows, 'reservedMl'), dispensed: sum(rows, 'dispensedMl') };
     return {
       columns: [
         col('month', 'Month'),
         col('requests', 'Requests', 'number'),
         col('requestedMl', 'Requested (mL)', 'number'),
-        col('approvedMl', 'Approved (mL)', 'number'),
+        col('reservedMl', 'Reserved (mL)', 'number'),
         col('dispensedMl', 'Dispensed (mL)', 'number'),
-        col('approvedRate', 'Approved of requested', 'percent'),
-        col('dispensedRate', 'Dispensed of approved', 'percent'),
+        col('reservedRate', 'Reserved of requested', 'percent'),
+        col('dispensedRate', 'Dispensed of reserved', 'percent'),
       ],
       rows,
       summary: [
         { label: 'Requested (mL)', value: t.requested },
-        { label: 'Approved (mL)', value: t.approved },
+        { label: 'Reserved (mL)', value: t.reserved },
         { label: 'Dispensed (mL)', value: t.dispensed },
       ],
     };
@@ -631,19 +632,17 @@ const builders = {
     const q = { 'dispensing.releaseDate': between(range), 'dispensing.method': { $in: ['Pickup', 'Delivery'] } };
     if (f.facility) q.facility = f.facility;
     if (f.status) q.status = f.status;
-    if (refs.staffId) q.$or = [{ 'dispensing.dispensedBy': refs.staffId }, { 'dispensing.deliveryDetails.courier': refs.staffId }];
+    if (refs.staffId) q['dispensing.dispensedBy'] = refs.staffId;
     applyScope(q, user, 'facility', 'facility');
     const docs = await Request.find(q)
-      .select('requestNumber recipientName requestType facility status dispensing')
-      .populate('dispensing.deliveryDetails.courier', 'fullName')
+      .select('requestNumber recipientName requestType facility status dispensing handover')
       .populate('dispensing.dispensedBy', 'fullName')
       .sort({ 'dispensing.releaseDate': 1 })
       .limit(MAX_ROWS)
       .lean();
-    // The delivery address is left out on purpose: reports are shared more widely than request records.
     const rows = docs.map((r) => {
       const d = r.dispensing || {};
-      const dd = d.deliveryDetails || {};
+      const h = r.handover || {};
       return {
         requestNumber: r.requestNumber,
         recipientName: r.recipientName,
@@ -653,9 +652,9 @@ const builders = {
         dispensedMl: d.dispensedQuantityMl,
         releaseDate: d.releaseDate,
         dispensedBy: d.dispensedBy && d.dispensedBy.fullName,
-        courier: dd.courier && dd.courier.fullName,
-        deliveredAt: dd.deliveredAt,
-        receivedBy: dd.acknowledgedBy || d.receivingPerson,
+        receivedMl: h.quantityReceivedMl,
+        handedOverAt: h.handedOverAt,
+        receivedBy: h.receivedByName,
         status: r.status,
       };
     });
@@ -669,8 +668,8 @@ const builders = {
         col('dispensedMl', 'Dispensed (mL)', 'number'),
         col('releaseDate', 'Released', 'datetime'),
         col('dispensedBy', 'Released by'),
-        col('courier', 'Courier'),
-        col('deliveredAt', 'Delivered', 'datetime'),
+        col('receivedMl', 'Received (mL)', 'number'),
+        col('handedOverAt', 'Handed over', 'datetime'),
         col('receivedBy', 'Received by'),
         col('status', 'Status'),
       ],

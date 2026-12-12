@@ -1,29 +1,23 @@
-const { transitionError } = require('../../utils/transferRules');
 const { applyScope, assertInScope } = require('../../utils/scope');
 const v = require('../../validators/operationsValidators');
 
-const ok = { screeningStatus: 'Cleared', hasUnit: true, remarks: 'r' };
-
-describe('storage transfer rules', () => {
-  test('cleared milk can move to awaiting pasteurization', () => {
-    expect(transitionError('PendingScreening', 'AwaitingPasteurization', ok)).toBeNull();
+describe('fridge registration', () => {
+  const fridge = { name: 'Fridge 1', capacityMl: 20000, active: true };
+  test('needs only a name and a positive capacity limit', () => {
+    expect(v.createUnit.safeParse(fridge).success).toBe(true);
+    expect(v.createUnit.safeParse({ name: 'Fridge 1', capacityMl: 500 }).data.active).toBe(true);
+    expect(v.createUnit.safeParse({ ...fridge, capacityMl: 0 }).success).toBe(false);
+    expect(v.createUnit.safeParse({ ...fridge, name: '' }).success).toBe(false);
   });
-  test('uncleared milk cannot move to awaiting pasteurization', () => {
-    expect(transitionError('PendingScreening', 'AwaitingPasteurization', { ...ok, screeningStatus: 'Pending' })).toMatch(/Cleared/);
-    expect(transitionError('Quarantine', 'AwaitingPasteurization', { ...ok, screeningStatus: 'Failed' })).toMatch(/Cleared/);
+  test('old fields (code, facility, type, storage type) are ignored, not required', () => {
+    const parsed = v.createUnit.parse({ ...fridge, code: 'X', facility: 'Y', type: 'Bad', storageType: 'Raw' });
+    expect(parsed).toEqual(fridge);
+    expect(v.updateUnit.parse({ name: 'A', type: 'Bad', storageType: 'Pasteurized', code: 'X' })).toEqual({ name: 'A' });
   });
-  test('quarantined milk cannot return to pending screening', () => {
-    expect(transitionError('Quarantine', 'PendingScreening', ok)).toMatch(/Cannot move/);
-  });
-  test('disposal needs remarks but no unit', () => {
-    expect(transitionError('Quarantine', 'Disposed', { ...ok, hasUnit: false, remarks: '' })).toMatch(/Remarks/);
-    expect(transitionError('Quarantine', 'Disposed', { ...ok, hasUnit: false })).toBeNull();
-  });
-  test('non-disposal moves need a unit', () => {
-    expect(transitionError('PendingScreening', 'Quarantine', { ...ok, hasUnit: false })).toMatch(/storage unit/);
-  });
-  test('disposed and later-phase statuses are not transferable here', () => {
-    expect(transitionError('Disposed', 'Quarantine', ok)).toMatch(/cannot be transferred/);
+  test('occupied and remaining capacity are never accepted from the client', () => {
+    const parsed = v.updateUnit.parse({ occupiedMl: 5, remainingMl: 5, capacityMl: 100 });
+    expect(parsed).not.toHaveProperty('occupiedMl');
+    expect(parsed).not.toHaveProperty('remainingMl');
   });
 });
 

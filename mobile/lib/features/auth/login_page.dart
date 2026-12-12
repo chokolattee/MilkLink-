@@ -160,12 +160,6 @@ class _LoginScreenState extends State<LoginScreen> {
                                       : const Text('Log In', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
                                 ),
                               ),
-                              const SizedBox(height: 16),
-                              Text(
-                                'Authorized Pasig City Human Milk Bank staff access only.',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
-                              ),
                             ],
                           ),
                         ),

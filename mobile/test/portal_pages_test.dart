@@ -4,7 +4,6 @@ import 'package:milklink_mobile/components/local_fetch.dart';
 import 'package:milklink_mobile/components/record_list.dart';
 import 'package:milklink_mobile/features/operations/batch_mobile.dart';
 import 'package:milklink_mobile/features/operations/collection_mobile.dart';
-import 'package:milklink_mobile/features/operations/storage_mobile.dart';
 import 'package:milklink_mobile/features/staff/staff_home.dart';
 import 'package:milklink_mobile/features/staff/staff_request_pages.dart';
 import 'package:milklink_mobile/navigation/mobile_nav.dart';
@@ -151,13 +150,6 @@ void main() {
       expect(batchNextStep('PendingApproval', staff(['pasteurization.manage', 'laboratory.manage'])), isNull); // admins only
       expect(batchNextStep('PendingApproval', user('Admin'))?.$6, isTrue);
       expect(batchNextStep('Approved', user('Admin')), isNull);
-    });
-
-    test('a transfer starts only for movable items with a common target', () {
-      expect(transferStartError([{'status': 'Disposed'}]), isNotNull);
-      expect(transferStartError([{'status': 'PendingScreening', 'pendingTransfer': {'toStatus': 'Quarantine'}}]), isNotNull);
-      final first = storageTransitions.keys.firstWhere((s) => (storageTransitions[s] ?? const []).isNotEmpty);
-      expect(transferStartError([{'status': first}]), isNull);
     });
 
     test('the collection form link carries the schedule and donor', () {

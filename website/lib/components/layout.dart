@@ -2,6 +2,8 @@
 import 'package:milklink_shared/milklink_shared.dart';
 import 'package:milklink_website/ui_kit/ui_kit.dart';
 
+import 'responsive_grid.dart';
+
 /// Standard website page: title, optional subtitle and actions, then content.
 class PortalPage extends StatelessWidget {
   const PortalPage({super.key, required this.title, this.subtitle, this.actions = const [], required this.children});
@@ -92,21 +94,24 @@ class FieldList extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return LayoutBuilder(builder: (context, c) {
-      final cols = (c.maxWidth / minColumnWidth).floor().clamp(1, 3);
-      final w = (c.maxWidth - (cols - 1) * 16) / cols;
-      return Wrap(spacing: 16, runSpacing: 12, children: [
-        for (final (label, value) in fields)
-          SizedBox(
-            width: w,
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(label, style: theme.textTheme.bodySmall),
-              const SizedBox(height: 2),
-              SelectableText(value == null || value.isEmpty ? '—' : value, style: theme.textTheme.bodyLarge),
-            ]),
-          ),
-      ]);
-    });
+    // ResponsiveGrid, not LayoutBuilder: FieldList is often placed in dialogs,
+    // which measure intrinsic sizes (see responsive_grid.dart).
+    return ResponsiveGrid(
+      minItemWidth: minColumnWidth,
+      maxColumns: 3,
+      spacing: 16,
+      runSpacing: 12,
+      children: [for (final f in fields) _field(theme, f)],
+    );
+  }
+
+  Widget _field(ThemeData theme, (String, String?) f) {
+    final (label, value) = f;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+      Text(label, style: theme.textTheme.bodySmall),
+      const SizedBox(height: 2),
+      SelectableText(value == null || value.isEmpty ? '—' : value, style: theme.textTheme.bodyLarge),
+    ]);
   }
 }
 
@@ -207,15 +212,14 @@ class FormGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return LayoutBuilder(builder: (context, c) {
-      const gap = 16.0;
-      final cols = ((c.maxWidth + gap) / (minFieldWidth + gap)).floor().clamp(1, maxColumns);
-      final unit = (c.maxWidth - (cols - 1) * gap) / cols;
-      return Wrap(spacing: gap, runSpacing: gap, children: [
-        for (final f in children)
-          SizedBox(width: f.span >= cols ? c.maxWidth : unit * f.span + gap * (f.span - 1), child: f.child),
-      ]);
-    });
+    // ResponsiveGrid, not LayoutBuilder: forms sit in dialogs, which measure
+    // intrinsic sizes (see responsive_grid.dart).
+    return ResponsiveGrid(
+      minItemWidth: minFieldWidth,
+      maxColumns: maxColumns,
+      spans: [for (final f in children) f.span],
+      children: [for (final f in children) f.child],
+    );
   }
 }
 
@@ -291,12 +295,7 @@ class KpiGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return LayoutBuilder(builder: (context, c) {
-      const gap = 16.0;
-      final cols = ((c.maxWidth + gap) / (minCardWidth + gap)).floor().clamp(1, 4);
-      final w = (c.maxWidth - (cols - 1) * gap) / cols;
-      return Wrap(spacing: gap, runSpacing: gap, children: [for (final k in cards) SizedBox(width: w, child: k)]);
-    });
+    return ResponsiveGrid(minItemWidth: minCardWidth, maxColumns: 4, children: cards);
   }
 }
 

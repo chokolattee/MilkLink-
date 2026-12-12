@@ -25,8 +25,11 @@ module.exports = {
   async eligibleDonors(req, res) {
     ok(res, await schedules.eligibleDonors(req.valid.query));
   },
+  async getSchedule(req, res) {
+    ok(res, await schedules.get(req, req.params.id));
+  },
   async personnel(req, res) {
-    ok(res, await schedules.personnel(req));
+    ok(res, await schedules.personnel(req, req.valid.query));
   },
   async confirmSchedule(req, res) {
     ok(res, await schedules.confirm(req, req.params.id));
@@ -38,7 +41,7 @@ module.exports = {
     ok(res, await schedules.complete(req, req.params.id));
   },
   async assignSchedule(req, res) {
-    ok(res, await schedules.assign(req, req.params.id, req.valid.body.personnelId));
+    ok(res, await schedules.assign(req, req.params.id, req.valid.body));
   },
   async rescheduleSchedule(req, res) {
     ok(res, await schedules.reschedule(req, req.params.id, req.valid.body));
@@ -81,24 +84,14 @@ module.exports = {
     const { items, meta } = await inventory.list(req, req.valid.query, page(req));
     ok(res, items, meta);
   },
+  async storedCollections(req, res) {
+    ok(res, await inventory.storedCollections(req, req.valid.query));
+  },
   async inventorySummary(req, res) {
     ok(res, await inventory.summary(req));
   },
   async getInventory(req, res) {
     ok(res, await inventory.get(req, req.params.id));
-  },
-  async startTransfer(req, res) {
-    ok(res, await inventory.startTransfer(req, req.valid.body));
-  },
-  async confirmTransfer(req, res) {
-    ok(res, await inventory.confirmTransfer(req, req.valid.body));
-  },
-  async cancelTransfer(req, res) {
-    ok(res, await inventory.cancelTransfer(req, req.valid.body));
-  },
-
-  async expireInventory(req, res) {
-    ok(res, await inventory.expireDue(req));
   },
 
   // Batches

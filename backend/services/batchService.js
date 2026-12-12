@@ -1,12 +1,13 @@
 // Phase 6: pasteurization batches from cleared raw bags to released bottles.
 // MilkLink records each stage; staff decide outcomes under the official protocol.
-// No temperatures, durations or lab criteria are set here.
+// No temperatures, durations or lab criteria are set here: staff enter the tests
+// they ran and the machine readings, and the server only checks they are consistent.
 const { MilkBatch, Inventory, StorageUnit, Counter } = require('../models');
 const ApiError = require('../utils/ApiError');
 const { paginate, searchRegex, sortFrom } = require('../utils/query');
 const { withTransaction } = require('../utils/transaction');
 const { applyScope, assertInScope } = require('../utils/scope');
-const { nextStatus, bottlePlanErrors } = require('../utils/batchRules');
+const { nextStatus, bottlePlanErrors, MAX_BOTTLES, MAX_BOTTLE_ML } = require('../utils/batchRules');
 const audit = require('./auditService');
 
 const BAG_POPULATE = { path: 'donation', select: 'donationCode screeningStatus' };
@@ -38,7 +39,11 @@ async function list(req, query, pagination) {
 async function get(id) {
   const batch = await MilkBatch.findById(id)
     .populate('createdBy statusHistory.by processing.prePasteurization.recordedBy processing.pasteurization.recordedBy processing.postPasteurization.recordedBy processing.cooling.recordedBy processing.finalApproval.approvedBy', 'fullName')
-    .populate('donations', 'donationCode');
+    .populate({
+      path: 'donations',
+      select: 'donationCode donor collectionStatus screeningStatus',
+      populate: { path: 'donor', select: 'donorCode firstName middleName lastName' },
+    });
   if (!batch) throw ApiError.notFound('Batch not found');
   const bottles = await Inventory.find({ batch: batch._id, unitType: 'Bottle' }).select('-movements').sort({ bottleNumber: 1 });
   return { ...batch.toJSON(), bottleInventory: bottles.map((b) => b.toJSON()) };
@@ -47,7 +52,15 @@ async function get(id) {
 /** Creates a Draft batch. Bags move to Processing so they cannot be batched twice. */
 async function create(req, { bottles, notes }) {
   try {
-    return await withTransaction(async (session) => {
+    return await withTransaction((session) => createInSession(req, { bottles, notes }, session));
+  } catch (err) {
+    if (err && err.code === 11000) throw ApiError.conflict('One of these bags is already in another batch');
+    throw err;
+  }
+}
+
+/** Same as create, inside a transaction the caller owns. */
+async function createInSession(req, { bottles, notes }, session) {
       const ids = bottles.flatMap((b) => b.inventoryIds.map(String));
       const items = await Inventory.find({ _id: { $in: ids } }).populate(BAG_POPULATE).session(session);
       const bags = {};
@@ -91,11 +104,67 @@ async function create(req, { bottles, notes }) {
       }
       await audit.log({ req, action: 'batch.created', entityType: 'MilkBatch', entityId: batch._id, details: { bottles: batch.bottleCount, totalVolumeMl: batch.totalVolumeMl }, session });
       return batch;
-    });
-  } catch (err) {
-    if (err && err.code === 11000) throw ApiError.conflict('One of these bags is already in another batch');
-    throw err;
+}
+
+/**
+ * Called when a donation's screening is Cleared: its stored bags move to
+ * AwaitingPasteurization and go into Draft batches, one bag per bottle with the
+ * bag's volume as the planned fill. Staff review the Draft before starting it.
+ * Bags over the bottle limit, or with a pending transfer, stay for manual batching.
+ * Returns { batches, skipped }.
+ */
+async function autoBatchDonation(req, donation, session) {
+  const items = await Inventory.find({ donation: donation._id, unitType: 'Bag', status: 'PendingScreening', batch: null }).session(session);
+  const ready = [];
+  const skipped = [];
+  // Pasteurization freezer per facility: the first active unit with purpose AwaitingPasteurization.
+  const freezers = {};
+  const freezerFor = async (facility) => {
+    if (!(facility in freezers)) {
+      freezers[facility] = await StorageUnit.findOne({ facility, purpose: 'AwaitingPasteurization', active: true }).sort({ code: 1 }).session(session);
+    }
+    return freezers[facility];
+  };
+  for (const item of items) {
+    if (item.pendingTransfer) {
+      skipped.push(`${item.bagCode} has a pending transfer`);
+      continue;
+    }
+    const unit = await freezerFor(item.facility);
+    if (unit && unit.code !== item.storageUnit) {
+      const from = `${item.facility} / ${item.storageUnit}`;
+      const to = `${unit.facility} / ${unit.code}`;
+      item.movements.push({
+        type: 'Transfer',
+        by: req.user._id,
+        quantityMl: item.currentVolumeMl,
+        previousLocation: from,
+        newLocation: to,
+        previousStatus: item.status,
+        newStatus: 'AwaitingPasteurization',
+        receivingConfirmedBy: req.user._id,
+        receivingConfirmedAt: new Date(),
+        remarks: 'Moved automatically: donor screening cleared',
+      });
+      item.storageUnit = unit.code;
+    } else {
+      // No dedicated pasteurization freezer (the usual case since fridges are only
+      // Unpasteurized or Pasteurized): the bag stays in the fridge it was received into.
+      item.movements.push({ type: 'StatusChange', by: req.user._id, previousStatus: item.status, newStatus: 'AwaitingPasteurization', remarks: 'Donor screening cleared' });
+    }
+    item.status = 'AwaitingPasteurization';
+    await item.save({ session });
+    if (item.currentVolumeMl > MAX_BOTTLE_ML) skipped.push(`${item.bagCode} is over ${MAX_BOTTLE_ML} mL; batch it manually`);
+    else ready.push(item);
   }
+
+  const batches = [];
+  for (let i = 0; i < ready.length; i += MAX_BOTTLES) {
+    const chunk = ready.slice(i, i + MAX_BOTTLES);
+    const bottles = chunk.map((item) => ({ volumeMl: item.currentVolumeMl, inventoryIds: [item._id] }));
+    batches.push(await createInSession(req, { bottles, notes: `Created automatically when donation ${donation.donationCode} was cleared` }, session));
+  }
+  return { batches, skipped };
 }
 
 /** Returns the batch's raw bags to a status, e.g. on rejection or draft deletion. */
@@ -148,14 +217,21 @@ async function advance(req, id, step, outcome, input = {}) {
         batch.processingStatus = 'InProgress';
         break;
       case 'pre':
-        p.prePasteurization = { ...record, result: outcome };
+        p.prePasteurization = { ...record, result: outcome, tests: input.tests };
         if (outcome === 'Failed') batch.labStatus = 'Failed';
         break;
       case 'pasteurization':
-        p.pasteurization = { ...record, status: outcome };
+        p.pasteurization = {
+          ...record,
+          status: outcome,
+          machine: input.machine,
+          startedAt: input.startedAt,
+          completedAt: input.completedAt || (outcome === 'Completed' ? now : undefined),
+          parameters: { temperatureC: input.temperatureC, holdMinutes: input.holdMinutes },
+        };
         break;
       case 'post':
-        p.postPasteurization = { ...record, result: outcome };
+        p.postPasteurization = { ...record, result: outcome, tests: input.tests };
         batch.labStatus = outcome;
         break;
       case 'cooling':
@@ -163,6 +239,16 @@ async function advance(req, id, step, outcome, input = {}) {
         if (outcome === 'Completed') batch.processingStatus = 'Completed';
         break;
       case 'approval':
+        // The status machine already blocks skipped stages; this re-checks the stored records.
+        if (outcome === 'Approved') {
+          const missing = [
+            p.prePasteurization.result !== 'Passed' && 'pre-pasteurization test',
+            p.pasteurization.status !== 'Completed' && 'pasteurization',
+            p.postPasteurization.result !== 'Passed' && 'post-pasteurization test',
+            p.cooling.status !== 'Completed' && 'cooling',
+          ].filter(Boolean);
+          if (missing.length) throw ApiError.conflict(`Cannot approve: ${missing.join(', ')} not completed and passed`);
+        }
         p.finalApproval = { status: outcome, approvedBy: req.user._id, approvedAt: now, notes: input.notes };
         batch.approvalStatus = outcome;
         break;
@@ -240,4 +326,4 @@ async function releaseBottles(req, batch, expirationDate, session) {
   }
 }
 
-module.exports = { bagEligibility, eligibleBags, list, get, create, removeDraft, advance };
+module.exports = { bagEligibility, eligibleBags, list, get, create, autoBatchDonation, removeDraft, advance };

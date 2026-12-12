@@ -67,7 +67,6 @@ final PlatformPages mobilePages = {
   Modules.donations.path: (_, auth, __) => DonationsMobile(auth: auth),
   '${Modules.donations.path}/:id': (_, auth, p) => DonationDetailMobile(auth: auth, id: p['id']!),
   Modules.storage.path: (_, auth, __) => StorageMobile(auth: auth),
-  Modules.transfers.path: (_, auth, __) => TransfersMobile(auth: auth),
   Modules.batches.path: (_, auth, __) => BatchesMobile(auth: auth),
   '${Modules.batches.path}/new': (_, auth, __) => BatchCreateMobile(auth: auth),
   '${Modules.batches.path}/:id': (_, auth, p) => BatchDetailMobile(auth: auth, id: p['id']!),

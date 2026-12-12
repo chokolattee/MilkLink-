@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:milklink_shared/milklink_shared.dart';
 
+import '../components/responsive_grid.dart';
 import 'theme.dart';
 
 /// Building blocks of the donor and recipient website. These pages continue
@@ -244,11 +245,9 @@ class MemberGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return LayoutBuilder(builder: (context, c) {
-      final cols = ((c.maxWidth + gap) / (minWidth + gap)).floor().clamp(1, maxColumns);
-      final w = (c.maxWidth - (cols - 1) * gap) / cols;
-      return Wrap(spacing: gap, runSpacing: gap, children: [for (final x in children) SizedBox(width: w, child: x)]);
-    });
+    // A render-object grid, not LayoutBuilder, so it also works where a parent
+    // measures intrinsic sizes (see responsive_grid.dart).
+    return ResponsiveGrid(minItemWidth: minWidth, maxColumns: maxColumns, spacing: gap, runSpacing: gap, children: children);
   }
 }
 

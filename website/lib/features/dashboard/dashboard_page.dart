@@ -67,7 +67,7 @@ class _NewsPanel extends StatelessWidget {
                   contentPadding: EdgeInsets.zero,
                   leading: const Icon(Icons.event_outlined),
                   title: Text('${e['title']}'),
-                  subtitle: Text([day(e['date']), if (e['time'] != null) '${e['time']}', if (e['venue'] != null) '${e['venue']}'].join(' Â· ')),
+                  subtitle: Text([day(e['date']), if (e['time'] != null) '${e['time']}', if (e['venue'] != null) '${e['venue']}'].join(' · ')),
                   onTap: () => _go(context, Modules.news.path),
                 ),
             ]),
@@ -123,7 +123,6 @@ const _queues = <String, (String, IconData, String)>{
   'pickupsToday': ('Pickups today', Icons.today_outlined, '/app/schedules'),
   'myPickupsToday': ('My pickups today', Icons.person_pin_circle_outlined, '/app/schedules'),
   'donationsToReceive': ('Donations to receive', Icons.move_to_inbox_outlined, '/app/donations'),
-  'pendingTransfers': ('Transfers to confirm', Icons.swap_horiz, '/app/transfers'),
   'screeningPending': ('Awaiting screening decision', Icons.fact_check_outlined, '/app/donations'),
   'labTestsWaiting': ('Batches awaiting lab tests', Icons.biotech_outlined, '/app/laboratory'),
   'bagsAwaitingPasteurization': ('Bags awaiting pasteurization', Icons.local_fire_department_outlined, '/app/batches/new'),
@@ -166,12 +165,12 @@ Widget _activity(String title, List<Map<String, dynamic>> items, {bool showActor
                   dense: true,
                   contentPadding: EdgeInsets.zero,
                   leading: const Icon(Icons.history, size: 20),
-                  title: Text(statusLabel('${a['action']}'.replaceAll('_', ' ').replaceAll('.', ' Â· '))),
+                  title: Text(statusLabel('${a['action']}'.replaceAll('_', ' ').replaceAll('.', ' · '))),
                   subtitle: Text([
                     when(a['createdAt']),
                     if (showActor && a['actor'] is Map) '${a['actor']['fullName']} (${a['actor']['role']})',
                     if (a['entityType'] != null) '${a['entityType']}',
-                  ].join(' Â· ')),
+                  ].join(' · ')),
                 ),
             ]),
     );
@@ -210,7 +209,7 @@ class _StaffDashboard extends StatelessWidget {
         final stock = asMaps(d['stock']);
         return PortalPage(
           title: '${_greeting()}, ${auth.user!.fullName}',
-          subtitle: specs.isEmpty ? 'Staff portal' : 'Staff portal Â· $specs',
+          subtitle: specs.isEmpty ? 'Staff portal' : 'Staff portal · $specs',
           actions: [OutlinedButton.icon(onPressed: reload, icon: const Icon(Icons.refresh), label: const Text('Refresh'))],
           children: [
             if (queues.isEmpty) const InfoBanner('No work queues match your permissions. Ask an administrator if this is unexpected.'),
@@ -254,7 +253,7 @@ class _AdminDashboard extends StatelessWidget {
             KpiCard(label: label, value: '${v ?? 0}', icon: icon, tone: tone, caption: caption, onTap: () => _go(context, path));
         return PortalPage(
           title: 'Administration dashboard',
-          subtitle: 'Pasig City Human Milk Bank Â· live figures from MilkLink records',
+          subtitle: 'Pasig City Human Milk Bank · live figures from MilkLink records',
           actions: [
             OutlinedButton.icon(onPressed: reload, icon: const Icon(Icons.refresh), label: const Text('Refresh')),
             FilledButton.icon(onPressed: () => _go(context, Modules.reports.path), icon: const Icon(Icons.bar_chart), label: const Text('Reports')),
@@ -303,7 +302,7 @@ class _AdminDashboard extends StatelessWidget {
             gap,
             Panel(
               title: 'Inventory by facility and storage unit',
-              trailing: TextButton(onPressed: () => _go(context, Modules.storageUnits.path), child: const Text('Storage facilities')),
+              trailing: TextButton(onPressed: () => _go(context, Modules.storage.path), child: const Text('Inventory and Storage')),
               child: units.isEmpty
                   ? const Text('No milk is currently held.')
                   : _MiniTable(
@@ -311,7 +310,7 @@ class _AdminDashboard extends StatelessWidget {
                       numeric: const {2, 3},
                       rows: [
                         for (final u in units)
-                          [Text('${u['facility'] ?? 'Unassigned'}'), Text('${u['storageUnit'] ?? 'â€”'}'), Text('${u['units']}'), Text(ml(u['volumeMl']))],
+                          [Text('${u['facility'] ?? 'Unassigned'}'), Text('${u['storageUnit'] ?? '—'}'), Text('${u['units']}'), Text(ml(u['volumeMl']))],
                       ],
                     ),
             ),
@@ -358,7 +357,7 @@ class _AdminDashboard extends StatelessWidget {
                         headers: const ['When', 'Donor', 'Outpost', 'Status'],
                         rows: [
                           for (final s in upcoming)
-                            [Text(when(s['pickupAt'])), Text('${s['donorName']}'), Text('${s['outpost'] ?? 'â€”'}'), StatusBadge('${s['status']}')],
+                            [Text(when(s['pickupAt'])), Text('${s['donorName']}'), Text('${s['outpost'] ?? '—'}'), StatusBadge('${s['status']}')],
                         ],
                       ),
               ),

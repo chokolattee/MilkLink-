@@ -14,12 +14,12 @@ const activeRequestStatuses = [
 /// Request card used by every staff list.
 Widget staffRequestCard(BuildContext context, Map<String, dynamic> r) => RecordCard(
       title: '${r['requestNumber']}',
-      subtitle: '${r['childName'] ?? ''} Â· ${r['recipientName'] ?? ''}',
+      subtitle: '${r['childName'] ?? ''} · ${r['recipientName'] ?? ''}',
       status: requestLabel(r['status']),
       lines: [
-        (Icons.event, '${r['requestType']}${r['facility'] != null ? ' Â· ${r['facility']}' : ''} Â· ${day(r['requestDate'])}'),
+        (Icons.event, '${r['requestType']}${r['facility'] != null ? ' · ${r['facility']}' : ''} · ${day(r['requestDate'])}'),
         (Icons.local_drink_outlined,
-            'Requested ${ml(r['requestedQuantityMl'])}${r['approvedQuantityMl'] == null ? '' : ' Â· approved ${ml(r['approvedQuantityMl'])}'}'),
+            'Requested ${ml(r['requestedQuantityMl'])}${r['approvedQuantityMl'] == null ? '' : ' · approved ${ml(r['approvedQuantityMl'])}'}'),
       ],
       onTap: () => milkLinkGo(context, '/app/requests/${r['_id']}'),
     );
@@ -249,7 +249,7 @@ class _StaffRequestDetailMobileState extends State<StaffRequestDetailMobile> {
             Expanded(child: Text('${r['requestNumber']}', style: Theme.of(context).textTheme.titleLarge)),
             StatusBadge(requestLabel(st)),
           ])),
-          Inset(Text('${r['requestType']} Â· ${day(r['requestDate'])} Â· ${r['childName']}', style: Theme.of(context).textTheme.bodySmall)),
+          Inset(Text('${r['requestType']} · ${day(r['requestDate'])} · ${r['childName']}', style: Theme.of(context).textTheme.bodySmall)),
           if (val != null) ...[
             for (final m in (val['blocking'] as List?) ?? const []) Inset(ErrorBanner('$m')),
             for (final m in (val['warnings'] as List?) ?? const []) Inset(InfoBanner('$m', icon: Icons.warning_amber, color: MilkLinkColors.warning)),
@@ -281,7 +281,7 @@ class _StaffRequestDetailMobileState extends State<StaffRequestDetailMobile> {
               ('Willing to wait', r['willingToWait'] == true ? 'Yes' : 'No'),
               ('Child', '${r['childName']}'),
               ('Parent / guardian', '${r['recipientName']}'),
-              if (r['facility'] != null) ('Facility and ward', '${r['facility']} Â· ${r['ward'] ?? ''}'),
+              if (r['facility'] != null) ('Facility and ward', '${r['facility']} · ${r['ward'] ?? ''}'),
               ('Age at request', patient['ageDays'] == null ? null : '${patient['ageDays']} days'),
               ('Weight', patient['weightKg'] == null ? null : '${patient['weightKg']} kg'),
               ('Diagnosis', patient['diagnosis']?.toString()),
@@ -322,8 +322,8 @@ class _StaffRequestDetailMobileState extends State<StaffRequestDetailMobile> {
                   ListTile(
                     contentPadding: EdgeInsets.zero,
                     leading: const Icon(Icons.local_drink_outlined),
-                    title: Text('${mapOf(a['inventory'])['inventoryCode'] ?? ''} Â· batch ${mapOf(a['batch'])['batchNumber'] ?? 'â€”'}'),
-                    subtitle: Text('${mapOf(a['inventory'])['facility'] ?? ''} / ${mapOf(a['inventory'])['storageUnit'] ?? ''} Â· '
+                    title: Text('${mapOf(a['inventory'])['inventoryCode'] ?? ''} · batch ${mapOf(a['batch'])['batchNumber'] ?? '—'}'),
+                    subtitle: Text('${mapOf(a['inventory'])['facility'] ?? ''} / ${mapOf(a['inventory'])['storageUnit'] ?? ''} · '
                         'expires ${day(mapOf(a['inventory'])['expirationDate'])}'),
                     trailing: Text(ml(a['quantityMl'])),
                   ),
@@ -350,7 +350,7 @@ class _StaffRequestDetailMobileState extends State<StaffRequestDetailMobile> {
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   title: Text('${h['from'] == null ? '' : '${requestLabel(h['from'])} to '}${requestLabel(h['to'])}'),
-                  subtitle: Text([when(h['at']), if (h['by'] is Map) '${h['by']['fullName']}', if (h['note'] != null) '${h['note']}'].join(' Â· ')),
+                  subtitle: Text([when(h['at']), if (h['by'] is Map) '${h['by']['fullName']}', if (h['note'] != null) '${h['note']}'].join(' · ')),
                 ),
             ]),
           ),
@@ -435,7 +435,7 @@ class _ApproveSheetState extends State<_ApproveSheet> {
           });
         },
         children: [
-          Text('Requested: ${formatMl(widget.request['requestedQuantityMl'])}${_assessed == null ? '' : ' Â· Assessed: ${formatMl(_assessed)}'}'),
+          Text('Requested: ${formatMl(widget.request['requestedQuantityMl'])}${_assessed == null ? '' : ' · Assessed: ${formatMl(_assessed)}'}'),
           const SizedBox(height: 12),
           TextFormField(
             controller: _qty,
@@ -507,7 +507,7 @@ class _AllocateSheetState extends State<_AllocateSheet> {
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text('${b['inventoryCode']}', style: Theme.of(context).textTheme.titleSmall),
                   Text('${b['facility'] ?? ''} / ${b['storageUnit'] ?? ''}', style: Theme.of(context).textTheme.bodySmall),
-                  Text('Expires ${day(b['expirationDate'])} Â· ${ml(b['availableMl'])} available', style: Theme.of(context).textTheme.bodySmall),
+                  Text('Expires ${day(b['expirationDate'])} · ${ml(b['availableMl'])} available', style: Theme.of(context).textTheme.bodySmall),
                 ]),
               ),
               SizedBox(

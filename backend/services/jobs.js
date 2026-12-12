@@ -66,7 +66,7 @@ async function expiryAlerts(now = new Date()) {
   if (!expired && !soon) return 0;
   const staff = await notifications.staffWith('inventory.manage', 'storage.manage');
   const parts = [];
-  if (expired) parts.push(`${expired} released bottle(s) are past their expiration date and should be marked expired`);
+  if (expired) parts.push(`${expired} released bottle(s) are past their expiration date and cannot be allocated`);
   if (soon) parts.push(`${soon} bottle(s) expire within 3 days`);
   await notifications.notifyMany(staff, {
     type: 'inventory.expiry',
@@ -77,23 +77,69 @@ async function expiryAlerts(now = new Date()) {
   return expired + soon;
 }
 
-/** Tells request reviewers when released milk could now cover a waiting request. */
+// Raw (unpasteurized) milk still in storage. Its expiration is set at receiving:
+// 14 days after the earliest expression date.
+const RAW_HELD = ['PendingScreening', 'Quarantine', 'AwaitingPasteurization'];
+
+/**
+ * Warns admins and storage staff when stored raw milk expires within 7 days.
+ * One notice per donation and expiration date, so daily runs never repeat it.
+ * Only notifies: inventory status is not changed.
+ */
+async function rawMilkExpiryAlerts(now = new Date()) {
+  const rows = await Inventory.aggregate([
+    {
+      $match: {
+        unitType: 'Bag',
+        status: { $in: RAW_HELD },
+        expirationDate: { $ne: null, $lte: new Date(now.getTime() + 7 * 24 * HOUR) },
+      },
+    },
+    { $group: { _id: { donation: '$donation', expirationDate: '$expirationDate' }, bags: { $sum: 1 }, volumeMl: { $sum: '$currentVolumeMl' }, units: { $addToSet: '$storageUnit' } } },
+    { $lookup: { from: 'donations', localField: '_id.donation', foreignField: '_id', as: 'donation', pipeline: [{ $project: { donationCode: 1 } }] } },
+  ]);
+  if (!rows.length) return 0;
+  const staff = await notifications.staffWith('storage.manage', 'inventory.manage');
+  for (const r of rows) {
+    const code = r.donation[0] ? r.donation[0].donationCode : 'A donation';
+    const when = r._id.expirationDate.toISOString().slice(0, 10);
+    const past = r._id.expirationDate <= now;
+    await notifications.notifyMany(staff, {
+      type: 'inventory.expiry',
+      title: past ? 'Stored raw milk has expired' : 'Stored raw milk expires soon',
+      body: `${code}: ${r.bags} bag(s), ${r.volumeMl} mL in ${r.units.filter(Boolean).join(', ')} ${past ? 'expired' : 'expires'} on ${when}.`,
+      link: r._id.donation ? { entityType: 'Donation', entityId: r._id.donation } : null,
+      dedupeKey: `raw-expiry:${r._id.donation}:${when}`,
+    });
+  }
+  return rows.length;
+}
+
+/**
+ * Tells request admins when released milk could now cover a Pending request
+ * (one that stays Pending because stock was short). Reservation stays manual.
+ */
 async function waitingRequestAlerts() {
-  const waiting = await Request.find({ status: 'WaitingForMilkAvailability' }).select('requestNumber approvedQuantityMl').sort({ requestDate: 1 });
+  const waiting = await Request.find({ status: 'Pending' }).select('requestNumber requestedQuantityMl').sort({ requestDate: 1 });
   if (!waiting.length) return 0;
   const [row] = await Inventory.aggregate([
-    { $match: { unitType: 'Bottle', status: 'Released', $or: [{ expirationDate: null }, { expirationDate: { $gt: new Date() } }] } },
-    { $group: { _id: null, ml: { $sum: { $subtract: ['$currentVolumeMl', '$allocatedVolumeMl'] } } } },
+    {
+      $match: {
+        unitType: 'Bottle', status: 'Released', reservedFor: null, allocatedVolumeMl: { $lte: 0 },
+        $or: [{ expirationDate: null }, { expirationDate: { $gt: new Date() } }],
+      },
+    },
+    { $group: { _id: null, ml: { $sum: '$currentVolumeMl' } } },
   ]);
   const available = row ? row.ml : 0;
-  const coverable = waiting.filter((r) => r.approvedQuantityMl <= available);
+  const coverable = waiting.filter((r) => r.requestedQuantityMl <= available);
   if (!coverable.length) return 0;
   const staff = await notifications.staffWith('requests.manage');
   for (const r of coverable) {
     await notifications.notifyMany(staff, {
       type: 'request.milk_available',
-      title: 'Milk available for a waiting request',
-      body: `Released milk may now cover request ${r.requestNumber}. Use "Check availability" to approve it.`,
+      title: 'Milk available for a pending request',
+      body: `Released milk may now cover request ${r.requestNumber}. Open it to reserve bottles.`,
       link: { entityType: 'Request', entityId: r._id },
       dedupeKey: `request:${r._id}:available:${today()}`,
     });
@@ -155,7 +201,7 @@ async function articleFanOut(now = new Date()) {
   return due.length;
 }
 
-const JOBS = { pickupReminders, eventReminders, expiryAlerts, waitingRequestAlerts, announcementFanOut, articleFanOut };
+const JOBS = { pickupReminders, eventReminders, expiryAlerts, rawMilkExpiryAlerts, waitingRequestAlerts, announcementFanOut, articleFanOut };
 
 let timer = null;
 let running = false;

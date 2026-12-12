@@ -12,10 +12,9 @@ function errorHandler(err, req, res, next) {
   let error = err;
 
   if (err instanceof mongoose.Error.ValidationError) {
-    error = ApiError.badRequest(
-      'Validation failed',
-      Object.values(err.errors).map((e) => ({ field: e.path, message: e.message }))
-    );
+    const details = Object.values(err.errors).map((e) => ({ field: e.path, message: e.message }));
+    // Name the failing fields so the client never shows a bare "Validation failed".
+    error = ApiError.badRequest(`Validation failed: ${details.map((d) => d.message).join('; ')}`.slice(0, 500), details);
   } else if (err instanceof mongoose.Error.CastError) {
     error = ApiError.badRequest(`Invalid value for ${err.path}`);
   } else if (err && err.code === 11000) {

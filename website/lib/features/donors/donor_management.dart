@@ -133,7 +133,7 @@ class _DonorRecordPageState extends State<DonorRecordPage> {
         final archived = d['archivedAt'] != null;
         return DetailWorkspace(
           title: _donorName(d),
-          subtitle: '${d['donorCode']} Â· ${d['donorType']} donor Â· registered ${day(d['applicationDate'])}',
+          subtitle: '${d['donorCode']} · ${d['donorType']} donor · registered ${day(d['applicationDate'])}',
           status: archived ? 'Archived' : '${d['eligibilityStatus']}',
           onBack: () => milkLinkGo(context, Modules.donors.path),
           actions: [
@@ -179,7 +179,7 @@ class _DonorRecordPageState extends State<DonorRecordPage> {
                           contentPadding: EdgeInsets.zero,
                           leading: const Icon(Icons.child_care_outlined),
                           title: Text('${c['name']}'),
-                          subtitle: Text([day(c['dateOfBirth']), if (c['sex'] != null) '${c['sex']}'].join(' Â· ')),
+                          subtitle: Text([day(c['dateOfBirth']), if (c['sex'] != null) '${c['sex']}'].join(' · ')),
                         ),
                     ]),
             ),

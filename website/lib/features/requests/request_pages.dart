@@ -139,7 +139,7 @@ class _RequestsPageState extends State<RequestsPage> {
             TableCol.field('Recipient', 'recipientName', sortKey: 'recipientName', flex: 2),
             TableCol.field('Child', 'childName', sortKey: 'childName', flex: 2),
             TableCol('Type', (r) => Text('${r['requestType']}${r['facility'] != null ? '\n${r['facility']}' : ''}', maxLines: 2, overflow: TextOverflow.ellipsis),
-                sortKey: 'requestType', text: (r) => '${r['requestType']}${r['facility'] != null ? ' Â· ${r['facility']}' : ''}'),
+                sortKey: 'requestType', text: (r) => '${r['requestType']}${r['facility'] != null ? ' · ${r['facility']}' : ''}'),
             TableCol('Request date', (r) => Text(day(r['requestDate'])), sortKey: 'requestDate', text: (r) => day(r['requestDate'])),
             TableCol('Requested', (r) => Text(ml(r['requestedQuantityMl'])), sortKey: 'requestedQuantityMl', numeric: true,
                 text: (r) => ml(r['requestedQuantityMl'])),
@@ -1134,7 +1134,7 @@ class _RequestWorkspaceState extends State<RequestWorkspace> {
         final actions = _actions(r, val, reload);
         return DetailWorkspace(
           title: '${r['requestNumber']}',
-          subtitle: '${r['requestType']} request Â· ${day(r['requestDate'])} Â· ${r['childName']}',
+          subtitle: '${r['requestType']} request · ${day(r['requestDate'])} · ${r['childName']}',
           status: '${r['status']}',
           onBack: () => milkLinkGo(context, owner ? Modules.myRequests.path : Modules.requests.path),
           actions: [OutlinedButton.icon(onPressed: reload, icon: const Icon(Icons.refresh), label: const Text('Refresh'))],
@@ -1163,7 +1163,7 @@ class _RequestWorkspaceState extends State<RequestWorkspace> {
                   ('Child', '${r['childName']}'),
                   ('Parent / guardian', '${r['recipientName']}'),
                   ('Type', '${r['requestType']}'),
-                  ('Facility and ward', r['facility'] == null ? null : '${r['facility']} Â· ${r['ward'] ?? ''}'),
+                  ('Facility and ward', r['facility'] == null ? null : '${r['facility']} · ${r['ward'] ?? ''}'),
                   ('Age at request', patient['ageDays'] == null ? null : '${patient['ageDays']} days'),
                   ('Weight', patient['weightKg'] == null ? null : '${patient['weightKg']} kg'),
                   if (!owner) ('Diagnosis', patient['diagnosis']?.toString()),
@@ -1212,8 +1212,8 @@ class _RequestWorkspaceState extends State<RequestWorkspace> {
                       dense: true,
                       contentPadding: EdgeInsets.zero,
                       leading: const Icon(Icons.local_drink_outlined),
-                      title: Text('${mapOf(a['inventory'])['inventoryCode'] ?? ''} Â· batch ${mapOf(a['batch'])['batchNumber'] ?? 'â€”'}'),
-                      subtitle: Text('${mapOf(a['inventory'])['facility'] ?? ''} / ${mapOf(a['inventory'])['storageUnit'] ?? ''} Â· '
+                      title: Text('${mapOf(a['inventory'])['inventoryCode'] ?? ''} · batch ${mapOf(a['batch'])['batchNumber'] ?? '—'}'),
+                      subtitle: Text('${mapOf(a['inventory'])['facility'] ?? ''} / ${mapOf(a['inventory'])['storageUnit'] ?? ''} · '
                           'expires ${day(mapOf(a['inventory'])['expirationDate'])}'),
                       trailing: Text(ml(a['quantityMl'])),
                     ),
@@ -1251,7 +1251,7 @@ class _RequestWorkspaceState extends State<RequestWorkspace> {
                       dense: true,
                       contentPadding: EdgeInsets.zero,
                       title: Text('${h['from'] == null ? '' : '${requestLabel(h['from'])} to '}${requestLabel(h['to'])}'),
-                      subtitle: Text([when(h['at']), if (h['by'] is Map) '${h['by']['fullName']}', if (h['note'] != null) '${h['note']}'].join(' Â· ')),
+                      subtitle: Text([when(h['at']), if (h['by'] is Map) '${h['by']['fullName']}', if (h['note'] != null) '${h['note']}'].join(' · ')),
                     ),
                 ]),
               ),
@@ -1294,7 +1294,7 @@ class _ApproveDialogState extends State<_ApproveDialog> {
         child: Form(
           key: _form,
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('Requested: ${formatMl(widget.request['requestedQuantityMl'])}${assessed == null ? '' : ' Â· Assessed: ${formatMl(assessed)}'}'),
+            Text('Requested: ${formatMl(widget.request['requestedQuantityMl'])}${assessed == null ? '' : ' · Assessed: ${formatMl(assessed)}'}'),
             const SizedBox(height: 12),
             TextFormField(
               controller: _qty,

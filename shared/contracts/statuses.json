@@ -16,25 +16,15 @@
     "PasteurizedStorage",
     "PendingApproval",
     "Released",
+    "Reserved",
+    "Dispensed",
     "Expired",
     "Disposed"
   ],
   "batchStatuses": ["Draft", "PrePasteurizationTesting", "Pasteurization", "PostPasteurizationTesting", "Cooling", "PendingApproval", "Approved", "Rejected"],
   "labResults": ["Pending", "Passed", "Failed"],
   "requestTypes": ["Inpatient", "Outpatient"],
-  "requestStatuses": [
-    "Submitted",
-    "UnderReview",
-    "ForCorrection",
-    "Approved",
-    "WaitingForMilkAvailability",
-    "ForPreparation",
-    "ReadyForRelease",
-    "ForPickupOrDelivery",
-    "Completed",
-    "Rejected",
-    "Cancelled"
-  ],
+  "requestStatuses": ["Pending", "Reserved", "Done", "Canceled"],
   "contentStatuses": ["Draft", "Published", "Archived"],
   "syncStatuses": ["SavedLocally", "PendingSync", "Syncing", "Synced", "SyncFailed", "RequiresReview"]
 }

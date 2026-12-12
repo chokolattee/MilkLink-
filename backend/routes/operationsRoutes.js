@@ -15,8 +15,10 @@ schedules.use(authenticate());
 schedules.get('/mine', requireProfile('donor'), c.mySchedules);
 schedules.post('/', validate(v.createSchedule), c.createSchedule); // service checks donor vs staff
 schedules.get('/', collection, validate(v.listSchedules, 'query'), c.listSchedules);
-schedules.get('/personnel', collection, c.personnel);
+schedules.get('/personnel', collection, validate(v.personnelLookup, 'query'), c.personnel);
 schedules.get('/donors', collection, validate(v.donorLookup, 'query'), c.eligibleDonors);
+// After the fixed paths above, so '/personnel' and '/donors' are not read as ids.
+schedules.get('/:id', id, collection, c.getSchedule);
 schedules.post('/:id/confirm', id, collection, c.confirmSchedule);
 schedules.post('/:id/reject', id, collection, validate(v.reason), c.rejectSchedule);
 schedules.post('/:id/complete', id, collection, c.completeSchedule);
@@ -38,11 +40,8 @@ donations.post('/:id/waiver', id, collection, handleUpload(upload.single('file')
 const inventory = express.Router();
 inventory.use(authenticate());
 inventory.get('/', requirePermission('storage.manage', 'inventory.manage', 'collection.manage', 'laboratory.manage', 'pasteurization.manage'), validate(v.listInventory, 'query'), c.listInventory);
-inventory.get('/summary', requirePermission('storage.manage', 'inventory.manage', 'laboratory.manage'), c.inventorySummary);
-inventory.post('/transfers', requirePermission('storage.manage'), validate(v.startTransfer), c.startTransfer);
-inventory.post('/transfers/confirm', requirePermission('storage.manage'), validate(v.transferIds), c.confirmTransfer);
-inventory.post('/transfers/cancel', requirePermission('storage.manage'), validate(v.transferIds), c.cancelTransfer);
-inventory.post('/expire', requirePermission('inventory.manage', 'storage.manage'), c.expireInventory);
+inventory.get('/collections', requirePermission('storage.manage', 'inventory.manage'), validate(v.listStoredCollections, 'query'), c.storedCollections);
+inventory.get('/summary',requirePermission('storage.manage', 'inventory.manage', 'laboratory.manage'), c.inventorySummary);
 inventory.get('/:id', id, requirePermission('storage.manage', 'inventory.manage', 'collection.manage', 'laboratory.manage'), c.getInventory);
 
 const storageUnits = express.Router();
@@ -64,7 +63,7 @@ batches.post('/', pasteurization, validate(v.createBatch), c.createBatch);
 batches.delete('/:id', id, pasteurization, c.deleteBatch);
 batches.post('/:id/start', id, pasteurization, c.startBatch);
 batches.post('/:id/pre-pasteurization', id, lab, validate(v.labStep), c.preLab);
-batches.post('/:id/pasteurization', id, pasteurization, validate(v.processStep), c.pasteurization);
+batches.post('/:id/pasteurization', id, pasteurization, validate(v.pasteurizationStep), c.pasteurization);
 batches.post('/:id/post-pasteurization', id, lab, validate(v.labStep), c.postLab);
 batches.post('/:id/cooling', id, pasteurization, validate(v.coolingStep), c.cooling);
 batches.post('/:id/approval', id, requireRole('Admin', 'SuperAdmin'), validate(v.approval), c.approval);

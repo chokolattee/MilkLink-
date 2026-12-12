@@ -177,7 +177,8 @@ class PanelRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(builder: (context, c) {
-      final fits = c.maxWidth >= minWidth * children.length;
+      // Expanded needs a width limit; without one, stack the panels.
+      final fits = c.hasBoundedWidth && c.maxWidth >= minWidth * children.length;
       if (!fits) {
         return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           for (var i = 0; i < children.length; i++) ...[if (i > 0) const SizedBox(height: MilkLinkSpacing.md), children[i]],

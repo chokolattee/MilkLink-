@@ -14,7 +14,7 @@ String myRequestPath(dynamic id) => '${Modules.myRequests.path}/$id';
 
 String _age(dynamic dob) {
   final d = parseDate(dob);
-  if (d == null) return 'â€”';
+  if (d == null) return '—';
   final days = DateTime.now().difference(d).inDays;
   if (days < 60) return '$days days';
   final months = (days / 30.44).floor();
@@ -74,8 +74,8 @@ class RecipientHome extends StatelessWidget {
                   ? 'Approved and waiting for milk to become available. You will be notified.'
                   : active['status'] == 'ForCorrection'
                       ? 'Staff asked for a correction. Open the request to fix and resubmit it.'
-                      : '${active['requestType']} Â· requested ${ml(active['requestedQuantityMl'])}'
-                          '${active['approvedQuantityMl'] == null ? '' : ' Â· approved ${ml(active['approvedQuantityMl'])}'}',
+                      : '${active['requestType']} · requested ${ml(active['requestedQuantityMl'])}'
+                          '${active['approvedQuantityMl'] == null ? '' : ' · approved ${ml(active['approvedQuantityMl'])}'}',
               action: 'Track my request',
               onAction: () => milkLinkGo(context, Modules.myRequests.path),
             )
@@ -126,8 +126,8 @@ class RecipientHome extends StatelessWidget {
                     for (final r in requests.take(3))
                       ListTile(
                         contentPadding: EdgeInsets.zero,
-                        title: Text('${r['requestNumber']} Â· ${ml(r['requestedQuantityMl'])}'),
-                        subtitle: Text('${r['requestType']} Â· ${day(r['requestDate'])}'),
+                        title: Text('${r['requestNumber']} · ${ml(r['requestedQuantityMl'])}'),
+                        subtitle: Text('${r['requestType']} · ${day(r['requestDate'])}'),
                         trailing: StatusBadge(requestLabel(r['status'])),
                         onTap: () => milkLinkGo(context, myRequestPath(r['_id'])),
                       ),
@@ -341,7 +341,7 @@ class _MyRequestDetailMobileState extends State<MyRequestDetailMobile> {
             Expanded(child: Text('${r['requestNumber']}', style: Theme.of(context).textTheme.titleLarge)),
             StatusBadge(requestLabel(st)),
           ])),
-          Inset(Text('${r['requestType']} request Â· ${day(r['requestDate'])} Â· ${r['childName'] ?? ''}', style: Theme.of(context).textTheme.bodySmall)),
+          Inset(Text('${r['requestType']} request · ${day(r['requestDate'])} · ${r['childName'] ?? ''}', style: Theme.of(context).textTheme.bodySmall)),
           if (st == 'ForCorrection')
             Inset(InfoBanner('Staff asked for a correction: ${mapOf(r['approval'])['decisionReason'] ?? 'see the progress below'}.',
                 icon: Icons.info_outline, color: MilkLinkColors.warning)),
@@ -361,7 +361,7 @@ class _MyRequestDetailMobileState extends State<MyRequestDetailMobile> {
               ('Approved', ml(r['approvedQuantityMl'])),
               ('Dispensed', ml(disp['dispensedQuantityMl'])),
               ('Willing to wait', r['willingToWait'] == true ? 'Yes' : 'No'),
-              if (r['facility'] != null) ('Facility and ward', '${r['facility']} Â· ${r['ward'] ?? ''}'),
+              if (r['facility'] != null) ('Facility and ward', '${r['facility']} · ${r['ward'] ?? ''}'),
               if (patient['weightKg'] != null) ('Weight at request', '${patient['weightKg']} kg'),
               ('Reviewer note', mapOf(r['approval'])['decisionReason']?.toString()),
             ]),
@@ -570,7 +570,7 @@ class AssessmentMobile extends StatelessWidget {
                   ListTile(
                     contentPadding: EdgeInsets.zero,
                     title: Text(ml(h['assessedQuantityMl'])),
-                    subtitle: Text('${day(h['periodStart'])} to ${day(h['periodEnd'])}${h['notes'] != null ? ' Â· ${h['notes']}' : ''}'),
+                    subtitle: Text('${day(h['periodStart'])} to ${day(h['periodEnd'])}${h['notes'] != null ? ' · ${h['notes']}' : ''}'),
                   ),
               ]),
             ),

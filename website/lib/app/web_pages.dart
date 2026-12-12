@@ -70,7 +70,6 @@ final PlatformPages webPages = {
   Modules.laboratory.path: (_, auth, __) => BatchStagePage(auth: auth, view: BatchView.laboratory),
   Modules.pasteurization.path: (_, auth, __) => BatchStagePage(auth: auth, view: BatchView.pasteurization),
   Modules.storage.path: (_, auth, __) => StoragePage(auth: auth),
-  Modules.transfers.path: (_, auth, __) => TransfersPage(auth: auth),
 
   // Information
   Modules.news.path: (_, auth, p) => NewsPage(auth: auth, type: p.query['type']),

@@ -8,12 +8,18 @@ const { ok, created } = require('../utils/response');
 
 const optText = (max) => z.string().trim().max(max).optional();
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const contactNumber = z
+  .string()
+  .trim()
+  .max(20)
+  .regex(/^[0-9+()\-\s]*$/, 'Use digits, spaces, +, ( ) or - only')
+  .optional();
 const fields = {
-  name: trimmed(100),
-  barangay: optText(100),
-  address: optText(300),
+  name: trimmed(100, 2),
+  barangay: trimmed(100),
+  address: trimmed(300, 5),
   contactPerson: optText(150),
-  contactNumber: optText(20),
+  contactNumber,
   operatingDays: z.array(z.enum(DAYS)).max(7).optional(),
   operatingHours: optText(60),
   assignedPersonnel: z.array(z.string().regex(/^[a-f\d]{24}$/i, 'Invalid id')).max(20).optional(),
@@ -66,5 +72,8 @@ router.post('/', admin, validate(createOutpost), async (req, res) => created(res
 router.patch('/:id', validate(idParam, 'params'), admin, validate(updateOutpost), async (req, res) =>
   ok(res, await service.update(req, req.params.id, req.valid.body))
 );
+// Deletes only an outpost nothing refers to (no schedules, donations or staff scopes).
+// Used outposts are deactivated instead, so history keeps its outpost name.
+router.delete('/:id', validate(idParam, 'params'), admin, async (req, res) => ok(res, await service.remove(req, req.params.id)));
 
 module.exports = router;

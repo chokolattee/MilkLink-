@@ -32,6 +32,15 @@ const scheduleSchema = new Schema(
     pickupAt: { type: Date, required: true },
     outpost: { type: String, trim: true, maxlength: 100 },
     assignedPersonnel: { type: ObjectId, ref: 'User', default: null },
+    // Collector named by staff who has no MilkLink account. Only one of
+    // assignedPersonnel and manualPersonnel is set at a time; no user account is created.
+    manualPersonnel: {
+      type: new Schema({
+        fullName: { type: String, required: true, trim: true, maxlength: 150 },
+        contactNumber: { type: String, trim: true, maxlength: 20 },
+      }, { _id: false }),
+      default: undefined,
+    },
     status: { type: String, enum: statuses.scheduleStatuses, default: 'Requested' },
     donation: { type: ObjectId, ref: 'Donation', default: null },
     // Donor's estimate when requesting. Not a collection record: staff record the
@@ -40,10 +49,15 @@ const scheduleSchema = new Schema(
       { _id: false, volumeMl: { type: Number, min: 1, max: 5000, required: true }, label: { type: String, trim: true, maxlength: 100 } },
     ],
     estimatedVolumeMl: { type: Number, min: 0, default: 0 },
+    // Which registered child (Donor.children._id) this milk is for. Chosen by the donor
+    // when they have several children; set automatically when they have exactly one.
+    // Null on older records and when not known. Copied to the bags when staff record the collection.
+    child: { type: ObjectId, default: null },
     contactPerson: { type: String, maxlength: 150 },
     notes: { type: String, maxlength: 2000 },
     assignmentHistory: [
-      { _id: false, personnel: { type: ObjectId, ref: 'User' }, by: { type: ObjectId, ref: 'User' }, at: { type: Date, default: Date.now } },
+      // personnel for an account; manualName/manualContact for a collector without one.
+      { _id: false, personnel: { type: ObjectId, ref: 'User' }, manualName: String, manualContact: String, by: { type: ObjectId, ref: 'User' }, at: { type: Date, default: Date.now } },
     ],
     rescheduleHistory: [
       { _id: false, from: Date, to: Date, reason: String, by: { type: ObjectId, ref: 'User' }, at: { type: Date, default: Date.now } },
