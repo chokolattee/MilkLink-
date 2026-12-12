@@ -21,6 +21,16 @@ String? coverUrl(Map<String, dynamic> item) {
   return c is Map ? c['secureUrl']?.toString() : null;
 }
 
+/// Gallery images of a content item (populated File records), in order.
+/// Items saved before galleries existed have none.
+List<({String id, String url})> contentImages(Map<String, dynamic> item) => [
+      for (final f in (item['images'] as List?) ?? const [])
+        if (f is Map && f['secureUrl'] != null) (id: '${f['_id'] ?? f['id']}', url: '${f['secureUrl']}'),
+    ];
+
+/// Most gallery images one item may hold (the backend checks again).
+const maxContentImages = 20;
+
 /// Event time range, e.g. "09:00–11:30", or just the start time.
 String eventTimes(Map<String, dynamic> e) {
   final start = e['time']?.toString();

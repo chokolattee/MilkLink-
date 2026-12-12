@@ -182,6 +182,16 @@ class _ContentManagementPageState extends State<ContentManagementPage> {
   /// Opens the editor, saves the item, then applies cover image changes.
   /// The cover is uploaded after the save because it needs the item's id.
   Future<void> _edit([RecordRow? item]) async {
+    // List rows carry only the cover; the detail call adds the gallery images.
+    if (item != null) {
+      try {
+        item = mapOf((await _api.get('/content/admin/$_t/${item['_id']}')).data);
+      } catch (e) {
+        if (mounted) showSnack(context, errorText(e));
+        return;
+      }
+      if (!mounted) return;
+    }
     final result = await showDialog<ContentEditorResult>(
       context: context,
       barrierDismissible: false,
@@ -210,8 +220,63 @@ class _ContentManagementPageState extends State<ContentManagementPage> {
     } catch (e) {
       message = 'Saved, but the cover image was not updated: ${errorText(e)}';
     }
+    if (id != null && (result.newImages.isNotEmpty || result.removedImageIds.isNotEmpty)) {
+      final failed = await _syncGallery(id, result);
+      if (failed.isNotEmpty) message = 'Saved, but some gallery images were not updated:\n${failed.join('\n')}';
+    }
     if (mounted) showSnack(context, message);
     await _q.load();
+  }
+
+  /// Removes the images the admin removed, then uploads new ones one per
+  /// request so progress can be shown and one bad file does not block the rest.
+  /// Returns a message per failed image.
+  Future<List<String>> _syncGallery(String id, ContentEditorResult result) async {
+    final failed = <String>[];
+    final total = result.removedImageIds.length + result.newImages.length;
+    final progress = ValueNotifier<int>(0);
+    if (mounted) {
+      showDialog(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => PopScope(
+          canPop: false,
+          child: AlertDialog(
+            title: const Text('Updating gallery images'),
+            content: SizedBox(
+              width: 360,
+              child: ValueListenableBuilder<int>(
+                valueListenable: progress,
+                builder: (_, done, __) => Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  LinearProgressIndicator(value: total == 0 ? null : done / total),
+                  const SizedBox(height: 8),
+                  Text('$done of $total done'),
+                ]),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+    for (final fileId in result.removedImageIds) {
+      try {
+        await _api.delete('/content/admin/$_t/$id/images/$fileId');
+      } catch (e) {
+        failed.add('Could not remove an image: ${errorText(e)}');
+      }
+      progress.value++;
+    }
+    for (final f in result.newImages) {
+      try {
+        await _api.multipart('/content/admin/$_t/$id/images', fields: const {}, files: [f]);
+      } catch (e) {
+        failed.add('${f.filename}: ${errorText(e)}');
+      }
+      progress.value++;
+    }
+    if (mounted) Navigator.of(context, rootNavigator: true).pop();
+    progress.dispose();
+    return failed;
   }
 
   Future<void> _view(RecordRow item) async {

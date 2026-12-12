@@ -37,6 +37,9 @@ content.post('/admin/:type/:id/publish', authenticate(), manager, typeId, c.publ
 content.post('/admin/:type/:id/archive', authenticate(), manager, typeId, c.archive);
 content.post('/admin/:type/:id/cover', authenticate(), manager, typeId, handleUpload(upload.single('file')), c.cover);
 content.delete('/admin/:type/:id/cover', authenticate(), manager, typeId, c.removeCover);
+// Gallery images: several files per call in the "files" field; one removed at a time.
+content.post('/admin/:type/:id/images', authenticate(), manager, typeId, handleUpload(upload.array('files', 10)), c.addImages);
+content.delete('/admin/:type/:id/images/:fileId', authenticate(), manager, validate(v.typeImageParam, 'params'), c.removeImage);
 
 content.get('/:type/facets', optionalAuth, type, c.facets);
 content.get('/:type', optionalAuth, type, list, c.list);

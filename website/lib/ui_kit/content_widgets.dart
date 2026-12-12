@@ -68,6 +68,98 @@ class ContentCover extends StatelessWidget {
   }
 }
 
+/// Opens [urls] full size, starting at [index]; arrows move between them.
+Future<void> showImagePreview(BuildContext context, List<String> urls, {int index = 0}) {
+  return showDialog(
+    context: context,
+    barrierColor: Colors.black87,
+    builder: (_) => _ImagePreview(urls: urls, start: index),
+  );
+}
+
+class _ImagePreview extends StatefulWidget {
+  const _ImagePreview({required this.urls, required this.start});
+  final List<String> urls;
+  final int start;
+
+  @override
+  State<_ImagePreview> createState() => _ImagePreviewState();
+}
+
+class _ImagePreviewState extends State<_ImagePreview> {
+  late int _i = widget.start;
+
+  @override
+  Widget build(BuildContext context) {
+    final many = widget.urls.length > 1;
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      insetPadding: const EdgeInsets.all(24),
+      child: Stack(alignment: Alignment.center, children: [
+        InteractiveViewer(
+          child: Image.network(widget.urls[_i],
+              fit: BoxFit.contain,
+              semanticLabel: 'Image ${_i + 1} of ${widget.urls.length}',
+              errorBuilder: (_, __, ___) => const Text('Image unavailable', style: TextStyle(color: Colors.white))),
+        ),
+        Positioned(
+          top: 0,
+          right: 0,
+          child: IconButton.filledTonal(tooltip: 'Close', icon: const Icon(Icons.close), onPressed: () => Navigator.pop(context)),
+        ),
+        if (many) ...[
+          Positioned(
+            left: 0,
+            child: IconButton.filledTonal(
+                tooltip: 'Previous', icon: const Icon(Icons.chevron_left), onPressed: () => setState(() => _i = (_i - 1) % widget.urls.length)),
+          ),
+          Positioned(
+            right: 0,
+            child: IconButton.filledTonal(
+                tooltip: 'Next', icon: const Icon(Icons.chevron_right), onPressed: () => setState(() => _i = (_i + 1) % widget.urls.length)),
+          ),
+          Positioned(
+            bottom: 0,
+            child: Text('${_i + 1} / ${widget.urls.length}', style: const TextStyle(color: Colors.white)),
+          ),
+        ],
+      ]),
+    );
+  }
+}
+
+/// Gallery of a content item: fixed 4:3 thumbnails in a wrapping grid.
+/// Tapping one opens it full size. Nothing when the item has no images.
+class ContentGallery extends StatelessWidget {
+  const ContentGallery(this.item, {super.key, this.tileWidth = 160});
+  final Map<String, dynamic> item;
+  final double tileWidth;
+
+  @override
+  Widget build(BuildContext context) {
+    final urls = contentImages(item).map((e) => e.url).toList();
+    if (urls.isEmpty) return const SizedBox.shrink();
+    return Wrap(spacing: 8, runSpacing: 8, children: [
+      for (var i = 0; i < urls.length; i++)
+        SizedBox(
+          width: tileWidth,
+          height: tileWidth * 3 / 4,
+          child: Material(
+            clipBehavior: Clip.antiAlias,
+            borderRadius: BorderRadius.circular(8),
+            child: InkWell(
+              onTap: () => showImagePreview(context, urls, index: i),
+              child: Image.network(urls[i],
+                  fit: BoxFit.cover,
+                  semanticLabel: 'Image ${i + 1}',
+                  errorBuilder: (_, __, ___) => const Center(child: Icon(Icons.broken_image_outlined))),
+            ),
+          ),
+        ),
+    ]);
+  }
+}
+
 /// Shows a content item in full ("View details").
 Future<void> showContentDialog(BuildContext context, String type, Map<String, dynamic> item,
     {List<Widget> actions = const [], bool showAudience = false}) {
@@ -107,6 +199,12 @@ Future<void> showContentDialog(BuildContext context, String type, Map<String, dy
               const SizedBox(height: 12),
             ],
             SelectableText(body, style: const TextStyle(height: 1.5)),
+            if (contentImages(item).isNotEmpty) ...[
+              const SizedBox(height: 16),
+              const Text('Gallery', style: TextStyle(fontWeight: FontWeight.w600)),
+              const SizedBox(height: 8),
+              ContentGallery(item),
+            ],
           ]),
         ),
       ),
@@ -183,10 +281,17 @@ class ContentCard extends StatelessWidget {
 /// What the editor returns: the JSON body, plus cover image changes to apply
 /// after the item is saved (the cover is a separate upload).
 class ContentEditorResult {
-  const ContentEditorResult({required this.body, this.newCover, this.removeCover = false});
+  const ContentEditorResult(
+      {required this.body, this.newCover, this.removeCover = false, this.newImages = const [], this.removedImageIds = const []});
   final Map<String, dynamic> body;
   final UploadFile? newCover;
   final bool removeCover;
+
+  /// Gallery images to upload after the save, in order.
+  final List<UploadFile> newImages;
+
+  /// Saved gallery images the admin removed; all others are kept.
+  final List<String> removedImageIds;
 }
 
 /// Editor for all three content types. Loads categories and tags from
@@ -226,6 +331,10 @@ class _ContentEditorDialogState extends State<ContentEditorDialog> {
   late final String? _existingCover = coverUrl(widget.initial ?? const {});
   UploadFile? _newCover;
   bool _removeCover = false;
+
+  late final List<({String id, String url})> _savedImages = contentImages(widget.initial ?? const {});
+  final Set<String> _removedImages = {};
+  final List<UploadFile> _newImages = [];
 
   List<String> _categories = [];
   List<String> _knownTags = [];
@@ -390,7 +499,96 @@ class _ContentEditorDialogState extends State<ContentEditorDialog> {
       body['registrationStatus'] = _regOpen ? 'Open' : 'Closed';
     }
     if (!mounted) return;
-    Navigator.pop(context, ContentEditorResult(body: body, newCover: _newCover, removeCover: _removeCover));
+    Navigator.pop(
+      context,
+      ContentEditorResult(
+        body: body,
+        newCover: _newCover,
+        removeCover: _removeCover,
+        newImages: List.of(_newImages),
+        removedImageIds: _removedImages.toList(),
+      ),
+    );
+  }
+
+  int get _imageCount => _savedImages.length - _removedImages.length + _newImages.length;
+
+  Future<void> _addImages() async {
+    final r = await pickImages(room: maxContentImages - _imageCount);
+    if (!mounted) return;
+    setState(() => _newImages.addAll(r.files));
+    if (r.messages.isNotEmpty) showSnack(context, r.messages.join('\n'));
+  }
+
+  /// One gallery tile: 4:3 preview with a remove (or undo) button.
+  Widget _imageTile({required Widget image, required VoidCallback onToggle, bool removed = false, VoidCallback? onOpen, String? label}) {
+    return SizedBox(
+      width: 150,
+      height: 112,
+      child: Stack(fit: StackFit.expand, children: [
+        Material(
+          clipBehavior: Clip.antiAlias,
+          borderRadius: BorderRadius.circular(8),
+          child: InkWell(onTap: onOpen, child: Opacity(opacity: removed ? 0.35 : 1, child: image)),
+        ),
+        if (label != null)
+          Positioned(
+            left: 4,
+            bottom: 4,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(4)),
+              child: Text(label, style: const TextStyle(color: Colors.white, fontSize: 11)),
+            ),
+          ),
+        Positioned(
+          top: 4,
+          right: 4,
+          child: IconButton.filledTonal(
+            visualDensity: VisualDensity.compact,
+            tooltip: removed ? 'Keep this image' : 'Remove this image',
+            icon: Icon(removed ? Icons.undo : Icons.close, size: 18),
+            onPressed: onToggle,
+          ),
+        ),
+      ]),
+    );
+  }
+
+  Widget _galleryField() {
+    final kept = _savedImages.where((e) => !_removedImages.contains(e.id)).map((e) => e.url).toList();
+    return _section(
+      'Gallery images (optional)',
+      help: 'Shown in the details, separate from the cover. JPG, PNG or WebP, up to 5 MB each, at most $maxContentImages images.',
+      Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          for (final s in _savedImages)
+            _imageTile(
+              image: Image.network(s.url, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const Center(child: Icon(Icons.broken_image_outlined))),
+              removed: _removedImages.contains(s.id),
+              onOpen: kept.contains(s.url) ? () => showImagePreview(context, kept, index: kept.indexOf(s.url)) : null,
+              onToggle: () => setState(() => _removedImages.contains(s.id) ? _removedImages.remove(s.id) : _removedImages.add(s.id)),
+            ),
+          for (final f in _newImages)
+            _imageTile(
+              image: Image.memory(f.bytes, fit: BoxFit.cover, semanticLabel: f.filename),
+              label: 'New',
+              onToggle: () => setState(() => _newImages.remove(f)),
+            ),
+        ]),
+        if (_removedImages.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text('${_removedImages.length} image(s) will be removed when you save.', style: Theme.of(context).textTheme.bodySmall),
+          ),
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
+          onPressed: _imageCount >= maxContentImages ? null : _addImages,
+          icon: const Icon(Icons.add_photo_alternate_outlined),
+          label: const Text('Add images'),
+        ),
+      ]),
+    );
   }
 
   Widget _section(String label, Widget child, {String? help}) => Padding(
@@ -571,6 +769,7 @@ class _ContentEditorDialogState extends State<ContentEditorDialog> {
                 validator: (v) => Validators.required(v, _event ? 'Description' : 'Content'),
               ),
               _coverField(),
+              _galleryField(),
               _section('Category and tags', Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 _categoryField(),
                 const SizedBox(height: 12),

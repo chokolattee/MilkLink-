@@ -62,6 +62,13 @@ module.exports = {
   async removeCover(req, res) {
     ok(res, await content.removeCover(req, req.valid.params.type, req.valid.params.id));
   },
+  async addImages(req, res) {
+    ok(res, await content.addImages(req, req.valid.params.type, req.valid.params.id, req.files));
+  },
+  async removeImage(req, res) {
+    const { type, id, fileId } = req.valid.params;
+    ok(res, await content.removeImage(req, type, id, fileId));
+  },
   async attendance(req, res) {
     ok(res, await content.markAttendance(req, req.params.id, req.valid.body));
   },

@@ -60,7 +60,12 @@ function typeOf(type) {
   return t;
 }
 
-const COVER = { path: 'coverImage', select: 'secureUrl mimeType sensitive format bytes originalFilename' };
+const IMAGE_FIELDS = 'secureUrl mimeType sensitive format bytes originalFilename';
+const COVER = { path: 'coverImage', select: IMAGE_FIELDS };
+// Cover plus gallery, for detail views. Lists keep only the cover.
+const MEDIA = [COVER, { path: 'images', select: IMAGE_FIELDS }];
+// Most gallery images one item may hold.
+const MAX_IMAGES = 20;
 const PEOPLE = [
   { path: 'updatedBy', select: 'fullName' },
   { path: 'publishedBy', select: 'fullName' },
@@ -113,7 +118,7 @@ async function listVisible(type, user, query, pagination) {
 async function getVisible(type, user, id) {
   const { Model } = typeOf(type);
   const item = await Model.findOne({ _id: id, ...(await visibleFor(type, user)) })
-    .populate(COVER)
+    .populate(MEDIA)
     .populate(type === 'articles' ? { path: 'author', select: 'fullName' } : []);
   if (!item) throw ApiError.notFound('Not found');
   return readerView(item, type, user);
@@ -227,7 +232,7 @@ async function adminList(type, user, query, pagination) {
 async function adminGet(type, user, id) {
   const { Model } = typeOf(type);
   const item = await Model.findOne({ _id: id, ...manageFilter(user) })
-    .populate(COVER)
+    .populate(MEDIA)
     .populate(PEOPLE)
     .populate(type === 'events' ? { path: 'participants.user', select: 'fullName role contactNumber' } : []);
   if (!item) throw ApiError.notFound('Not found');
@@ -369,7 +374,7 @@ async function setCover(req, type, id, file) {
     req, action: `${entity.toLowerCase()}.cover_set`, entityType: entity, entityId: item._id,
     details: { fileId: String(doc._id), bytes: doc.bytes, format: doc.format },
   });
-  return Model.findById(item._id).populate(COVER).populate(PEOPLE);
+  return Model.findById(item._id).populate(MEDIA).populate(PEOPLE);
 }
 
 async function removeFile(fileId, actor) {
@@ -381,13 +386,58 @@ async function removeCover(req, type, id) {
   const { Model, entity } = typeOf(type);
   const item = await managedItem(type, req.user, id);
   const old = item.coverImage;
-  if (!old) return Model.findById(item._id).populate(COVER).populate(PEOPLE);
+  if (!old) return Model.findById(item._id).populate(MEDIA).populate(PEOPLE);
   item.coverImage = null;
   item.updatedBy = req.user._id;
   await item.save();
   await removeFile(old, req.user);
   await audit.log({ req, action: `${entity.toLowerCase()}.cover_removed`, entityType: entity, entityId: item._id });
-  return Model.findById(item._id).populate(COVER).populate(PEOPLE);
+  return Model.findById(item._id).populate(MEDIA).populate(PEOPLE);
+}
+
+/**
+ * Adds gallery images. Each file is checked by fileService (real type by magic
+ * bytes, JPG/PNG/WebP, 5 MB) and stored in Cloudinary as its own File record.
+ * All or nothing: if one upload fails, the ones already stored are removed.
+ */
+async function addImages(req, type, id, files) {
+  if (!files || !files.length) throw ApiError.badRequest('Attach the images in the "files" field');
+  const { Model, entity, cover } = typeOf(type);
+  const item = await managedItem(type, req.user, id);
+  const current = (item.images || []).length;
+  if (current + files.length > MAX_IMAGES) {
+    throw ApiError.badRequest(`An item can hold at most ${MAX_IMAGES} images (it has ${current})`, [{ field: 'files', message: 'Too many images' }]);
+  }
+  const stored = [];
+  try {
+    for (const file of files) {
+      stored.push(await fileService.createFile(file, cover, { uploadedBy: req.user._id, related: { model: entity, id: item._id } }));
+    }
+    // $push keeps images another manager added meanwhile.
+    await Model.updateOne(
+      { _id: item._id },
+      { $push: { images: { $each: stored.map((d) => d._id) } }, $set: { updatedBy: req.user._id } }
+    );
+  } catch (err) {
+    await Promise.all(stored.map((d) => fileService.deleteFile(d, req.user).catch(() => {})));
+    throw err;
+  }
+  await audit.log({
+    req, action: `${entity.toLowerCase()}.images_added`, entityType: entity, entityId: item._id,
+    details: { fileIds: stored.map((d) => String(d._id)) },
+  });
+  return Model.findById(item._id).populate(MEDIA).populate(PEOPLE);
+}
+
+/** Removes one gallery image and deletes its file. Other images stay. */
+async function removeImage(req, type, id, fileId) {
+  const { Model, entity } = typeOf(type);
+  const item = await managedItem(type, req.user, id);
+  if (!(item.images || []).some((f) => String(f) === String(fileId))) throw ApiError.notFound('Image not found');
+  await Model.updateOne({ _id: item._id }, { $pull: { images: fileId }, $set: { updatedBy: req.user._id } });
+  await removeFile(fileId, req.user);
+  await audit.log({ req, action: `${entity.toLowerCase()}.image_removed`, entityType: entity, entityId: item._id, details: { fileId: String(fileId) } });
+  return Model.findById(item._id).populate(MEDIA).populate(PEOPLE);
 }
 
 // ---------- events ----------
@@ -453,6 +503,6 @@ async function myEvents(user) {
 module.exports = {
   TYPES, DEFAULT_CATEGORIES, audiencesFor, visibleFilter, visibleFor, viewerGroups, registrationError,
   listVisible, getVisible, facets, listTaxonomy, createTaxonomy,
-  adminList, adminGet, create, update, publish, archive, setCover, removeCover,
+  adminList, adminGet, create, update, publish, archive, setCover, removeCover, addImages, removeImage, MAX_IMAGES,
   register, unregister, markAttendance, myEvents,
 };

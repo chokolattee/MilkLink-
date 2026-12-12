@@ -14,6 +14,9 @@ const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 // secure URL, format, size and original name of the upload.
 const shared = {
   coverImage: { type: ObjectId, ref: 'File', default: null },
+  // Gallery images shown in the content details, in display order. Each is its
+  // own File record (Cloudinary upload), separate from the cover image.
+  images: { type: [{ type: ObjectId, ref: 'File' }], default: [] },
   category: { type: String, trim: true, maxlength: 80, default: null },
   tags: { type: [{ type: String, trim: true, maxlength: 40 }], default: [] },
   targetAudience: [{ type: String, enum: AUDIENCES }],
