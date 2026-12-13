@@ -741,7 +741,7 @@ class _AvailabilityCard extends StatelessWidget {
         Row(children: [
           Icon(Icons.inventory_2_outlined, color: color),
           const SizedBox(width: 10),
-          Text('Milk availability', style: theme.textTheme.titleMedium?.copyWith(color: MilkLinkColors.heading, fontWeight: FontWeight.w700)),
+          Flexible(child: Text('Milk availability', style: theme.textTheme.titleMedium?.copyWith(color: MilkLinkColors.heading, fontWeight: FontWeight.w700))),
         ]),
         const SizedBox(height: 10),
         Text(

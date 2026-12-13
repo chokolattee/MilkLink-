@@ -195,7 +195,7 @@ class _AddressCard extends StatelessWidget {
       color: selected ? MilkLinkColors.paleBlue.withValues(alpha: 0.6) : Colors.white,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(MilkLinkRadii.lg),
-        side: BorderSide(color: selected ? MilkLinkColors.primary : const Color(0xFFE3EAF4), width: selected ? 2 : 1),
+        side: BorderSide(color: selected ? MilkLinkColors.primary : MilkLinkColors.cardBorder, width: selected ? 2 : 1),
       ),
       child: InkWell(
         onTap: onSelect,

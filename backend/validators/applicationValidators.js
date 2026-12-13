@@ -172,6 +172,13 @@ const addressUpdate = z
   .superRefine((a, ctx) => checkAddress(a, !a.outsidePasig, ctx))
   .transform((a) => normalizeAddress(a, !a.outsidePasig));
 
+// Account profile address (Edit Profile). Same rules as the application
+// address; province is kept only for addresses outside Pasig City.
+const profileAddress = z
+  .object({ outsidePasig: z.boolean(), ...addressFields, province: z.string().trim().max(100).optional().default('') })
+  .superRefine((a, ctx) => checkAddress(a, !a.outsidePasig, ctx))
+  .transform((a) => ({ ...normalizeAddress(a, !a.outsidePasig), province: a.outsidePasig ? a.province : '' }));
+
 const donorSelfUpdate = z.object({
   contactNumber: phone.optional(),
   email: optionalEmail,
@@ -216,6 +223,7 @@ module.exports = {
   listDonors,
   listRecipients,
   donorSelfUpdate,
+  profileAddress,
   donorStaffUpdate,
   eligibility,
   recipientSelfUpdate,

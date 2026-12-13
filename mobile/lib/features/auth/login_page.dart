@@ -182,7 +182,8 @@ InputDecoration _roundedDecoration(String label, IconData icon) => InputDecorati
 class _BottomWavePainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
-    final backPaint = Paint()..color = const Color(0xFFE3F2FD);
+    // Brand palette (was Material blue 50/100, slightly off the MilkLink blues).
+    final backPaint = Paint()..color = MilkLinkColors.paleBlue;
     final backPath = Path()
       ..moveTo(0, size.height * 0.35)
       ..quadraticBezierTo(size.width * 0.25, 0, size.width * 0.55, size.height * 0.3)
@@ -192,7 +193,7 @@ class _BottomWavePainter extends CustomPainter {
       ..close();
     canvas.drawPath(backPath, backPaint);
 
-    final frontPaint = Paint()..color = const Color(0xFFBBDEFB);
+    final frontPaint = Paint()..color = MilkLinkColors.lightBlue;
     final frontPath = Path()
       ..moveTo(0, size.height * 0.65)
       ..quadraticBezierTo(size.width * 0.3, size.height * 0.35, size.width * 0.65, size.height * 0.65)

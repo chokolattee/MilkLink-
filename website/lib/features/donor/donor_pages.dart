@@ -459,7 +459,7 @@ class _CollectionLocations extends StatelessWidget {
                       child: Row(children: [
                         const Icon(Icons.phone_outlined, size: 16, color: MilkLinkColors.text),
                         const SizedBox(width: 6),
-                        Text('${o['contactNumber']}', style: theme.textTheme.bodySmall),
+                        Flexible(child: Text('${o['contactNumber']}', style: theme.textTheme.bodySmall)),
                       ]),
                     ),
                 ]),
@@ -1081,7 +1081,7 @@ class _VerifiedBox extends StatelessWidget {
         Row(children: [
           Icon(icon, size: 18, color: color),
           const SizedBox(width: 6),
-          Text(title, style: Theme.of(context).textTheme.titleSmall?.copyWith(color: color)),
+          Flexible(child: Text(title, style: Theme.of(context).textTheme.titleSmall?.copyWith(color: color))),
         ]),
         const SizedBox(height: 8),
         child,

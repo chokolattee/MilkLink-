@@ -7,6 +7,7 @@ import '../../components/mobile_dialogs.dart';
 import '../../components/mobile_records.dart';
 import '../../components/record_list.dart';
 import '../staff/recipient_records.dart' show WebsiteNote;
+import 'edit_profile_mobile.dart';
 
 // ------------------------------------------------------------ Notifications
 
@@ -303,23 +304,13 @@ class AccountMobile extends StatefulWidget {
 }
 
 class _AccountMobileState extends State<AccountMobile> {
-  final _contactForm = GlobalKey<FormState>();
-  late final TextEditingController _email = TextEditingController(text: widget.auth.user?.email ?? '');
-  late final TextEditingController _contact = TextEditingController(text: widget.auth.user?.contactNumber ?? '');
-
-  final _pwForm = GlobalKey<FormState>();
-  final _current = TextEditingController();
-  final _next = TextEditingController();
-  final _confirm = TextEditingController();
+  late final ProfileApi _profiles = ProfileApi(widget.auth);
+  late Future<AccountProfile> _profile = _profiles.load();
 
   String? _busy; // which section is saving
 
-  @override
-  void dispose() {
-    for (final c in [_email, _contact, _current, _next, _confirm]) {
-      c.dispose();
-    }
-    super.dispose();
+  Future<void> _editProfile() async {
+    if (await openEditProfile(context, widget.auth) && mounted) setState(() => _profile = _profiles.load());
   }
 
   Future<void> _run(String section, Future<void> Function() action, String done) async {
@@ -333,23 +324,8 @@ class _AccountMobileState extends State<AccountMobile> {
     widget.auth.updateUser(result.data as Map<String, dynamic>);
   }
 
-  Future<void> _saveContact() async {
-    if (!_contactForm.currentState!.validate()) return;
-    await _run('contact', () => _patchMe({'email': _email.text.trim(), 'contactNumber': _contact.text.trim()}), 'Contact details saved.');
-  }
-
   Future<void> _toggleEmail(bool enabled) =>
       _run('email', () => _patchMe({'emailNotifications': enabled}), enabled ? 'Email updates turned on.' : 'Email updates turned off.');
-
-  Future<void> _changePassword() async {
-    if (!_pwForm.currentState!.validate()) return;
-    await _run('password', () async {
-      await widget.auth.changePassword(_current.text, _next.text);
-      _current.clear();
-      _next.clear();
-      _confirm.clear();
-    }, 'Password changed. Other devices were signed out.');
-  }
 
   Future<void> _logoutAll() async {
     final ok = await showConfirmSheet(context,
@@ -366,45 +342,50 @@ class _AccountMobileState extends State<AccountMobile> {
         if (u == null) return const SizedBox.shrink();
         return ListView(padding: const EdgeInsets.only(top: 6, bottom: 96), children: [
           SectionCard(
+            title: 'Profile',
+            child: FutureBuilder<AccountProfile>(
+              future: _profile,
+              builder: (context, snap) {
+                final address = snap.data?.addressLine ?? '';
+                return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  Row(children: [
+                    ProfileAvatar(api: widget.auth.api, user: u, radius: 32),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text(u.fullName, style: Theme.of(context).textTheme.titleMedium),
+                        Text('@${u.username}', style: Theme.of(context).textTheme.bodySmall),
+                      ]),
+                    ),
+                  ]),
+                  const SizedBox(height: 12),
+                  FactList([
+                    ('Email address', u.email ?? 'Not provided'),
+                    ('Mobile number', u.contactNumber),
+                    if (snap.data?.addressEditable ?? false) ('Address', address.isEmpty ? null : address),
+                    if (snap.hasError) ('Address', 'Could not load. Pull to refresh or open Edit profile.'),
+                  ]),
+                  FilledButton.icon(style: wideButton, onPressed: _editProfile, icon: const Icon(Icons.edit_outlined), label: const Text('Edit profile')),
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    style: wideOutlined,
+                    onPressed: () => openChangePassword(context, widget.auth),
+                    icon: const Icon(Icons.lock_outline),
+                    label: const Text('Change password'),
+                  ),
+                ]);
+              },
+            ),
+          ),
+          SectionCard(
             title: 'Account details',
             child: FactList([
-              ('Name', u.fullName),
-              ('Username', u.username),
               ('Role', u.role),
               ('Status', statusLabel(u.accountStatus)),
               if (u.isStaff) ('Permissions', u.permissions.map((p) => permissionLabels[p] ?? p).join(', ')),
               if (u.facilities.isNotEmpty) ('Facilities', u.facilities.join(', ')),
               if (u.outposts.isNotEmpty) ('Outposts', u.outposts.join(', ')),
             ]),
-          ),
-          SectionCard(
-            title: 'Contact details',
-            child: Form(
-              key: _contactForm,
-              child: Column(children: [
-                TextFormField(
-                  controller: _contact,
-                  decoration: const InputDecoration(labelText: 'Contact number'),
-                  keyboardType: TextInputType.phone,
-                  autofillHints: const [AutofillHints.telephoneNumber],
-                  validator: Validators.phone,
-                ),
-                const SizedBox(height: 12),
-                TextFormField(
-                  controller: _email,
-                  decoration: const InputDecoration(labelText: 'Email address (optional)'),
-                  keyboardType: TextInputType.emailAddress,
-                  autofillHints: const [AutofillHints.email],
-                  validator: Validators.optionalEmail,
-                ),
-                const SizedBox(height: 12),
-                FilledButton(
-                  style: wideButton,
-                  onPressed: _busy == null ? _saveContact : null,
-                  child: Text(_busy == 'contact' ? 'Saving…' : 'Save contact details'),
-                ),
-              ]),
-            ),
           ),
           SectionCard(
             title: 'Notifications',
@@ -416,32 +397,6 @@ class _AccountMobileState extends State<AccountMobile> {
               subtitle: Text(u.email == null
                   ? 'Optional. Add an email address above to receive emails. In-app notifications always stay on.'
                   : 'Optional. In-app notifications always stay on.'),
-            ),
-          ),
-          SectionCard(
-            title: 'Change password',
-            child: Form(
-              key: _pwForm,
-              child: Column(children: [
-                PasswordField(controller: _current, label: 'Current password', validator: (v) => Validators.required(v, 'Current password')),
-                const SizedBox(height: 12),
-                PasswordField(
-                  controller: _next,
-                  label: 'New password',
-                  validator: (v) {
-                    final p = Validators.passwordProblems(v ?? '', username: u.username);
-                    return p.isEmpty ? null : 'Needs: ${p.join(', ')}';
-                  },
-                ),
-                const SizedBox(height: 12),
-                PasswordField(controller: _confirm, label: 'Confirm new password', validator: (v) => v == _next.text ? null : 'Passwords do not match'),
-                const SizedBox(height: 12),
-                FilledButton(
-                  style: wideButton,
-                  onPressed: _busy == null ? _changePassword : null,
-                  child: Text(_busy == 'password' ? 'Changing…' : 'Change password'),
-                ),
-              ]),
             ),
           ),
           SectionCard(

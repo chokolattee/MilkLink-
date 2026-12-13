@@ -123,8 +123,12 @@ Future<T?> showActionSheet<T>(BuildContext context, {String? title, required Lis
   return showModalBottomSheet<T>(
     context: context,
     showDragHandle: true,
+    // Scroll-controlled + scrollable: many actions on a landscape phone
+    // would otherwise overflow the default half-height sheet.
+    isScrollControlled: true,
     builder: (ctx) => SafeArea(
-      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      child: SingleChildScrollView(
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         if (title != null)
           Padding(
             padding: const EdgeInsets.fromLTRB(MilkLinkSpacing.md, 0, MilkLinkSpacing.md, 8),
@@ -143,6 +147,7 @@ Future<T?> showActionSheet<T>(BuildContext context, {String? title, required Lis
           ),
         const SizedBox(height: 8),
       ]),
+      ),
     ),
   );
 }

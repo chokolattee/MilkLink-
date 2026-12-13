@@ -554,7 +554,7 @@ class _FeaturedContent extends StatelessWidget {
       margin: EdgeInsets.zero,
       clipBehavior: Clip.antiAlias,
       elevation: 0,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(MilkLinkRadii.xl), side: const BorderSide(color: Color(0xFFE3EAF4))),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(MilkLinkRadii.xl), side: const BorderSide(color: MilkLinkColors.cardBorder)),
       child: InkWell(
         onTap: onOpen,
         child: LayoutBuilder(

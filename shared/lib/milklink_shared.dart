@@ -13,6 +13,7 @@ export 'src/api/api_client.dart';
 export 'src/auth/token_store.dart';
 export 'src/auth/app_user.dart';
 export 'src/auth/auth_controller.dart';
+export 'src/profile/account_profile.dart';
 export 'src/util/common.dart';
 export 'src/util/links.dart';
 export 'src/util/file_pick.dart';

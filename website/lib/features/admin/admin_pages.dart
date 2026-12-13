@@ -583,12 +583,8 @@ class _AuditLogsPageState extends State<AuditLogsPage> {
         if (sel == null)
           table
         else
-          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Expanded(flex: 3, child: table),
-            const SizedBox(width: MilkLinkSpacing.md),
-            Expanded(
-              flex: 2,
-              child: Panel(
+          LayoutBuilder(builder: (context, c) {
+          final detail = Panel(
                 title: '${sel['action']}',
                 trailing: IconButton(tooltip: 'Close', icon: const Icon(Icons.close), onPressed: () => setState(() => _selected = null)),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -609,9 +605,18 @@ class _AuditLogsPageState extends State<AuditLogsPage> {
                         style: const TextStyle(fontFamily: 'monospace', fontSize: 12)),
                   ),
                 ]),
-              ),
-            ),
-          ]),
+              );
+          // Side by side only when both fit; tablets and phones show the
+          // selected entry above the table.
+          if (c.maxWidth < 900) {
+            return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [detail, gap, table]);
+          }
+          return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Expanded(flex: 3, child: table),
+            const SizedBox(width: MilkLinkSpacing.md),
+            Expanded(flex: 2, child: detail),
+          ]);
+          }),
       ],
     );
   }

@@ -7,6 +7,7 @@ import '../../components/layout.dart';
 import '../../components/paged_query.dart';
 import '../../components/portal_table.dart';
 import '../../components/records.dart';
+import 'edit_profile_web.dart';
 
 // ============================================================ notifications
 
@@ -330,25 +331,33 @@ class AccountSettingsPage extends StatefulWidget {
 }
 
 class _AccountSettingsPageState extends State<AccountSettingsPage> {
-  final _contactForm = GlobalKey<FormState>();
-  late final _email = TextEditingController(text: widget.auth.user!.email ?? '');
-  late final _contact = TextEditingController(text: widget.auth.user!.contactNumber ?? '');
-
-  final _pwForm = GlobalKey<FormState>();
-  final _current = TextEditingController();
-  final _next = TextEditingController();
-  final _confirm = TextEditingController();
-
   String? _busy; // which section is saving
   String? _error;
   String? _success;
 
-  @override
-  void dispose() {
-    for (final c in [_email, _contact, _current, _next, _confirm]) {
-      c.dispose();
-    }
-    super.dispose();
+  // Unsaved edits in the Edit Profile and Change Password forms.
+  bool _profileDirty = false;
+  bool _passwordDirty = false;
+  bool get _dirty => _profileDirty || _passwordDirty;
+
+  void _formSaved(String message) {
+    setState(() {
+      _error = null;
+      _success = message;
+    });
+    if (MemberSite.of(context)) showMemberToast(context, title: message);
+  }
+
+  /// Member website: switch section, asking first if a form has unsaved edits.
+  Future<void> _openTab(int i) async {
+    if (i == _tab) return;
+    if (_dirty && !await confirmDiscardProfile(context)) return;
+    if (!mounted) return;
+    setState(() {
+      _tab = i;
+      _profileDirty = false;
+      _passwordDirty = false;
+    });
   }
 
   Future<void> _run(String section, Future<void> Function() action, String successMessage) async {
@@ -374,23 +383,8 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
     widget.auth.updateUser(mapOf(result.data));
   }
 
-  Future<void> _saveContact() async {
-    if (!_contactForm.currentState!.validate()) return;
-    await _run('contact', () => _patchMe({'email': _email.text.trim(), 'contactNumber': _contact.text.trim()}), 'Contact details saved.');
-  }
-
   Future<void> _toggleEmail(bool enabled) =>
       _run('email', () => _patchMe({'emailNotifications': enabled}), enabled ? 'Email updates turned on.' : 'Email updates turned off.');
-
-  Future<void> _changePassword() async {
-    if (!_pwForm.currentState!.validate()) return;
-    await _run('password', () async {
-      await widget.auth.changePassword(_current.text, _next.text);
-      _current.clear();
-      _next.clear();
-      _confirm.clear();
-    }, 'Password changed. Other devices were signed out.');
-  }
 
   Future<void> _logoutAll() async {
     final ok = await confirmDialog(context, title: 'Sign out everywhere?', message: 'This signs you out on every device, including this one.', confirm: 'Sign out');
@@ -405,7 +399,7 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
 
   static const _sections = [
     ('Overview', Icons.person_outline),
-    ('Contact and updates', Icons.contact_phone_outlined),
+    ('Edit profile', Icons.manage_accounts_outlined),
     ('Password and security', Icons.lock_outline),
     ('Privacy and consents', Icons.privacy_tip_outlined),
   ];
@@ -427,28 +421,8 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
         );
 
     final body = switch (_tab) {
-      1 => sectionCard('Contact and updates', 'How the Human Milk Bank reaches you.', [
-          Form(
-            key: _contactForm,
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              FormGrid(maxColumns: 2, children: [
-                FormSpan(TextFormField(
-                  controller: _contact,
-                  decoration: const InputDecoration(labelText: 'Contact number', prefixIcon: Icon(Icons.phone_outlined)),
-                  keyboardType: TextInputType.phone,
-                  validator: Validators.phone,
-                )),
-                FormSpan(TextFormField(
-                  controller: _email,
-                  decoration: const InputDecoration(labelText: 'Email address (optional)', prefixIcon: Icon(Icons.email_outlined)),
-                  keyboardType: TextInputType.emailAddress,
-                  validator: Validators.optionalEmail,
-                )),
-              ]),
-              const SizedBox(height: 12),
-              _saveButton('Save contact details', 'contact', _saveContact),
-            ]),
-          ),
+      1 => sectionCard('Edit profile', 'Your picture, sign-in name, contact details and home address.', [
+          EditProfileForm(auth: widget.auth, onDirtyChanged: (d) => setState(() => _profileDirty = d), onSaved: _formSaved),
           const SizedBox(height: 24),
           Container(
             padding: const EdgeInsets.all(16),
@@ -466,25 +440,7 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
           ),
         ]),
       2 => sectionCard('Password and security', 'Keep your account safe. Changing the password signs out your other devices.', [
-          Form(
-            key: _pwForm,
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              PasswordField(controller: _current, label: 'Current password', validator: (v) => Validators.required(v, 'Current password')),
-              const SizedBox(height: 12),
-              PasswordField(
-                controller: _next,
-                label: 'New password',
-                validator: (v) {
-                  final p = Validators.passwordProblems(v ?? '', username: u.username);
-                  return p.isEmpty ? null : 'Needs: ${p.join(', ')}';
-                },
-              ),
-              const SizedBox(height: 12),
-              PasswordField(controller: _confirm, label: 'Confirm new password', validator: (v) => v == _next.text ? null : 'Passwords do not match'),
-              const SizedBox(height: 12),
-              _saveButton('Change password', 'password', _changePassword),
-            ]),
-          ),
+          ChangePasswordForm(auth: widget.auth, onDirtyChanged: (d) => setState(() => _passwordDirty = d), onSaved: _formSaved),
           const Divider(height: 40),
           Row(children: [
             const Icon(Icons.devices_outlined, color: MilkLinkColors.primary),
@@ -508,7 +464,7 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
               padding: const EdgeInsets.only(bottom: 12),
               child: Container(
                 padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(border: Border.all(color: const Color(0xFFE3EAF4)), borderRadius: BorderRadius.circular(MilkLinkRadii.lg)),
+                decoration: BoxDecoration(border: Border.all(color: MilkLinkColors.cardBorder), borderRadius: BorderRadius.circular(MilkLinkRadii.lg)),
                 child: Row(children: [
                   CircleAvatar(backgroundColor: MilkLinkColors.primary.withValues(alpha: 0.1), child: Icon(c.$1, color: MilkLinkColors.primary)),
                   const SizedBox(width: 14),
@@ -584,13 +540,13 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
                   selectedColor: MilkLinkColors.primary,
                   leading: Icon(_sections[i].$2),
                   title: Text(_sections[i].$1, style: TextStyle(fontWeight: _tab == i ? FontWeight.w700 : FontWeight.w500)),
-                  onTap: () => setState(() => _tab = i),
+                  onTap: () => _openTab(i),
                 ),
             ]),
           )
         : Wrap(spacing: 8, runSpacing: 8, children: [
             for (var i = 0; i < _sections.length; i++)
-              ChoiceChip(avatar: Icon(_sections[i].$2, size: 18), label: Text(_sections[i].$1), selected: _tab == i, onSelected: (_) => setState(() => _tab = i)),
+              ChoiceChip(avatar: Icon(_sections[i].$2, size: 18), label: Text(_sections[i].$1), selected: _tab == i, onSelected: (_) => _openTab(i)),
           ]);
 
     return PortalPage(
@@ -606,12 +562,7 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
             gradient: const LinearGradient(colors: [MilkLinkColors.primary, MilkLinkColors.secondary]),
           ),
           child: Wrap(spacing: 24, runSpacing: 16, crossAxisAlignment: WrapCrossAlignment.center, children: [
-            CircleAvatar(
-              radius: 44,
-              backgroundColor: Colors.white,
-              child: Text(u.fullName.isEmpty ? '?' : u.fullName[0],
-                  style: const TextStyle(color: MilkLinkColors.primary, fontSize: 36, fontWeight: FontWeight.w700)),
-            ),
+            CircleAvatar(radius: 47, backgroundColor: Colors.white, child: ProfileAvatar(api: widget.auth.api, user: u, radius: 44)),
             Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
               Text(u.fullName, style: theme.textTheme.headlineSmall?.copyWith(color: Colors.white, fontWeight: FontWeight.w700)),
               const SizedBox(height: 4),
@@ -643,16 +594,26 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
     );
   }
 
-  Widget _saveButton(String label, String section, VoidCallback onPressed) => Align(
-        alignment: Alignment.centerLeft,
-        child: FilledButton(
-          onPressed: _busy == null ? onPressed : null,
-          child: _busy == section ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : Text(label),
-        ),
-      );
-
   @override
   Widget build(BuildContext context) {
+    // Back navigation with unsaved profile or password edits asks first.
+    return PopScope(
+      canPop: !_dirty,
+      onPopInvokedWithResult: (didPop, _) async {
+        if (didPop) return;
+        if (await confirmDiscardProfile(context) && context.mounted) {
+          setState(() => _profileDirty = _passwordDirty = false);
+          // Pop after the rebuild so canPop is already true.
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) Navigator.of(context).maybePop();
+          });
+        }
+      },
+      child: _content(context),
+    );
+  }
+
+  Widget _content(BuildContext context) {
     return ListenableBuilder(
       listenable: widget.auth,
       builder: (context, _) {
@@ -669,13 +630,28 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
               Panel(
                 title: 'Account details',
                 trailing: StatusBadge(u.accountStatus),
-                child: FieldList([
-                  ('Name', u.fullName),
-                  ('Username', u.username),
-                  ('Role', statusLabel(u.role)),
-                  if (u.isStaff) ('Permissions', u.permissions.map((p) => permissionLabels[p] ?? p).join(', ')),
-                  if (u.facilities.isNotEmpty) ('Facilities', u.facilities.join(', ')),
-                  if (u.outposts.isNotEmpty) ('Outposts', u.outposts.join(', ')),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  // Picture with name and username; the page rebuilds on auth, so a new picture shows at once.
+                  Row(children: [
+                    ProfileAvatar(api: widget.auth.api, user: u, radius: 32),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text(u.fullName,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.titleMedium?.copyWith(color: MilkLinkColors.heading, fontWeight: FontWeight.w700)),
+                        Text('@${u.username}', style: Theme.of(context).textTheme.bodySmall),
+                      ]),
+                    ),
+                  ]),
+                  const SizedBox(height: 16),
+                  FieldList([
+                    ('Role', statusLabel(u.role)),
+                    if (u.isStaff) ('Permissions', u.permissions.map((p) => permissionLabels[p] ?? p).join(', ')),
+                    if (u.facilities.isNotEmpty) ('Facilities', u.facilities.join(', ')),
+                    if (u.outposts.isNotEmpty) ('Outposts', u.outposts.join(', ')),
+                  ]),
                 ]),
               ),
               Panel(
@@ -688,29 +664,15 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
               ),
             ]),
             gap,
+            Panel(
+              title: 'Edit profile',
+              child: EditProfileForm(auth: widget.auth, onDirtyChanged: (d) => setState(() => _profileDirty = d), onSaved: _formSaved),
+            ),
+            gap,
             PanelRow(children: [
               Panel(
-                title: 'Contact details',
-                child: Form(
-                  key: _contactForm,
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                    FormGrid(maxColumns: 2, children: [
-                      FormSpan(TextFormField(
-                        controller: _contact,
-                        decoration: const InputDecoration(labelText: 'Contact number'),
-                        keyboardType: TextInputType.phone,
-                        validator: Validators.phone,
-                      )),
-                      FormSpan(TextFormField(
-                        controller: _email,
-                        decoration: const InputDecoration(labelText: 'Email address (optional)'),
-                        keyboardType: TextInputType.emailAddress,
-                        validator: Validators.optionalEmail,
-                      )),
-                    ]),
-                    const SizedBox(height: 12),
-                    _saveButton('Save contact details', 'contact', _saveContact),
-                    const Divider(height: 32),
+                title: 'Email updates',
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
                       value: u.emailNotificationsEnabled,
@@ -721,29 +683,10 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
                           : 'Optional. In-app notifications always stay on.'),
                     ),
                   ]),
-                ),
               ),
               Panel(
                 title: 'Change password',
-                child: Form(
-                  key: _pwForm,
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                    PasswordField(controller: _current, label: 'Current password', validator: (v) => Validators.required(v, 'Current password')),
-                    const SizedBox(height: 12),
-                    PasswordField(
-                      controller: _next,
-                      label: 'New password',
-                      validator: (v) {
-                        final p = Validators.passwordProblems(v ?? '', username: u.username);
-                        return p.isEmpty ? null : 'Needs: ${p.join(', ')}';
-                      },
-                    ),
-                    const SizedBox(height: 12),
-                    PasswordField(controller: _confirm, label: 'Confirm new password', validator: (v) => v == _next.text ? null : 'Passwords do not match'),
-                    const SizedBox(height: 12),
-                    _saveButton('Change password', 'password', _changePassword),
-                  ]),
-                ),
+                child: ChangePasswordForm(auth: widget.auth, onDirtyChanged: (d) => setState(() => _passwordDirty = d), onSaved: _formSaved),
               ),
             ]),
             gap,

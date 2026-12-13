@@ -25,7 +25,10 @@ auth.post('/change-password', pending, validate(v.changePassword), c.changePassw
 
 const acct = express.Router();
 acct.use(authenticate());
+// Own account only: every handler reads req.user, never an id from the request.
+acct.get('/me', account.getProfile);
 acct.patch('/me', validate(v.updateMe), account.updateMe);
 acct.post('/me/profile-image', handleUpload(upload.single('file')), account.uploadProfileImage);
+acct.delete('/me/profile-image', account.removeProfileImage);
 
 module.exports = { setup, auth, account: acct };

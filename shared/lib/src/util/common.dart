@@ -53,6 +53,21 @@ class Validators {
     return RegExp(r'^(\+63|0)\d{9,10}$').hasMatch(s) ? null : 'Enter a valid Philippine contact number';
   }
 
+  /// Edit Profile mobile number: 09 followed by 9 digits (11 in all).
+  /// Spaces and dashes are ignored. Same rule as backend updateMe.
+  static String? mobileNumber(String? v) {
+    if (v == null || v.trim().isEmpty) return 'Mobile number is required';
+    final s = v.replaceAll(RegExp(r'[\s-]'), '');
+    return RegExp(r'^09\d{9}$').hasMatch(s) ? null : 'Enter an 11-digit mobile number starting with 09';
+  }
+
+  /// Same rule as the User model: 4-40 lowercase letters, numbers, . _ -
+  static String? username(String? v) {
+    final s = (v ?? '').trim().toLowerCase();
+    if (s.isEmpty) return 'Username is required';
+    return RegExp(r'^[a-z0-9._-]{4,40}$').hasMatch(s) ? null : 'Use 4-40 letters, numbers, dots, dashes or underscores';
+  }
+
   /// Email is optional: empty passes, anything else must look like an address.
   static String? optionalEmail(String? v) {
     if (v == null || v.trim().isEmpty) return null;

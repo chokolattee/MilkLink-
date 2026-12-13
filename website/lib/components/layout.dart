@@ -27,7 +27,9 @@ class PortalPage extends StatelessWidget {
     }
     final compact = Breakpoints.ofContext(context) == WindowClass.compact;
     final pad = compact ? MilkLinkSpacing.md : MilkLinkSpacing.lg;
-    return ListView(padding: EdgeInsets.all(pad), children: [
+    // Extra bottom room so the floating assistant button never covers the
+    // last row or a table's pagination controls.
+    return ListView(padding: EdgeInsets.fromLTRB(pad, pad, pad, pad + 80), children: [
       Wrap(
         alignment: WrapAlignment.spaceBetween,
         crossAxisAlignment: WrapCrossAlignment.center,
@@ -188,10 +190,15 @@ class DetailWorkspace extends StatelessWidget {
         if (actions.isNotEmpty) Wrap(spacing: 8, runSpacing: 8, children: actions),
       ],
     );
-    return ListView(padding: EdgeInsets.all(pad), children: [
+    // Staff portal: the sidebar already takes up to 272 px, so decide the
+    // two-column split from the width actually available (tablets and small
+    // laptops get stacked panels instead of a ~230 px side column).
+    return LayoutBuilder(builder: (context, c) {
+      final split = side.isNotEmpty && c.maxWidth >= 900;
+      return ListView(padding: EdgeInsets.fromLTRB(pad, pad, pad, pad + 80), children: [
       header,
       SizedBox(height: pad),
-      if (wide && side.isNotEmpty)
+      if (split)
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Expanded(flex: 2, child: column(main)),
           const SizedBox(width: MilkLinkSpacing.lg),
@@ -200,6 +207,7 @@ class DetailWorkspace extends StatelessWidget {
       else
         column([...main, ...side]),
     ]);
+    });
   }
 }
 

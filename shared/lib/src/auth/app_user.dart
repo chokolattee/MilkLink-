@@ -21,6 +21,7 @@ class AppUser {
     this.outposts = const [],
     this.donorId,
     this.recipientId,
+    this.profileImageId,
   });
 
   final String id;
@@ -43,6 +44,9 @@ class AppUser {
   final List<String> outposts;
   final String? donorId;
   final String? recipientId;
+
+  /// Stored profile picture (a File id); open it through /files/:id/access.
+  final String? profileImageId;
 
   bool get isAdmin => role == 'Admin' || role == 'SuperAdmin';
   bool get isSuperAdmin => role == 'SuperAdmin';
@@ -90,6 +94,7 @@ class AppUser {
       outposts: List<String>.from((j['outposts'] as List?) ?? const []),
       donorId: _refId(j['donor']),
       recipientId: _refId(j['recipient']),
+      profileImageId: _refId(j['profileImage']),
     );
   }
 }

@@ -60,8 +60,8 @@ class _Header extends StatelessWidget {
       width: double.infinity,
       decoration: BoxDecoration(
         color: Colors.white,
-        border: const Border(bottom: BorderSide(color: Color(0xFFE3EAF4))),
-        boxShadow: [BoxShadow(color: const Color(0xFF0B2545).withValues(alpha: 0.06), blurRadius: 12, offset: const Offset(0, 3))],
+        border: const Border(bottom: BorderSide(color: MilkLinkColors.cardBorder)),
+        boxShadow: [BoxShadow(color: MilkLinkColors.shadow.withValues(alpha: 0.06), blurRadius: 12, offset: const Offset(0, 3))],
       ),
       child: SafeArea(
         bottom: false,
@@ -189,9 +189,24 @@ class _ProfileMenu extends StatelessWidget {
         }
       },
       itemBuilder: (_) => [
+        // Who is signed in: picture, name and portal. Not selectable.
         PopupMenuItem(
           enabled: false,
-          child: Text('${user.fullName}\n${portalOf(user) == Portal.donor ? 'Milk donor' : 'Recipient family'}'),
+          child: Row(children: [
+            // Menu items are built each time it opens: read the latest picture.
+            ProfileAvatar(api: auth.api, user: auth.user ?? user, radius: 20),
+            const SizedBox(width: 12),
+            Flexible(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                Text(user.fullName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: MilkLinkColors.heading, fontWeight: FontWeight.w600)),
+                Text(portalOf(user) == Portal.donor ? 'Milk donor' : 'Recipient family',
+                    style: const TextStyle(color: MilkLinkColors.text, fontSize: 12)),
+              ]),
+            ),
+          ]),
         ),
         const PopupMenuDivider(),
         for (final m in profile)
@@ -202,10 +217,10 @@ class _ProfileMenu extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.only(left: 8),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
-          CircleAvatar(
-            radius: 19,
-            backgroundColor: MilkLinkColors.primary,
-            child: Text(user.fullName.isEmpty ? '?' : user.fullName[0], style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+          // Rebuilds when the picture changes on My Profile.
+          ListenableBuilder(
+            listenable: auth,
+            builder: (_, __) => ProfileAvatar(api: auth.api, user: auth.user ?? user, radius: 19),
           ),
           const Icon(Icons.arrow_drop_down, color: MilkLinkColors.heading),
         ]),
@@ -244,10 +259,7 @@ class _MenuDrawer extends StatelessWidget {
       child: SafeArea(
         child: ListView(children: [
           ListTile(
-            leading: CircleAvatar(
-              backgroundColor: MilkLinkColors.primary,
-              child: Text(user.fullName.isEmpty ? '?' : user.fullName[0], style: const TextStyle(color: Colors.white)),
-            ),
+            leading: ProfileAvatar(api: auth.api, user: user, radius: 20),
             title: Text(user.fullName, style: const TextStyle(fontWeight: FontWeight.w600)),
             subtitle: Text(portalOf(user) == Portal.donor ? 'Milk donor' : 'Recipient family'),
           ),

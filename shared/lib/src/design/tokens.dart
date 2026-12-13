@@ -77,11 +77,11 @@ Color toneColor(StatusTone tone) {
     case StatusTone.success:
       return (background: MilkLinkColors.success, foreground: const Color(0xFFFFFFFF), border: null, icon: Icons.check_circle);
     case StatusTone.error:
-      return (background: const Color(0xFFE2E8F0), foreground: MilkLinkColors.navy, border: MilkLinkColors.navy, icon: Icons.cancel_outlined);
+      return (background: MilkLinkColors.errorTint, foreground: MilkLinkColors.navy, border: MilkLinkColors.navy, icon: Icons.cancel_outlined);
     case StatusTone.info:
       return (background: MilkLinkColors.lightBlue, foreground: MilkLinkColors.primary, border: null, icon: Icons.autorenew);
     case StatusTone.neutral:
-      return (background: const Color(0xFFF1F5F9), foreground: MilkLinkColors.muted, border: null, icon: Icons.remove_circle_outline);
+      return (background: MilkLinkColors.mutedTint, foreground: MilkLinkColors.muted, border: null, icon: Icons.remove_circle_outline);
     case StatusTone.warning:
       return (background: MilkLinkColors.background, foreground: MilkLinkColors.warning, border: MilkLinkColors.warning, icon: Icons.schedule);
   }

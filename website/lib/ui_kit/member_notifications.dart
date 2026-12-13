@@ -54,7 +54,7 @@ void showMemberToast(
       duration: const Duration(seconds: 5),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(MilkLinkRadii.lg),
-        side: const BorderSide(color: Color(0xFFE3EAF4)),
+        side: const BorderSide(color: MilkLinkColors.cardBorder),
       ),
       content: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Container(width: 4, height: 40, decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(2))),
@@ -156,7 +156,8 @@ class _MemberNotificationBellState extends State<MemberNotificationBell> {
           alignment: Alignment.topRight,
           child: Padding(
             padding: EdgeInsets.only(top: 76, right: gutter),
-            child: SizedBox(width: 400, height: 540, child: panel),
+            // Short browser windows: keep the dropdown inside the viewport.
+            child: SizedBox(width: 400, height: (MediaQuery.sizeOf(ctx).height - 76 - 16).clamp(240, 540).toDouble(), child: panel),
           ),
         );
       },
@@ -268,7 +269,7 @@ class _NotificationPanelState extends State<_NotificationPanel> {
     return Material(
       color: Colors.white,
       elevation: 12,
-      shadowColor: const Color(0xFF0B2545).withValues(alpha: 0.25),
+      shadowColor: MilkLinkColors.shadow.withValues(alpha: 0.25),
       shape: RoundedRectangleBorder(borderRadius: radius),
       clipBehavior: Clip.antiAlias,
       child: SafeArea(

@@ -4,6 +4,12 @@ const { ok, created } = require('../utils/response');
 const { parsePagination } = require('../utils/query');
 
 module.exports = {
+  async getProfile(req, res) {
+    ok(res, await accountService.getProfile(req.user._id));
+  },
+  async removeProfileImage(req, res) {
+    ok(res, await accountService.removeProfileImage(req));
+  },
   async updateMe(req, res) {
     ok(res, await accountService.updateMe(req, req.valid.body));
   },

@@ -232,7 +232,8 @@ class _PortalTableState extends State<PortalTable> {
           Expanded(
             flex: c.flex,
             child: c.sortKey == null
-                ? Text(c.label, style: style, textAlign: c.numeric ? TextAlign.right : TextAlign.left)
+                // Fixed 48 px header: narrow (tablet) columns must not wrap past 2 lines.
+                ? Text(c.label, style: style, maxLines: 2, overflow: TextOverflow.ellipsis, textAlign: c.numeric ? TextAlign.right : TextAlign.left)
                 : InkWell(
                     onTap: () => q.setSort(c.sortKey!, q.sortKey == c.sortKey ? !q.ascending : true),
                     child: Row(mainAxisAlignment: c.numeric ? MainAxisAlignment.end : MainAxisAlignment.start, children: [

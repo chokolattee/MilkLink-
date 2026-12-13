@@ -23,15 +23,147 @@ async function getMe(userId) {
   return sessionUser(user);
 }
 
-async function updateMe(req, { email, contactNumber, emailNotifications }) {
+/** The residential address on the linked donor or recipient record, in one shape. */
+function profileAddressOf(donor, recipient) {
+  if (donor && donor.address) {
+    const a = donor.address;
+    return { outsidePasig: Boolean(a.outsidePasig), houseNumber: a.houseNumber || '', street: a.street || '', district: a.district || '', barangay: a.barangay || '', city: a.city || '', province: '' };
+  }
+  if (recipient && recipient.guardian) {
+    const g = recipient.guardian;
+    return { outsidePasig: !g.residesInPasig, houseNumber: g.houseNumber || '', street: g.street || '', district: g.district || '', barangay: g.barangay || '', city: g.city || '', province: g.province || '' };
+  }
+  return null;
+}
+
+/** Own profile for Edit Profile: the session user plus the residential address. */
+async function getProfile(userId) {
+  const user = await User.findById(userId);
+  if (!user) throw ApiError.notFound('Account not found');
+  const [donor, recipient] = await Promise.all([
+    user.donor ? Donor.findById(user.donor).select('address archivedAt') : null,
+    user.recipient ? Recipient.findById(user.recipient).select('guardian archivedAt') : null,
+  ]);
+  return {
+    ...sessionUser(user),
+    address: profileAddressOf(donor, recipient),
+    // Staff and admin accounts have no residential address on record.
+    addressEditable: Boolean((donor && !donor.archivedAt) || (recipient && !recipient.archivedAt)),
+  };
+}
+
+/**
+ * Edit Profile. Only the signed-in user's own account (req.user) is changed.
+ * Username and email are checked for duplicates first; the unique index on
+ * username is the final guard against a race. Email and mobile number are
+ * mirrored to the linked donor or recipient record so staff see the same
+ * details, and the address is stored there (User has no address field).
+ */
+async function updateMe(req, { username, email, contactNumber, address, emailNotifications }) {
+  const userId = req.user._id;
+  const current = await User.findById(userId);
+  if (!current) throw ApiError.notFound('Account not found');
+
+  // details use the validation-error shape so clients show the message under the field.
+  const fieldError = (field, message) => [{ field, message }];
+  const USERNAME_TAKEN = 'That username is already taken';
+  if (username !== undefined && username !== current.username && (await User.exists({ username, _id: { $ne: userId } }))) {
+    throw ApiError.conflict(USERNAME_TAKEN, fieldError('username', USERNAME_TAKEN));
+  }
+  const EMAIL_TAKEN = 'That email address is already used by another account';
+  if (email && email !== current.email && (await User.exists({ email, _id: { $ne: userId } }))) {
+    throw ApiError.conflict(EMAIL_TAKEN, fieldError('email', EMAIL_TAKEN));
+  }
+  if (address !== undefined && !current.donor && !current.recipient) {
+    throw ApiError.badRequest('This account has no residential address on record', fieldError('address', 'No address on record'));
+  }
+
+  const changed = [];
+  try {
+    await withTransaction(async (session) => {
+      const user = await User.findById(userId).session(session);
+      if (username !== undefined && username !== user.username) {
+        user.username = username;
+        changed.push('username');
+      }
+      if (email !== undefined && (email || null) !== (user.email || null)) {
+        user.email = email || null;
+        changed.push('email');
+      }
+      if (contactNumber !== undefined && contactNumber !== user.contactNumber) {
+        user.contactNumber = contactNumber;
+        changed.push('contactNumber');
+      }
+      // Consent is stored independently of the address; email is sent only when both exist (Phase 9).
+      if (emailNotifications !== undefined) applyEmailConsent(user, emailNotifications);
+      await user.save({ session });
+
+      const contact = {};
+      if (changed.includes('email')) contact.email = user.email;
+      if (changed.includes('contactNumber')) contact.contactNumber = user.contactNumber;
+
+      if (user.donor) {
+        const donor = await Donor.findById(user.donor).session(session);
+        if (donor && !donor.archivedAt) {
+          Object.assign(donor, contact);
+          if (address !== undefined) {
+            const { province, ...rest } = address;
+            donor.address = { ...(donor.address ? donor.address.toObject() : {}), ...rest };
+            changed.push('address');
+          }
+          await donor.save({ session });
+        } else if (address !== undefined) {
+          throw ApiError.conflict('Archived records cannot be edited');
+        }
+      }
+      if (user.recipient) {
+        const r = await Recipient.findById(user.recipient).session(session);
+        if (r && !r.archivedAt) {
+          Object.assign(r.guardian, contact);
+          if (address !== undefined) {
+            const { outsidePasig, ...rest } = address;
+            Object.assign(r.guardian, rest, { residesInPasig: !outsidePasig });
+            changed.push('address');
+          }
+          await r.save({ session });
+        } else if (address !== undefined) {
+          throw ApiError.conflict('Archived records cannot be edited');
+        }
+      }
+      await audit.log({ req, action: 'account.updated', entityType: 'User', entityId: user._id, details: { fields: changed.length ? changed : Object.keys(req.valid.body) }, session });
+    });
+  } catch (err) {
+    // Lost a race for the same username: report it like the check above.
+    if (err && err.code === 11000 && err.keyPattern && err.keyPattern.username) {
+      throw ApiError.conflict(USERNAME_TAKEN, fieldError('username', USERNAME_TAKEN));
+    }
+    throw err;
+  }
+
+  // Sign-in details changed: tell the owner in-app, in case it was not them.
+  const signIn = changed.filter((f) => f === 'username' || f === 'email');
+  if (signIn.length) {
+    await notifications
+      .notify(userId, {
+        type: 'account.updated',
+        title: 'Account details changed',
+        body: `Your ${signIn.join(' and ')} ${signIn.length > 1 ? 'were' : 'was'} changed. If this was not you, contact the Human Milk Bank.`,
+      })
+      .catch((e) => console.error('Account change notice failed:', e.message));
+  }
+  return getProfile(userId);
+}
+
+/** Removes the profile picture. The old image is deleted after the account is updated. */
+async function removeProfileImage(req) {
   const user = await User.findById(req.user._id);
-  if (email !== undefined) user.email = email || null;
-  if (contactNumber !== undefined) user.contactNumber = contactNumber;
-  // Consent is stored independently of the address; email is sent only when both exist (Phase 9).
-  if (emailNotifications !== undefined) applyEmailConsent(user, emailNotifications);
+  if (!user.profileImage) return getProfile(user._id);
+  const previous = await File.findById(user.profileImage);
+  user.profileImage = null;
   await user.save();
-  await audit.log({ req, action: 'account.updated', entityType: 'User', entityId: user._id, details: { fields: Object.keys(req.valid.body) } });
-  return sessionUser(user);
+  if (previous) await fileService.deleteFile(previous, user).catch((e) => console.error('Old profile image cleanup failed:', e.message));
+  await audit.log({ req, action: 'account.profile_image_removed', entityType: 'User', entityId: user._id });
+  return getProfile(user._id);
 }
 
 async function setProfileImage(req, uploadedFile) {
@@ -237,8 +369,10 @@ async function issueProfileAccount(req, kind, profileId) {
 
 module.exports = {
   getMe,
+  getProfile,
   updateMe,
   setProfileImage,
+  removeProfileImage,
   createStaffUser,
   listUsers,
   getUser,

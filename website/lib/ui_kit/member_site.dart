@@ -217,8 +217,8 @@ class MemberCard extends StatelessWidget {
   static BoxDecoration decoration([Color? color]) => BoxDecoration(
         color: color ?? Colors.white,
         borderRadius: BorderRadius.circular(MilkLinkRadii.xl),
-        border: Border.all(color: const Color(0xFFE3EAF4)),
-        boxShadow: [BoxShadow(color: const Color(0xFF0B2545).withValues(alpha: 0.06), blurRadius: 18, offset: const Offset(0, 6))],
+        border: Border.all(color: MilkLinkColors.cardBorder),
+        boxShadow: [BoxShadow(color: MilkLinkColors.shadow.withValues(alpha: 0.06), blurRadius: 18, offset: const Offset(0, 6))],
       );
 
   @override

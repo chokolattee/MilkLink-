@@ -238,7 +238,7 @@ class ContentCard extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       elevation: member ? 0 : null,
       shape: member
-          ? RoundedRectangleBorder(borderRadius: BorderRadius.circular(MilkLinkRadii.xl), side: const BorderSide(color: Color(0xFFE3EAF4)))
+          ? RoundedRectangleBorder(borderRadius: BorderRadius.circular(MilkLinkRadii.xl), side: const BorderSide(color: MilkLinkColors.cardBorder))
           : null,
       child: InkWell(
         onTap: onOpen,

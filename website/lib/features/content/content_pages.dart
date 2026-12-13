@@ -135,7 +135,7 @@ class _NewsPageState extends State<NewsPage> {
       onTag: (t) => _q.setFilter('tag', t),
       footer: widget.type == 'events'
           ? Row(children: [
-              Text(eventCapacity(item), style: theme.textTheme.bodySmall),
+              Flexible(child: Text(eventCapacity(item), style: theme.textTheme.bodySmall)),
               if (item['registered'] == true) ...[const SizedBox(width: 8), const StatusBadge('Registered')],
             ])
           : null,

@@ -26,15 +26,28 @@ const acceptLegal = z.object({
   emailConsent: z.boolean().optional(),
 });
 
+const username = z.string().trim().toLowerCase().regex(/^[a-z0-9._-]{4,40}$/, '4-40 characters: letters, numbers, . _ -');
+
+// Edit Profile: Philippine mobile number, 09 followed by 9 digits (11 in all).
+// Spaces and dashes are ignored. Staff-entered numbers elsewhere keep `phone`.
+const mobileNumber = z
+  .string()
+  .trim()
+  .transform((s) => s.replace(/[\s-]/g, ''))
+  .refine((s) => /^09\d{9}$/.test(s), 'Enter an 11-digit mobile number starting with 09');
+
+// Same address rules as donor and recipient applications (Pasig barangay check).
+const { profileAddress } = require('./applicationValidators');
+
 const updateMe = z
   .object({
+    username: username.optional(),
     email: optionalEmail,
-    contactNumber: phone.optional(),
+    contactNumber: mobileNumber.optional(),
+    address: profileAddress.optional(),
     emailNotifications: z.boolean().optional(),
   })
   .refine((v) => Object.values(v).some((x) => x !== undefined), 'Nothing to update');
-
-const username = z.string().trim().toLowerCase().regex(/^[a-z0-9._-]{4,40}$/, '4-40 characters: letters, numbers, . _ -');
 
 const createUser = z.object({
   fullName: trimmed(150),

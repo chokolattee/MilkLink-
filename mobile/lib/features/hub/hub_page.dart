@@ -4,6 +4,7 @@ import 'package:milklink_mobile/ui_kit/ui_kit.dart';
 
 import '../../components/mobile_dialogs.dart';
 import '../../navigation/mobile_nav.dart';
+import '../account/edit_profile_mobile.dart';
 
 /// The Profile tab (donors, recipients) and the More tab (staff, admins):
 /// the signed-in user, then every other page they may open, grouped by
@@ -12,8 +13,11 @@ class HubPage extends StatelessWidget {
   const HubPage({super.key, required this.auth});
   final AuthController auth;
 
+  // Rebuilds when the profile changes (picture, username) after Edit profile.
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(listenable: auth, builder: (context, _) => auth.user == null ? const SizedBox.shrink() : _build(context));
+
+  Widget _build(BuildContext context) {
     final user = auth.user!;
     final nav = mobileNav(user);
     final theme = Theme.of(context);
@@ -23,12 +27,7 @@ class HubPage extends StatelessWidget {
         color: MilkLinkColors.paleBlue.withValues(alpha: 0.6),
         padding: const EdgeInsets.all(MilkLinkSpacing.md),
         child: Row(children: [
-          CircleAvatar(
-            radius: 28,
-            backgroundColor: MilkLinkColors.primary,
-            child: Text(user.fullName.isEmpty ? '?' : user.fullName[0].toUpperCase(),
-                style: theme.textTheme.titleLarge?.copyWith(color: Colors.white)),
-          ),
+          ProfileAvatar(api: auth.api, user: user, radius: 28),
           const SizedBox(width: MilkLinkSpacing.md),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -40,6 +39,27 @@ class HubPage extends StatelessWidget {
             ]),
           ),
           StatusBadge(user.accountStatus),
+        ]),
+      ),
+      Container(
+        color: MilkLinkColors.paleBlue.withValues(alpha: 0.6),
+        padding: const EdgeInsets.fromLTRB(MilkLinkSpacing.md, 0, MilkLinkSpacing.md, MilkLinkSpacing.md),
+        child: Row(children: [
+          Expanded(
+            child: FilledButton.icon(
+              onPressed: () => openEditProfile(context, auth),
+              icon: const Icon(Icons.edit_outlined, size: 18),
+              label: const Text('Edit profile'),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: OutlinedButton.icon(
+              onPressed: () => openChangePassword(context, auth),
+              icon: const Icon(Icons.lock_outline, size: 18),
+              label: const Text('Password', overflow: TextOverflow.ellipsis),
+            ),
+          ),
         ]),
       ),
       for (final s in nav.sections) ...[

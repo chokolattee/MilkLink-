@@ -273,7 +273,7 @@ class _TopBar extends StatelessWidget {
       height: 80,
       decoration: const BoxDecoration(
         color: Colors.white,
-        border: Border(bottom: BorderSide(color: Color(0xFFE3EAF4))),
+        border: Border(bottom: BorderSide(color: MilkLinkColors.cardBorder)),
       ),
       padding: const EdgeInsets.symmetric(horizontal: 40),
       child: Row(children: [

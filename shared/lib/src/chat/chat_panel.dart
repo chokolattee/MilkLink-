@@ -275,7 +275,7 @@ class _LanguageBar extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
       decoration: const BoxDecoration(
         color: Colors.white,
-        border: Border(bottom: BorderSide(color: Color(0xFFE3EAF4))),
+        border: Border(bottom: BorderSide(color: MilkLinkColors.cardBorder)),
       ),
       child: Row(children: [
         const Icon(Icons.translate, size: 16, color: MilkLinkColors.navy),

@@ -828,7 +828,7 @@ class _RequestMilkPageState extends State<RequestMilkPage> {
                           child: Row(children: [
                             const Icon(Icons.radio_button_unchecked, size: 16, color: MilkLinkColors.primary),
                             const SizedBox(width: 8),
-                            Text(s, style: Theme.of(context).textTheme.bodySmall),
+                            Flexible(child: Text(s, style: Theme.of(context).textTheme.bodySmall)),
                           ]),
                         ),
                       const SizedBox(height: 12),

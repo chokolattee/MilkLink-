@@ -543,7 +543,7 @@ class _ApplicationWorkspaceState extends State<ApplicationWorkspace> {
       Container(
         padding: const EdgeInsets.all(10),
         decoration: BoxDecoration(
-          color: Colors.blue.withValues(alpha: 0.06),
+          color: MilkLinkColors.paleBlue,
           borderRadius: BorderRadius.circular(8),
         ),
         child: Row(children: [

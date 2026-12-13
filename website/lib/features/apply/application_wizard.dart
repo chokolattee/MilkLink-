@@ -263,7 +263,7 @@ class ApplicationTopBar extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 40),
       decoration: const BoxDecoration(
         color: Colors.white,
-        border: Border(bottom: BorderSide(color: Color(0xFFE3EAF4))),
+        border: Border(bottom: BorderSide(color: MilkLinkColors.cardBorder)),
       ),
       child: Row(children: [
         MilkLinkAssets.logo(height: 44),

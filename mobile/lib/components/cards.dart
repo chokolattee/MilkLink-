@@ -135,7 +135,8 @@ class FigureTile extends StatelessWidget {
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Icon(icon, color: MilkLinkColors.primary),
             const SizedBox(height: 6),
-            Text(value, style: theme.textTheme.headlineSmall),
+            // Large figures (e.g. "12,345 mL") shrink instead of overflowing a narrow tile.
+            FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text(value, style: theme.textTheme.headlineSmall, maxLines: 1)),
             Text(label, style: theme.textTheme.bodySmall, maxLines: 2, overflow: TextOverflow.ellipsis),
           ]),
         ),

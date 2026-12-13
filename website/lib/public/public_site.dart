@@ -423,9 +423,9 @@ class _Header extends StatelessWidget {
       width: double.infinity,
       decoration: BoxDecoration(
         color: Colors.white,
-        border: const Border(bottom: BorderSide(color: Color(0xFFE3EAF4))),
+        border: const Border(bottom: BorderSide(color: MilkLinkColors.cardBorder)),
         boxShadow: [
-          BoxShadow(color: const Color(0xFF0B2545).withValues(alpha: 0.06), blurRadius: 12, offset: const Offset(0, 3)),
+          BoxShadow(color: MilkLinkColors.shadow.withValues(alpha: 0.06), blurRadius: 12, offset: const Offset(0, 3)),
         ],
       ),
       child: SafeArea(
@@ -723,10 +723,10 @@ class _HoverCardState extends State<_HoverCard> {
         decoration: BoxDecoration(
           color: Colors.white,
           borderRadius: BorderRadius.circular(MilkLinkRadii.lg),
-          border: Border.all(color: _hover ? MilkLinkColors.primary.withValues(alpha: 0.35) : const Color(0xFFE3EAF4)),
+          border: Border.all(color: _hover ? MilkLinkColors.primary.withValues(alpha: 0.35) : MilkLinkColors.cardBorder),
           boxShadow: [
             BoxShadow(
-              color: const Color(0xFF0B2545).withValues(alpha: _hover ? 0.12 : 0.05),
+              color: MilkLinkColors.shadow.withValues(alpha: _hover ? 0.12 : 0.05),
               blurRadius: _hover ? 18 : 8,
               offset: Offset(0, _hover ? 8 : 3),
             ),
@@ -830,7 +830,7 @@ class _About extends StatelessWidget {
             Row(children: [
               Icon(icon, color: MilkLinkColors.primary),
               const SizedBox(width: 10),
-              Text(title, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700, color: MilkLinkColors.heading)),
+              Flexible(child: Text(title, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700, color: MilkLinkColors.heading))),
             ]),
             const SizedBox(height: 8),
             _TextBlock(text, style: theme.textTheme.bodyMedium),
@@ -890,7 +890,7 @@ class _HowItWorks extends StatelessWidget {
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(MilkLinkRadii.lg),
-        border: Border.all(color: const Color(0xFFE3EAF4)),
+        border: Border.all(color: MilkLinkColors.cardBorder),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
@@ -987,7 +987,7 @@ class _EmptyNote extends StatelessWidget {
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(MilkLinkRadii.lg),
-        border: Border.all(color: const Color(0xFFE3EAF4)),
+        border: Border.all(color: MilkLinkColors.cardBorder),
       ),
       child: Column(children: [
         Icon(icon, size: 36, color: MilkLinkColors.primary.withValues(alpha: 0.6)),

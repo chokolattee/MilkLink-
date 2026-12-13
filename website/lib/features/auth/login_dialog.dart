@@ -82,7 +82,7 @@ class _LoginPhotoSide extends StatelessWidget {
               end: Alignment.bottomRight,
               colors: [
                 MilkLinkColors.primary.withValues(alpha: 0.55),
-                const Color(0xFF0D47A1).withValues(alpha: 0.75),
+                MilkLinkColors.navy.withValues(alpha: 0.75),
               ],
             ),
           ),

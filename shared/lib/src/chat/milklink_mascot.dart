@@ -159,7 +159,7 @@ class _MascotPainter extends CustomPainter {
       ..shader = const LinearGradient(
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
-        colors: [Colors.white, Color(0xFFEAF3FF)],
+        colors: [Colors.white, MilkLinkColors.mascotHighlight],
       ).createShader(Rect.fromLTWH(0, 0, w, h));
     canvas.drawPath(dropPath, dropPaint);
 

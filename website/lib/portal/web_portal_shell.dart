@@ -39,6 +39,7 @@ class _WebPortalShellState extends State<WebPortalShell> {
     final collapsed = !compact && (_collapsedByUser ?? size == WindowClass.medium);
 
     final sidebar = _Sidebar(
+      auth: widget.auth,
       groups: groups,
       current: current,
       collapsed: compact ? false : collapsed,
@@ -78,7 +79,8 @@ class _WebPortalShellState extends State<WebPortalShell> {
 }
 
 class _Sidebar extends StatelessWidget {
-  const _Sidebar({required this.groups, required this.current, required this.collapsed, required this.onSelect});
+  const _Sidebar({required this.auth, required this.groups, required this.current, required this.collapsed, required this.onSelect});
+  final AuthController auth;
   final List<NavGroup> groups;
   final MilkModule? current;
   final bool collapsed;
@@ -132,7 +134,66 @@ class _Sidebar extends StatelessWidget {
             ],
           ]),
         ),
+        const Divider(color: Colors.white24, height: 1),
+        _SidebarProfile(auth: auth, collapsed: collapsed, selected: current == Modules.account, onTap: () => onSelect(Modules.account)),
       ]);
+  }
+}
+
+/// Sidebar footer: the signed-in user's picture, name and role. Opens Account
+/// settings. Collapsed, only the picture shows, with the name as a tooltip.
+class _SidebarProfile extends StatelessWidget {
+  const _SidebarProfile({required this.auth, required this.collapsed, required this.selected, required this.onTap});
+  final AuthController auth;
+  final bool collapsed;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: auth, // rebuilds when the picture or name changes
+      builder: (context, _) {
+        final user = auth.user;
+        if (user == null) return const SizedBox.shrink();
+        final avatar = CircleAvatar(
+          radius: 19,
+          backgroundColor: Colors.white,
+          child: ProfileAvatar(api: auth.api, user: user, radius: 17),
+        );
+        final item = Padding(
+          padding: const EdgeInsets.all(10),
+          child: Material(
+            color: selected ? MilkLinkColors.primary : Colors.transparent,
+            borderRadius: BorderRadius.circular(MilkLinkRadii.md),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(MilkLinkRadii.md),
+              onTap: onTap,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                child: Row(mainAxisAlignment: collapsed ? MainAxisAlignment.center : MainAxisAlignment.start, children: [
+                  avatar,
+                  if (!collapsed) ...[
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                        Text(user.fullName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 14)),
+                        Text(statusLabel(user.role),
+                            maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                      ]),
+                    ),
+                  ],
+                ]),
+              ),
+            ),
+          ),
+        );
+        return collapsed ? Tooltip(message: '${user.fullName} · Account settings', child: item) : item;
+      },
+    );
   }
 }
 
@@ -244,10 +305,10 @@ class _TopBar extends StatelessWidget {
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12),
               child: Row(children: [
-                CircleAvatar(
-                  radius: 17,
-                  backgroundColor: MilkLinkColors.primary,
-                  child: Text(user.fullName.isEmpty ? '?' : user.fullName[0], style: const TextStyle(color: Colors.white)),
+                // Rebuilds when the picture changes in Account settings.
+                ListenableBuilder(
+                  listenable: auth,
+                  builder: (_, __) => ProfileAvatar(api: auth.api, user: auth.user ?? user, radius: 17),
                 ),
                 if (MediaQuery.sizeOf(context).width >= Breakpoints.expanded) ...[
                   const SizedBox(width: 10),

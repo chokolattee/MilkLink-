@@ -810,14 +810,7 @@ class _CollectionFormPageState extends State<CollectionFormPage> {
 
   Widget _bagRow(int i, BagEntry bag) {
     final declared = i < _declared.length ? _declared[i] : null;
-    return Padding(
-      key: ObjectKey(bag),
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        SizedBox(width: 64, child: Padding(padding: const EdgeInsets.only(top: 16), child: Text('Bag ${i + 1}'))),
-        SizedBox(
-          width: 160,
-          child: TextFormField(
+    final volume = TextFormField(
             controller: bag.volume,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             decoration: InputDecoration(
@@ -826,24 +819,41 @@ class _CollectionFormPageState extends State<CollectionFormPage> {
             ),
             validator: bagVolumeError,
             onChanged: (_) => setState(() {}),
-          ),
-        ),
-        const SizedBox(width: 12),
-        // Read-only: taken from the donor's registered children, never picked by staff.
-        SizedBox(
-          width: 200,
-          child: InputDecorator(
+          );
+    // Read-only: taken from the donor's registered children, never picked by staff.
+    final child = InputDecorator(
             decoration: const InputDecoration(labelText: 'Child', enabled: false),
             child: Text(collectionChildName(_donor, schedule: _schedule), overflow: TextOverflow.ellipsis),
-          ),
-        ),
+          );
+    final label = TextFormField(controller: bag.label, maxLength: 200, decoration: const InputDecoration(labelText: 'Label (optional)', counterText: ''));
+    final remove = _bags.length > 1
+        ? IconButton(tooltip: 'Remove bag', icon: const Icon(Icons.delete_outline), onPressed: () => setState(() => _bags.removeAt(i).dispose()))
+        : null;
+    return Padding(
+      key: ObjectKey(bag),
+      padding: const EdgeInsets.only(bottom: 8),
+      child: LayoutBuilder(builder: (context, c) {
+        // The fixed-width row needs ~640 px; narrower windows stack the fields.
+        if (c.maxWidth < 640) {
+          return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Row(children: [Expanded(child: Text('Bag ${i + 1}', style: Theme.of(context).textTheme.titleSmall)), if (remove != null) remove]),
+            volume,
+            const SizedBox(height: 8),
+            child,
+            const SizedBox(height: 8),
+            label,
+          ]);
+        }
+        return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        SizedBox(width: 64, child: Padding(padding: const EdgeInsets.only(top: 16), child: Text('Bag ${i + 1}'))),
+        SizedBox(width: 160, child: volume),
         const SizedBox(width: 12),
-        Expanded(
-          child: TextFormField(controller: bag.label, maxLength: 200, decoration: const InputDecoration(labelText: 'Label (optional)', counterText: '')),
-        ),
-        if (_bags.length > 1)
-          IconButton(tooltip: 'Remove bag', icon: const Icon(Icons.delete_outline), onPressed: () => setState(() => _bags.removeAt(i).dispose())),
-      ]),
+        SizedBox(width: 200, child: child),
+        const SizedBox(width: 12),
+        Expanded(child: label),
+        if (remove != null) remove,
+      ]);
+      }),
     );
   }
 }

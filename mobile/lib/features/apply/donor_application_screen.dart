@@ -83,8 +83,7 @@ class _DonorApplicationScreenState extends State<DonorApplicationScreen> {
             padding: const EdgeInsets.all(12),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               Row(children: [
-                Text('${S.t('child', lang)} ${i + 1}', style: const TextStyle(fontWeight: FontWeight.w600)),
-                const Spacer(),
+                Expanded(child: Text('${S.t('child', lang)} ${i + 1}', style: const TextStyle(fontWeight: FontWeight.w600))),
                 if (_d.children.length > 1)
                   TextButton(
                     onPressed: () => setState(() => _d.children.removeAt(i).dispose()),
