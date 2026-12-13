@@ -14,9 +14,10 @@
         },
         {
           "id": "howLearned",
-          "type": "select",
+          "type": "multiSelect",
           "en": "How did you learn about Pasig City Human Milk Bank?",
           "tl": "Paano ninyo nalaman ang tungkol sa Pasig City Human Milk Bank?",
+          "hint": { "en": "Select all that apply.", "tl": "Piliin ang lahat ng naaangkop." },
           "options": [
             { "value": "socialMedia", "en": "Social Media", "tl": "Social Media" },
             { "value": "healthCenter", "en": "Health Center", "tl": "Health Center" },

@@ -11,6 +11,7 @@ import '../features/operations/collection_mobile.dart';
 import '../features/operations/storage_mobile.dart';
 import '../features/recipient/recipient_pages.dart';
 import '../features/recipient/request_milk_page.dart';
+import '../features/reports/reports_mobile.dart';
 import '../features/staff/donor_records.dart';
 import '../features/staff/recipient_records.dart';
 import '../features/staff/staff_home.dart';
@@ -37,6 +38,7 @@ final PlatformPages mobilePages = {
   Modules.profile.path: (_, auth, __) => HubPage(auth: auth),
   Modules.more.path: (_, auth, __) => HubPage(auth: auth),
   Modules.home.path: (_, auth, __) => mobileHome(auth),
+  Modules.reports.path: (_, auth, __) => ReportsMobile(auth: auth),
   Modules.myApplication.path: (_, auth, __) => MyApplicationMobile(auth: auth),
 
   // Donor

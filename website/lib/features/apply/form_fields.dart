@@ -118,7 +118,7 @@ class QuestionField extends StatelessWidget {
             );
             break;
           case 'multiSelect':
-            final selected = List<String>.from((answers[q.id] as List?) ?? const []);
+            final selected = Question.selections(answers[q.id]);
             input = Column(
               children: q.options
                   .map((o) => CheckboxListTile(
@@ -151,6 +151,11 @@ class QuestionField extends StatelessWidget {
             Text('$prefix${q.label.en}$req', style: const TextStyle(fontWeight: FontWeight.w600)),
             if (q.label.tl.isNotEmpty && q.label.tl != q.label.en)
               Text(q.label.tl, style: TextStyle(fontSize: 13, color: MilkLinkColors.text.withValues(alpha: 0.75), fontStyle: FontStyle.italic)),
+            if (q.hint != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(q.hint!.of(lang), style: const TextStyle(fontSize: 12.5, color: MilkLinkColors.primary, fontWeight: FontWeight.w500)),
+              ),
             const SizedBox(height: 8),
             input,
             if (_otherSelected)

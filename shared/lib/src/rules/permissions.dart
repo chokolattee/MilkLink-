@@ -58,8 +58,8 @@ const permissionSections = <PermissionSection>[
   PermissionSection('Overview', [
     PermissionModule('home', 'Dashboard', [PermissionAction('view', 'View dashboard figures and work queues')]),
     PermissionModule('reports', 'Reports', [
-      PermissionAction('view', 'View and run reports'),
-      PermissionAction('export', 'Export PDF, Excel and CSV files'),
+      PermissionAction('view', 'Open the Reports module (required for assigned reports)'),
+      PermissionAction('export', 'Legacy exports for accounts without report assignments'),
     ]),
     PermissionModule('audit-logs', 'Audit Logs', [PermissionAction('view', 'View audit logs')]),
   ]),

@@ -322,18 +322,61 @@ class _MyScheduleMobileState extends State<MyScheduleMobile> {
 
   ApiClient get _api => widget.auth.api;
 
+  /// Donor record for the eligibility gate, and every request for the summary
+  /// figures (same rules as the website's Donate Milk page).
+  Map<String, dynamic>? _donor;
+  List<Map<String, dynamic>> _all = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    _api.get('/donors/me').then((r) {
+      if (mounted) setState(() => _donor = mapOf(r.data));
+    }).catchError((Object _) {});
+    _loadSummary();
+  }
+
+  Future<void> _loadSummary() async {
+    try {
+      final r = await _api.get('/schedules/mine');
+      if (mounted) setState(() => _all = asMaps(r.data));
+    } catch (_) {
+      // The list shows its own error.
+    }
+  }
+
+  Future<void> _reload() async {
+    await _q.refresh();
+    await _loadSummary();
+  }
+
+  /// Unknown until loaded: allow; the server checks eligibility on submit anyway.
+  bool get _eligible {
+    final d = _donor;
+    return d == null || (d['eligibilityStatus'] == 'Eligible' && d['verificationStatus'] == 'Verified');
+  }
+
   @override
   void dispose() {
     _q.dispose();
     super.dispose();
   }
 
-  Future<void> _request() async {
+  /// Step 1, as on the website: choose hospital pickup or drop-off first.
+  Future<void> _chooseMethod() async {
+    final method = await showActionSheet<String>(context, title: 'Choose how to donate', actions: [
+      SheetAction('Pickup', collectionMethodLabels['Pickup']!, Icons.local_shipping_outlined),
+      SheetAction('DropOff', collectionMethodLabels['DropOff']!, Icons.storefront_outlined),
+    ]);
+    if (method != null && mounted) await _request(method);
+  }
+
+  Future<void> _request([String? method]) async {
     final body = await showModalBottomSheet<Map<String, dynamic>>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (_) => _CollectionRequestSheet(api: _api),
+      builder: (_) => _CollectionRequestSheet(api: _api, initialMethod: method),
     );
     if (body == null || !mounted) return;
     final key = body.remove('_key') as String;
@@ -344,7 +387,7 @@ class _MyScheduleMobileState extends State<MyScheduleMobile> {
           content: Text(body['collectionMethod'] == 'DropOff'
               ? 'Drop-off request submitted. Staff will confirm your schedule.'
               : 'Pickup request submitted. Staff will confirm once a collection team is available.')));
-      await _q.refresh();
+      await _reload();
     } on ApiException catch (e) {
       // Offline: keep the request on the device; the queue sends it with the same Idempotency-Key.
       final queue = widget.auth.offline;
@@ -363,6 +406,28 @@ class _MyScheduleMobileState extends State<MyScheduleMobile> {
     }
   }
 
+  /// The request's tracking timeline (same steps as the website's request card).
+  Future<void> _showProgress(Map<String, dynamic> r) => showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        showDragHandle: true,
+        builder: (ctx) => SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Row(children: [
+                Expanded(child: Text('${r['scheduleCode']}', style: Theme.of(ctx).textTheme.titleLarge)),
+                StatusBadge('${r['status']}'),
+              ]),
+              const SizedBox(height: 4),
+              Text('${collectionMethodLabels[collectionMethodOf(r)]} · ${when(r['pickupAt'])}'),
+              const SizedBox(height: 12),
+              ProgressTimeline(collectionRequestTimeline(r)),
+            ]),
+          ),
+        ),
+      );
+
   Future<void> _actions(Map<String, dynamic> r) async {
     final choice = await showActionSheet<String>(context, title: '${r['scheduleCode']}', actions: const [
       SheetAction('reschedule', 'Reschedule', Icons.edit_calendar_outlined),
@@ -375,25 +440,50 @@ class _MyScheduleMobileState extends State<MyScheduleMobile> {
       final reason = await showReasonSheet(context, title: 'Reschedule pickup', message: 'New time: ${formatDateTime(at)}', confirm: 'Reschedule');
       if (reason == null || !mounted) return;
       await runAction(context, () => _api.post('/schedules/${r['_id']}/reschedule', body: {'pickupAt': at.toUtc().toIso8601String(), 'reason': reason}),
-          'Pickup rescheduled.', reload: _q.refresh);
+          'Pickup rescheduled.', reload: _reload);
     } else {
       final reason = await showReasonSheet(context,
           title: 'Cancel pickup ${r['scheduleCode']}?', message: 'Staff are notified.', confirm: 'Cancel pickup', destructive: true);
       if (reason == null || !mounted) return;
-      await runAction(context, () => _api.post('/schedules/${r['_id']}/cancel', body: {'reason': reason}), 'Pickup cancelled.', reload: _q.refresh);
+      await runAction(context, () => _api.post('/schedules/${r['_id']}/cancel', body: {'reason': reason}), 'Pickup cancelled.', reload: _reload);
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final eligible = _eligible;
+    final donor = _donor;
+    final open = _all.where((r) => openScheduleStatuses.contains(r['status'])).toList();
+    final pending = _all.where((r) => r['status'] == 'Requested').length;
+    final completed = _all.where((r) => r['status'] == 'Completed' || r['status'] == 'Collected').length;
+    final estimatedOpen = open.fold<num>(0, (s, r) => s + ((r['estimatedVolumeMl'] as num?) ?? 0));
     return Scaffold(
       backgroundColor: Colors.transparent,
-      floatingActionButton: FloatingActionButton.extended(onPressed: _request, icon: const Icon(Icons.add), label: const Text('Donate milk')),
+      // Disabled until the donor is eligible, as on the website.
+      floatingActionButton: eligible
+          ? FloatingActionButton.extended(onPressed: _chooseMethod, icon: const Icon(Icons.add), label: const Text('Donate milk'))
+          : null,
       body: RecordList(
         query: _q,
         searchHint: 'Reference, address or post',
         emptyMessage: 'No collection requests yet. Request a pickup or drop-off when you have milk ready.',
         header: [
+          if (!eligible && donor != null)
+            StatusCard(
+              title: 'You can request a collection once you are eligible',
+              status: '${donor['eligibilityStatus'] ?? 'Pending'}',
+              icon: Icons.hourglass_top,
+              message: 'Your eligibility is ${statusLabel('${donor['eligibilityStatus'] ?? 'Pending'}').toLowerCase()}. '
+                  'The Human Milk Bank finishes your screening and review first.',
+              action: 'Check eligibility and screening',
+              onAction: () => milkLinkGo(context, Modules.screening.path),
+            ),
+          FigureGrid(tiles: [
+            FigureTile(label: 'Open requests', value: '${open.length}', icon: Icons.pending_actions),
+            FigureTile(label: 'Awaiting staff confirmation', value: '$pending', icon: Icons.hourglass_top),
+            FigureTile(label: 'Collected or completed', value: '$completed', icon: Icons.task_alt),
+            FigureTile(label: 'Estimated milk in open requests', value: formatMl(estimatedOpen), icon: Icons.water_drop_outlined),
+          ]),
           const _HowToDonateCard(),
           _LocationsCard(api: _api),
           Inset(Text('My collection requests', style: Theme.of(context).textTheme.titleMedium)),
@@ -414,7 +504,10 @@ class _MyScheduleMobileState extends State<MyScheduleMobile> {
               (dropOff ? Icons.storefront_outlined : Icons.place_outlined,
                   dropOff ? '${r['outpost'] ?? ''} · ${r['pickupAddress'] ?? ''}' : '${r['pickupAddress'] ?? ''}'),
               if (collector != null) (Icons.person_outline, 'Collector: $collector'),
+              if (asMaps(r['estimatedBags']).isNotEmpty)
+                (Icons.water_drop_outlined, 'Your estimate: ${asMaps(r['estimatedBags']).length} bag(s), ${ml(r['estimatedVolumeMl'])} (not yet measured)'),
             ],
+            onTap: () => _showProgress(r),
             onActions: open ? () => _actions(r) : null,
           );
         },
@@ -510,8 +603,11 @@ class _LocationsCardState extends State<_LocationsCard> {
 /// Collection request on the phone: drop-off at a collection post or hospital
 /// pickup. Private donors see hospital pickup first. Staff confirm every request.
 class _CollectionRequestSheet extends StatefulWidget {
-  const _CollectionRequestSheet({required this.api});
+  const _CollectionRequestSheet({required this.api, this.initialMethod});
   final ApiClient api;
+
+  /// 'Pickup' or 'DropOff' when the donor chose a method card first.
+  final String? initialMethod;
 
   @override
   State<_CollectionRequestSheet> createState() => _CollectionRequestSheetState();
@@ -537,9 +633,16 @@ class _CollectionRequestSheetState extends State<_CollectionRequestSheet> {
   List<Map<String, dynamic>> _children = const [];
   String? _childId;
 
+  /// Expected bags: the donor's estimate only (same rules as the website).
+  /// Staff measure the real bags at collection.
+  final List<BagEntry> _bags = [BagEntry()];
+
+  num get _estimatedMl => _bags.fold<num>(0, (s, b) => s + (num.tryParse(b.volume.text.trim()) ?? 0));
+
   @override
   void initState() {
     super.initState();
+    if (widget.initialMethod != null) _method = widget.initialMethod!;
     _load();
   }
 
@@ -550,7 +653,7 @@ class _CollectionRequestSheetState extends State<_CollectionRequestSheet> {
       if (!mounted) return;
       setState(() {
         _donorType = donor['donorType']?.toString();
-        _method = defaultCollectionMethod(_donorType);
+        _method = widget.initialMethod ?? defaultCollectionMethod(_donorType);
         _contactNumber.text = '${donor['contactNumber'] ?? ''}';
         _posts = asMaps(results[1].data);
         _children = registeredChildren(donor);
@@ -567,13 +670,20 @@ class _CollectionRequestSheetState extends State<_CollectionRequestSheet> {
     for (final c in [_contactNumber, _contactPerson, _notes]) {
       c.dispose();
     }
+    for (final b in _bags) {
+      b.dispose();
+    }
     super.dispose();
   }
 
   void _submit() {
     final pickup = _method == 'Pickup';
     final p = _pickup;
-    final err = (_children.length > 1 && _childId == null ? 'Choose which child this milk is for' : null) ??
+    final bagError = _bags.isEmpty
+        ? 'Add at least one milk bag'
+        : _bags.indexed.map((e) => bagVolumeError(e.$2.volume.text) == null ? null : 'Bag ${e.$1 + 1}: ${bagVolumeError(e.$2.volume.text)}').nonNulls.firstOrNull;
+    final err = bagError ??
+        (_children.length > 1 && _childId == null ? 'Choose which child this milk is for' : null) ??
         (pickup && p == null ? 'Choose or add a pickup address' : null) ??
         collectionRequestError(
           method: _method,
@@ -604,8 +714,85 @@ class _CollectionRequestSheetState extends State<_CollectionRequestSheet> {
       if (_notes.text.trim().isNotEmpty) 'notes': _notes.text.trim(),
       // With one child the server links it automatically.
       if (_childId != null) 'childId': _childId,
+      'estimatedBags': [
+        for (final b in _bags) {'volumeMl': num.parse(b.volume.text.trim()), if (b.label.text.trim().isNotEmpty) 'label': b.label.text.trim()},
+      ],
     });
   }
+
+  /// "Donation details": one stacked card per expected bag, with live totals.
+  Widget _bagSection(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(color: MilkLinkColors.paleBlue.withValues(alpha: 0.35), borderRadius: BorderRadius.circular(12)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text('Donation details', style: theme.textTheme.titleMedium?.copyWith(color: MilkLinkColors.heading, fontWeight: FontWeight.w700)),
+        Text('Your estimate of the bags you will donate. Staff measure each bag when they receive your milk.', style: theme.textTheme.bodySmall),
+        const SizedBox(height: 8),
+        if (_children.length == 1) ...[
+          Text('For ${_children.first['name']}', style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600)),
+          const SizedBox(height: 8),
+        ],
+        for (var i = 0; i < _bags.length; i++)
+          Card(
+            margin: const EdgeInsets.only(bottom: 8),
+            elevation: 0,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Row(children: [
+                  CircleAvatar(radius: 13, backgroundColor: MilkLinkColors.primary, child: Text('${i + 1}', style: const TextStyle(color: Colors.white, fontSize: 12))),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text('Bag ${i + 1}', style: theme.textTheme.titleSmall)),
+                  IconButton(
+                    tooltip: 'Remove bag',
+                    onPressed: _bags.length == 1 ? null : () => setState(() => _bags.removeAt(i).dispose()),
+                    icon: const Icon(Icons.delete_outline),
+                  ),
+                ]),
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: TextField(
+                    controller: _bags[i].volume,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(labelText: 'Volume (mL) *', isDense: true),
+                    onChanged: (_) => setState(() {}),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: TextField(
+                    controller: _bags[i].label,
+                    maxLength: 100,
+                    decoration: const InputDecoration(labelText: 'Label (optional, e.g. date expressed)', isDense: true, counterText: ''),
+                  ),
+                ),
+              ]),
+            ),
+          ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: _bags.length >= 100 ? null : () => setState(() => _bags.add(BagEntry())),
+            icon: const Icon(Icons.add),
+            label: const Text('Add another bag'),
+          ),
+        ),
+        const Divider(),
+        Row(children: [
+          Expanded(child: _total('Total bags', '${_bags.length}')),
+          Expanded(child: _total('Estimated volume', formatMl(_estimatedMl))),
+        ]),
+      ]),
+    );
+  }
+
+  Widget _total(String label, String value) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(value, style: Theme.of(context).textTheme.titleLarge?.copyWith(color: MilkLinkColors.primary, fontWeight: FontWeight.w700)),
+        Text(label, style: Theme.of(context).textTheme.bodySmall),
+      ]);
 
   @override
   Widget build(BuildContext context) {
@@ -686,6 +873,8 @@ class _CollectionRequestSheetState extends State<_CollectionRequestSheet> {
                   ] else
                     PickupAddressPickerMobile(api: widget.api, onChanged: (a) => setState(() => _pickup = a)),
                   const SizedBox(height: 12),
+                  _bagSection(context),
+                  const SizedBox(height: 12),
                   OutlinedButton.icon(
                     style: wideOutlined,
                     icon: const Icon(Icons.schedule),
@@ -711,7 +900,7 @@ class _CollectionRequestSheetState extends State<_CollectionRequestSheet> {
                     maxLength: 2000,
                     maxLines: 3,
                     minLines: 1,
-                    decoration: InputDecoration(labelText: dropOff ? 'Notes (optional)' : 'Number of bags, directions (optional)'),
+                    decoration: InputDecoration(labelText: dropOff ? 'Notes (optional)' : 'Directions or other details (optional)'),
                   ),
                   const SizedBox(height: 8),
                   FilledButton(style: wideButton, onPressed: _submit, child: Text(dropOff ? 'Submit drop-off request' : 'Submit pickup request')),

@@ -147,7 +147,8 @@ class _RequestMilkMobileState extends State<RequestMilkMobile> {
               tone: statusTone('${open['status']}'),
               message: 'Request ${open['requestNumber']} is still open. You can have one open request at a time.',
               action: 'Track my request',
-              onAction: () => milkLinkGo(context, Modules.myRequests.path),
+              // Opens that request, as on the website.
+              onAction: () => milkLinkGo(context, myRequestPath(open['_id'])),
             ),
           ]);
         }
@@ -158,11 +159,17 @@ class _RequestMilkMobileState extends State<RequestMilkMobile> {
               icon: Icons.lock_outline,
               message: [
                 for (final r in (el['reasons'] as List? ?? const [])) '• $r.',
-                'Walk-in requests are not accepted. Contact the Human Milk Bank if you think this is a mistake.',
+                'The Human Milk Bank assesses your child and sets the quantity you may request. '
+                    'Contact the milk bank if you think this is a mistake. Walk-in requests are not accepted.',
               ].join('\n'),
               action: 'View my assessment',
               onAction: () => milkLinkGo(context, Modules.assessment.path),
             ),
+            Inset(OutlinedButton(
+              style: wideOutlined,
+              onPressed: () => milkLinkGo(context, Modules.myApplication.path),
+              child: const Text('View my application'),
+            )),
           ]);
         }
         if (_createdId != null) return _afterSubmit();
@@ -229,7 +236,7 @@ class _RequestMilkMobileState extends State<RequestMilkMobile> {
               ('Released milk available now', formatMl(available)),
             ]),
             if (!sufficient)
-              const InfoBanner('Available milk is below your assessed quantity. You can still submit and choose "I am willing to wait".',
+              const InfoBanner('Available milk is below your assessed quantity. You may still submit; your request stays Pending until milk is reserved.',
                   icon: Icons.hourglass_bottom),
           ]),
         ),
@@ -284,6 +291,11 @@ class _RequestMilkMobileState extends State<RequestMilkMobile> {
               keyboardType: TextInputType.number,
               onChanged: (_) => setState(() {}),
               decoration: const InputDecoration(labelText: 'Number of days *'),
+              // Same range as the website and the API.
+              validator: (v) {
+                final n = int.tryParse((v ?? '').trim());
+                return n == null || n < 1 || n > 90 ? 'Enter 1 to 90 days' : null;
+              },
             ),
             const SizedBox(height: 8),
             Text('Total requested: ${_totalText()} (daily volume × days)', style: Theme.of(context).textTheme.titleSmall),

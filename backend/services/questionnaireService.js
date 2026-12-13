@@ -18,9 +18,12 @@ function validateSection(section, raw) {
 
   for (const q of section.questions) {
     if (!isShown(q, answers)) continue;
-    const v = answers[q.id];
+    let v = answers[q.id];
+    // A question that changed from select to multiSelect (howLearned) may still
+    // get one string from an older app version: read it as a one-item list.
+    if (q.type === 'multiSelect' && typeof v === 'string' && v !== '') v = [v];
     if (isEmpty(v)) {
-      if (q.required !== false) fail(q.id, 'This question is required');
+      if (q.required !== false) fail(q.id, q.type === 'multiSelect' ? 'Please select at least one option.' : 'This question is required');
       continue;
     }
     const allowed = (q.options || []).map((o) => o.value);
@@ -99,7 +102,8 @@ function formatAnswer(question, value, otherValue) {
     case 'select':
       return label(value);
     case 'multiSelect':
-      return value.map(label).join('; ');
+      // Applications saved before a question became multi-select hold one string.
+      return (Array.isArray(value) ? value : [value]).map(label).join('; ');
     default:
       return String(value);
   }

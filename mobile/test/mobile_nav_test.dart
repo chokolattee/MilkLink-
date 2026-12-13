@@ -62,6 +62,14 @@ void main() {
     expect(keys(mobileNav(user('Admin')).hubModules), containsAll(['requests', 'recipients', 'request-history']));
   });
 
+  test('staff can open mobile Reports only when Reports module access is assigned', () {
+    final withoutReports = mobileNav(user('Staff', ['requests.manage']));
+    final withReports = mobileNav(user('Staff', ['reports', 'reports:view']));
+    expect(Modules.reports.platform, ModulePlatform.both);
+    expect(withoutReports.hubModules, isNot(contains(Modules.reports)));
+    expect(withReports.hubModules, contains(Modules.reports));
+  });
+
   test('general staff get Recipients and Requests tabs (UI-5b)', () {
     expect(keys(mobileNav(user('Staff', ['requests.manage', 'recipients.manage'])).tabs), ['home', 'recipients', 'requests', 'notifications', 'more']);
   });

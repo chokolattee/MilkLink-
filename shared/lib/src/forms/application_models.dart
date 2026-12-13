@@ -46,10 +46,18 @@ String? numberValidator(String? v, Lang lang, double min, double max, {bool inte
 String? validateAnswer(Question q, Map<String, dynamic> answers, Lang lang) {
   final v = answers[q.id];
   final empty = v == null || (v is String && v.trim().isEmpty) || (v is List && v.isEmpty);
-  if (empty) return q.required ? S.t('answerRequired', lang) : null;
-  if (q.type == 'multiSelect' && q.exclusiveOption != null && (v as List).contains(q.exclusiveOption) && v.length > 1) {
-    return S.t('noneExclusive', lang);
+  if (q.type == 'multiSelect') {
+    // Answer is a list of option values; at least one, each from the contract.
+    final picked = Question.selections(v);
+    if (picked.isEmpty) return q.required ? S.t('selectAtLeastOne', lang) : null;
+    final allowed = q.options.map((o) => o.value).toSet();
+    if (picked.any((p) => !allowed.contains(p))) return S.t('invalidOption', lang);
+    if (q.exclusiveOption != null && picked.contains(q.exclusiveOption) && picked.length > 1) {
+      return S.t('noneExclusive', lang);
+    }
+    return null;
   }
+  if (empty) return q.required ? S.t('answerRequired', lang) : null;
   if (q.type == 'text' && (v as String).length > 1000) return S.t('outOfRange', lang);
   return null;
 }

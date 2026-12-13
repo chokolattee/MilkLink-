@@ -24,6 +24,11 @@ describe('report download codes', () => {
     expect(() => exporter.redeemDownloadCode(code)).toThrow(/expired or was already used/);
   });
 
+  test('print links carry a distinct purpose', () => {
+    const code = exporter.issueDownloadCode(user, 'inventory', 'pdf', {}, 'print');
+    expect(exporter.redeemDownloadCode(code).purpose).toBe('print');
+  });
+
   test('unknown codes are refused', () => {
     expect(() => exporter.redeemDownloadCode('x'.repeat(43))).toThrow();
     expect(() => exporter.redeemDownloadCode(undefined)).toThrow();

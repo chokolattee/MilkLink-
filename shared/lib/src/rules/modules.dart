@@ -57,7 +57,7 @@ class Modules {
   static final accounts = MilkModule('accounts', '/app/accounts', 'Account Distribution', Icons.key_outlined,
       visible: _mod('accounts'), platform: _web);
   static final users = MilkModule('users', '/app/users', 'User Management', Icons.manage_accounts_outlined, visible: _mod('users'), platform: _web);
-  static final reports = MilkModule('reports', '/app/reports', 'Reports', Icons.bar_chart_outlined, visible: _mod('reports'), platform: _web);
+  static final reports = MilkModule('reports', '/app/reports', 'Reports', Icons.bar_chart_outlined, visible: (u) => u.holds('reports:view'));
   static const news = MilkModule('news', '/app/news', 'News and Events', Icons.campaign_outlined);
   // Donor and recipient portals list each content type on its own page.
   // Staff keep the combined News and Events page.

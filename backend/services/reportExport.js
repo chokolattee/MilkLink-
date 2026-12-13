@@ -1,4 +1,4 @@
-// Phase 10: report exports (CSV, Excel, PDF) and short-lived download links.
+// Phase 10: report documents (CSV, Excel, PDF) and short-lived download links.
 const fs = require('fs');
 const jwt = require('jsonwebtoken');
 const PDFDocument = require('pdfkit');
@@ -23,8 +23,8 @@ const FORMATS = {
  * filters, and lasts LINK_TTL_SECONDS. Its audience differs from API access
  * tokens, so it cannot be used to call anything else.
  */
-function signExportToken(user, key, format, filters) {
-  return jwt.sign({ sub: String(user._id), tv: user.tokenVersion, key, format, filters }, env.jwt.accessSecret, {
+function signExportToken(user, key, format, filters, purpose = 'export') {
+  return jwt.sign({ sub: String(user._id), tv: user.tokenVersion, key, format, filters, purpose }, env.jwt.accessSecret, {
     expiresIn: LINK_TTL_SECONDS,
     issuer: ISSUER,
     audience: EXPORT_AUDIENCE,
@@ -56,10 +56,10 @@ function sweepDownloads(now = Date.now()) {
 }
 
 /** Returns an opaque code (256 random bits) for a fresh export token. */
-function issueDownloadCode(user, key, format, filters) {
+function issueDownloadCode(user, key, format, filters, purpose = 'export') {
   sweepDownloads();
   const code = crypto.randomBytes(32).toString('base64url');
-  pendingDownloads.set(code, { token: signExportToken(user, key, format, filters), expires: Date.now() + LINK_TTL_SECONDS * 1000 });
+  pendingDownloads.set(code, { token: signExportToken(user, key, format, filters, purpose), expires: Date.now() + LINK_TTL_SECONDS * 1000 });
   return code;
 }
 

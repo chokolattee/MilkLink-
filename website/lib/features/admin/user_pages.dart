@@ -53,10 +53,13 @@ Widget permissionCell(BuildContext context, Map<String, dynamic> u) {
 
 /// Edit Permissions: opens the editor and saves the new set. Returns true when saved.
 Future<bool> editAccountPermissions(BuildContext context, AuthController auth, Map<String, dynamic> u) async {
-  final grants = await showPermissionEditor(context, me: auth.user!, account: u);
-  if (grants == null || !context.mounted) return false;
+  final result = await showPermissionEditor(context, me: auth.user!, api: auth.api, account: u);
+  if (result == null || !context.mounted) return false;
   try {
-    await auth.api.put('/users/${u['_id']}/permissions', body: {'permissions': grants});
+    await auth.api.put('/users/${u['_id']}/permissions', body: {'permissions': result.permissions});
+    if (result.reportAssignments != null) {
+      await auth.api.put('/users/${u['_id']}/report-access', body: {'assignments': result.reportAssignments});
+    }
     if (context.mounted) showSnack(context, 'Permissions saved for ${u['fullName']}.');
     return true;
   } catch (e) {

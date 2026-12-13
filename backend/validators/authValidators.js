@@ -78,11 +78,15 @@ const updateUser = z.object({
 const userPermissions = z.object({ permissions: grantList });
 
 // Report Access Management (SuperAdmin): report keys and report actions.
-const { REPORTS, REPORT_ACTION_KEYS } = require('../utils/reportRules');
+const { REPORTS, REPORT_ACTION_KEYS, LEGACY_REPORT_ACTION_KEYS } = require('../utils/reportRules');
 const userReportAccess = z.object({
-  reports: z.array(z.enum(REPORTS.map((r) => r.key))).max(REPORTS.length * 2),
-  actions: z.array(z.enum(REPORT_ACTION_KEYS)).max(REPORT_ACTION_KEYS.length * 2),
-});
+  assignments: z.array(z.object({
+    key: z.enum(REPORTS.map((r) => r.key)),
+    actions: z.array(z.enum(REPORT_ACTION_KEYS)).max(REPORT_ACTION_KEYS.length),
+  })).max(REPORTS.length).optional(),
+  reports: z.array(z.enum(REPORTS.map((r) => r.key))).max(REPORTS.length).optional(),
+  actions: z.array(z.enum(LEGACY_REPORT_ACTION_KEYS)).max(LEGACY_REPORT_ACTION_KEYS.length).optional(),
+}).refine((v) => v.assignments !== undefined || (v.reports !== undefined && v.actions !== undefined), 'Provide report assignments');
 
 const userStatus = z.object({ status: z.enum(['Active', 'Deactivated']) });
 

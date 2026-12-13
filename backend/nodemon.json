@@ -10,6 +10,7 @@
     "services/",
     "utils/",
     "validators/",
+    "../shared/contracts/",
     ".env"
   ],
   "ext": "js,ts,json,env",

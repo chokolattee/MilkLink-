@@ -9,8 +9,8 @@
           "key": "reports",
           "label": "Reports",
           "actions": [
-            { "key": "view", "label": "View and run reports" },
-            { "key": "export", "label": "Export PDF, Excel and CSV files" }
+            { "key": "view", "label": "Open the Reports module (required for assigned reports)" },
+            { "key": "export", "label": "Legacy exports for accounts without report assignments" }
           ]
         },
         { "key": "audit-logs", "label": "Audit Logs", "actions": [{ "key": "view", "label": "View audit logs" }] }

@@ -14,6 +14,8 @@ class AssistantLauncher extends StatefulWidget {
   /// Pages where the button would cover form actions.
   static bool hiddenOn(String location) => location.startsWith('/apply') || location == '/splash' || location == '/activate';
 
+  static bool allowedForUser(AppUser? user) => user?.isDonor == true || user?.isRecipient == true;
+
   /// Portal pages whose Scaffold shows a FloatingActionButton (bottom right).
   static const _pagesWithFab = {'/app/my-schedule', '/app/schedules', '/app/donations', '/app/batches'};
 
@@ -55,7 +57,10 @@ class _AssistantLauncherState extends State<AssistantLauncher> {
   @override
   Widget build(BuildContext context) {
     final location = widget.info.location;
-    final show = widget.info.assistantAllowed && !_screenOpen && !AssistantLauncher.hiddenOn(location);
+    final show = widget.info.assistantAllowed &&
+        AssistantLauncher.allowedForUser(widget.info.user) &&
+        !_screenOpen &&
+        !AssistantLauncher.hiddenOn(location);
     final bottom = AssistantLauncher.bottomOffset(context, location);
     return Stack(children: [
       Positioned.fill(child: widget.child),

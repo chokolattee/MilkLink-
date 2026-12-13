@@ -6,9 +6,8 @@ import 'package:milklink_website/ui_kit/ui_kit.dart';
 import '../../components/layout.dart';
 import '../../components/records.dart';
 
-/// Reports: choose a report from the catalogue the backend allows for this
-/// account, set the period and filters, run it, and export CSV, Excel or PDF.
-/// Exports always contain the full report; the screen shows a preview.
+/// Reports: choose an assigned report, set its period and filters, then run,
+/// print, export or save it. Exports and print documents contain all rows.
 class ReportsPage extends StatefulWidget {
   const ReportsPage({super.key, required this.auth});
   final AuthController auth;
@@ -80,24 +79,34 @@ class _ReportsPageState extends State<ReportsPage> {
     });
   }
 
-  /// Saves the report definition (not a file copy) in one allowed format.
+  Future<void> _print(Map<String, dynamic>? def) async {
+    if (_key == null) return;
+    await openSignedLink(context, () async {
+      final r = await _api.post('/reports/$_key/print', body: _query(def));
+      return {'url': '${_api.baseUrl}${mapOf(r.data)['path']}'};
+    });
+  }
+
+  /// Saves the report definition, without requiring export permission.
   Future<void> _save(Map<String, dynamic>? def, List<String> formats) async {
-    if (_key == null || formats.isEmpty) return;
-    final format = formats.length == 1
-        ? formats.first
-        : await showDialog<String>(
-            context: context,
-            builder: (ctx) => SimpleDialog(
-              title: const Text('Save report as'),
-              children: [
-                for (final f in formats)
-                  SimpleDialogOption(onPressed: () => Navigator.pop(ctx, f), child: Text(_formatLabels[f] ?? f)),
-              ],
-            ),
-          );
-    if (format == null) return;
+    if (_key == null) return;
+    final format = formats.isEmpty
+        ? null
+        : formats.length == 1
+            ? formats.first
+            : await showDialog<String>(
+                context: context,
+                builder: (ctx) => SimpleDialog(
+                  title: const Text('Save report as'),
+                  children: [
+                    for (final f in formats)
+                      SimpleDialogOption(onPressed: () => Navigator.pop(ctx, f), child: Text(_formatLabels[f] ?? f)),
+                  ],
+                ),
+              );
+    if (formats.isNotEmpty && format == null) return;
     try {
-      await _api.post('/reports/$_key/save', body: {..._query(def), 'format': format});
+      await _api.post('/reports/$_key/save', body: {..._query(def), if (format != null) 'format': format});
       if (!mounted) return;
       showSnack(context, 'Report saved. Find it under Saved reports.');
       _savedVersion.value++;
@@ -124,12 +133,7 @@ class _ReportsPageState extends State<ReportsPage> {
       builder: (context, catalogue, _) {
         final reports = asMaps(catalogue['reports']);
         final excel = catalogue['excel'] == true;
-        // Report actions the backend grants this account; buttons follow them.
         final actions = ((catalogue['actions'] as List?) ?? const []).map((e) => '$e').toSet();
-        final formats = ((catalogue['formats'] as List?) ?? const []).map((e) => '$e').where((f) => f != 'xlsx' || excel).toList();
-        final canGenerate = actions.contains('generate');
-        final canFilter = actions.contains('filter');
-        final canSave = actions.contains('save') && formats.isNotEmpty;
         final savedPanel = actions.contains('saved-view')
             ? _SavedReports(api: _api, version: _savedVersion, canDelete: actions.contains('saved-delete'))
             : null;
@@ -141,6 +145,16 @@ class _ReportsPageState extends State<ReportsPage> {
         }
         _key ??= '${reports.first['key']}';
         final def = reports.where((r) => r['key'] == _key).firstOrNull;
+        final reportActions = ((def?['actions'] as List?) ?? const []).map((e) => '$e').toSet();
+        final canGenerate = reportActions.contains('generate');
+        final formats = [
+          if (canGenerate && reportActions.contains('export-pdf')) 'pdf',
+          if (canGenerate && reportActions.contains('export-excel') && excel) 'xlsx',
+          if (canGenerate && reportActions.contains('export-csv')) 'csv',
+        ];
+        final canFilter = canGenerate;
+        final canPrint = canGenerate && reportActions.contains('print');
+        final canSave = canGenerate && reportActions.contains('save');
         final filters = _filtersOf(def);
         final statuses = ((def?['statuses'] as List?) ?? const []).map((e) => '$e').toList();
 
@@ -183,7 +197,7 @@ class _ReportsPageState extends State<ReportsPage> {
                 icon: const Icon(Icons.date_range),
                 label: Text('${formatDate(_range.start)} – ${formatDate(_range.end)}'),
               )),
-              // Filters beyond the period need the "Apply filters" report action.
+              // Report filters are available only with Generate permission.
               if (canFilter)
                 for (final f in filters.where((f) => f != 'status'))
                   FormSpan(TextField(controller: _text[f], decoration: InputDecoration(labelText: reportFilterLabels[f] ?? f))),
@@ -208,6 +222,8 @@ class _ReportsPageState extends State<ReportsPage> {
                   icon: const Icon(Icons.play_arrow),
                   label: Text(_running ? 'Running…' : 'Run report'),
                 ),
+              if (canPrint)
+                OutlinedButton.icon(onPressed: () => _print(def), icon: const Icon(Icons.print_outlined), label: const Text('Print Document')),
               if (formats.contains('csv'))
                 OutlinedButton.icon(onPressed: () => _export(def, 'csv'), icon: const Icon(Icons.table_view), label: const Text('Export CSV')),
               if (formats.contains('xlsx'))
@@ -217,7 +233,7 @@ class _ReportsPageState extends State<ReportsPage> {
               if (canSave)
                 OutlinedButton.icon(onPressed: () => _save(def, formats), icon: const Icon(Icons.bookmark_add_outlined), label: const Text('Save report')),
             ]),
-            if (!canGenerate && formats.isEmpty) ...[
+            if (!canGenerate && reportActions.contains('view')) ...[
               const SizedBox(height: 12),
               const InfoBanner('Your account can see this report but cannot generate or export it. Ask a Super Admin for access.'),
             ],
@@ -358,6 +374,13 @@ class _SavedReportsState extends State<_SavedReports> {
     });
   }
 
+  Future<void> _print(Map<String, dynamic> s) async {
+    await openSignedLink(context, () async {
+      final r = await widget.api.post('/reports/saved/${s['_id']}/print');
+      return {'url': '${widget.api.baseUrl}${mapOf(r.data)['path']}'};
+    });
+  }
+
   Future<void> _delete(Map<String, dynamic> s) async {
     final ok = await confirmDialog(context,
         title: 'Delete saved report?', message: '"${s['title']}" is removed from your saved reports. Records are not affected.', confirm: 'Delete');
@@ -399,8 +422,11 @@ class _SavedReportsState extends State<_SavedReports> {
             ),
             isThreeLine: true,
             trailing: Wrap(spacing: 4, children: [
-              IconButton(tooltip: 'Download', icon: const Icon(Icons.download), onPressed: () => _download(s)),
-              if (widget.canDelete)
+              if (((s['formats'] as List?) ?? const []).contains(s['format']))
+                IconButton(tooltip: 'Download', icon: const Icon(Icons.download), onPressed: () => _download(s)),
+              if (s['canPrint'] == true)
+                IconButton(tooltip: 'Print Document', icon: const Icon(Icons.print_outlined), onPressed: () => _print(s)),
+              if (widget.canDelete && s['canDelete'] == true)
                 IconButton(tooltip: 'Delete', icon: const Icon(Icons.delete_outline, color: MilkLinkColors.error), onPressed: () => _delete(s)),
             ]),
           ),

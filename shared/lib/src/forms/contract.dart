@@ -43,7 +43,19 @@ class Question {
     this.exclusiveOption,
     this.showIfQuestion,
     this.showIfEquals,
+    this.hint,
   });
+
+  /// Optional note shown under the question (e.g. "Select all that apply.").
+  final Bilingual? hint;
+
+  /// The selected options of a multiSelect answer. A single string (an answer
+  /// saved before the question allowed several) counts as one selection.
+  static List<String> selections(dynamic value) {
+    if (value is List) return value.map((e) => e.toString()).toList();
+    if (value is String && value.isNotEmpty) return [value];
+    return const [];
+  }
 
   final String id;
   final String type; // yesNo | text | select | multiSelect
@@ -71,6 +83,7 @@ class Question {
       exclusiveOption: j['exclusiveOption'] as String?,
       showIfQuestion: showIf?['questionId'] as String?,
       showIfEquals: showIf?['equals'],
+      hint: j['hint'] == null ? null : Bilingual.fromJson(j['hint'] as Map<String, dynamic>),
     );
   }
 }
@@ -147,7 +160,8 @@ class ApplicationContract {
       case 'select':
         return label(value.toString());
       case 'multiSelect':
-        return (value as List).map((v) => label(v.toString())).join('; ');
+        // Applications saved before a question became multi-select hold one string.
+        return (value is List ? value : [value]).map((v) => label(v.toString())).join('; ');
       default:
         return value.toString();
     }

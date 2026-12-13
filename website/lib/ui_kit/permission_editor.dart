@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:milklink_shared/milklink_shared.dart';
+import 'report_access_matrix.dart';
+import 'widgets.dart';
 
 /// Edit Permissions for one Staff or Admin account.
 ///
@@ -10,16 +12,24 @@ import 'package:milklink_shared/milklink_shared.dart';
 ///
 /// Grants the signed-in administrator does not hold are disabled (the backend
 /// refuses them too). Staff accounts never get admin-only modules.
-/// Returns the new grant list after a confirmation, or null when cancelled.
-Future<List<String>?> showPermissionEditor(
+/// Returns module grants and optional report assignments, or null when cancelled.
+class PermissionEditorResult {
+  const PermissionEditorResult({required this.permissions, this.reportAssignments});
+
+  final List<String> permissions;
+  final List<Map<String, dynamic>>? reportAssignments;
+}
+
+Future<PermissionEditorResult?> showPermissionEditor(
   BuildContext context, {
   required AppUser me,
+  required ApiClient api,
   required Map<String, dynamic> account,
 }) =>
-    showDialog<List<String>>(
+    showDialog<PermissionEditorResult>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => _PermissionEditorDialog(me: me, account: account),
+      builder: (_) => _PermissionEditorDialog(me: me, api: api, account: account),
     );
 
 /// Read-only list of an account's permissions, grouped like the editor.
@@ -90,8 +100,9 @@ class _ActionChip extends StatelessWidget {
 }
 
 class _PermissionEditorDialog extends StatefulWidget {
-  const _PermissionEditorDialog({required this.me, required this.account});
+  const _PermissionEditorDialog({required this.me, required this.api, required this.account});
   final AppUser me;
+  final ApiClient api;
   final Map<String, dynamic> account;
 
   @override
@@ -102,6 +113,38 @@ class _PermissionEditorDialogState extends State<_PermissionEditorDialog> {
   late final Set<String> _initial = ((widget.account['permissions'] as List?) ?? const []).map((e) => '$e').toSet();
   late final Set<String> _grants = {..._initial};
   late final bool _targetIsStaff = widget.account['role'] == 'Staff';
+  late final Map<String, Set<String>> _initialReportAssignments = reportAssignmentsFromJson(widget.account['reportAccess']);
+  late Map<String, Set<String>> _reportAssignments = _copyAssignments(_initialReportAssignments);
+  Map<String, dynamic>? _reportCatalog;
+  String? _reportCatalogError;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.me.isSuperAdmin) _loadReportCatalog();
+  }
+
+  Future<void> _loadReportCatalog() async {
+    try {
+      final result = await widget.api.get('/users/report-access/catalog');
+      if (mounted) setState(() => _reportCatalog = Map<String, dynamic>.from(result.data as Map));
+    } catch (e) {
+      if (mounted) setState(() => _reportCatalogError = errorText(e));
+    }
+  }
+
+  Map<String, Set<String>> _copyAssignments(Map<String, Set<String>> source) => {
+        for (final entry in source.entries) entry.key: {...entry.value},
+      };
+
+  bool get _reportAccessDirty {
+    if (_reportAssignments.length != _initialReportAssignments.length) return true;
+    for (final entry in _reportAssignments.entries) {
+      final before = _initialReportAssignments[entry.key] ?? const <String>{};
+      if (entry.value.length != before.length || !entry.value.containsAll(before)) return true;
+    }
+    return false;
+  }
 
   /// Modules this account may hold at all.
   bool _allowedModule(PermissionModule m) => !m.locked && !(m.adminOnly && _targetIsStaff);
@@ -121,7 +164,7 @@ class _PermissionEditorDialogState extends State<_PermissionEditorDialog> {
   bool get _dirty {
     final now = _result.toSet();
     final before = _initial.where((g) => !g.contains(':') || _initial.contains(g.split(':').first)).toSet();
-    return now.length != before.length || !now.containsAll(before);
+    return now.length != before.length || !now.containsAll(before) || _reportAccessDirty;
   }
 
   void _setModule(PermissionModule m, bool on) => setState(() {
@@ -194,7 +237,17 @@ class _PermissionEditorDialogState extends State<_PermissionEditorDialog> {
         ],
       ),
     );
-    if (ok == true && mounted) Navigator.pop(context, after);
+    if (ok == true && mounted) {
+      final categories = asMaps(_reportCatalog?['categories']);
+      final actions = asMaps(_reportCatalog?['actions']);
+      Navigator.pop(
+        context,
+        PermissionEditorResult(
+          permissions: after,
+          reportAssignments: _reportAccessDirty ? reportAssignmentsToJson(categories, actions, _reportAssignments) : null,
+        ),
+      );
+    }
   }
 
   Future<void> _cancel() async {
@@ -342,7 +395,31 @@ class _PermissionEditorDialogState extends State<_PermissionEditorDialog> {
                 ),
             ]),
           ),
+        if (m.key == 'reports' && widget.me.isSuperAdmin)
+          _reportAccessSection(theme, enabled: on && _grants.contains(m.grant('view'))),
       ]),
+    );
+  }
+
+  Widget _reportAccessSection(ThemeData theme, {required bool enabled}) {
+    final catalog = _reportCatalog;
+    if (catalog == null) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(48, 0, 12, 12),
+        child: _reportCatalogError == null
+            ? const LinearProgressIndicator()
+            : ErrorBanner('Report permissions unavailable: $_reportCatalogError'),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(48, 0, 12, 12),
+      child: ReportAccessMatrix(
+        categories: asMaps(catalog['categories']),
+        actions: asMaps(catalog['actions']),
+        assignments: _reportAssignments,
+        enabled: enabled,
+        onChanged: (value) => setState(() => _reportAssignments = value),
+      ),
     );
   }
 }

@@ -15,6 +15,8 @@ class S {
     // Common validation
     'required': Bilingual('This field is required', 'Kinakailangan ang field na ito'),
     'answerRequired': Bilingual('Please answer this question', 'Pakisagot ang tanong na ito'),
+    'selectAtLeastOne': Bilingual('Please select at least one option.', 'Pumili ng kahit isang sagot.'),
+    'invalidOption': Bilingual('Choose from the listed options.', 'Pumili mula sa mga nakalistang sagot.'),
     'specify': Bilingual('Please specify', 'Pakitukoy'),
     'invalidPhone': Bilingual('Enter an 11-digit mobile number starting with 09 (e.g. 09123456789)',
         'Maglagay ng 11-digit na mobile number na nagsisimula sa 09 (hal. 09123456789)'),

@@ -61,22 +61,18 @@ const REPORT_CATEGORIES = [
 ];
 for (const c of REPORT_CATEGORIES) for (const k of c.reports) REPORTS.find((r) => r.key === k).category = c.key;
 
-/**
- * Report actions SuperAdmin assigns per Staff or Admin account. CSV counts
- * as a spreadsheet export, so it follows export-excel.
- */
 const REPORT_ACTIONS = [
-  { key: 'view', label: 'View reports' },
-  { key: 'generate', label: 'Generate reports' },
-  { key: 'filter', label: 'Apply filters' },
-  { key: 'export-pdf', label: 'Export or download PDF' },
-  { key: 'export-excel', label: 'Export or download Excel and CSV' },
-  { key: 'save', label: 'Save generated reports' },
-  { key: 'saved-view', label: 'View saved reports' },
-  { key: 'saved-delete', label: 'Delete saved reports' },
+  { key: 'view', label: 'View' },
+  { key: 'generate', label: 'Generate' },
+  { key: 'print', label: 'Print Document' },
+  { key: 'export-pdf', label: 'Export PDF' },
+  { key: 'export-excel', label: 'Export Excel' },
+  { key: 'export-csv', label: 'Export CSV' },
+  { key: 'save', label: 'Save' },
 ];
 const REPORT_ACTION_KEYS = REPORT_ACTIONS.map((a) => a.key);
-const FORMAT_ACTIONS = { pdf: 'export-pdf', xlsx: 'export-excel', csv: 'export-excel' };
+const LEGACY_REPORT_ACTION_KEYS = [...REPORT_ACTION_KEYS, 'filter', 'saved-view', 'saved-delete'];
+const FORMAT_ACTIONS = { pdf: 'export-pdf', xlsx: 'export-excel', csv: 'export-csv' };
 
 const byKey = Object.fromEntries(REPORTS.map((r) => [r.key, r]));
 
@@ -87,23 +83,52 @@ function hasAssignedAccess(user) {
   return Boolean(user?.reportAccess?.updatedAt);
 }
 
-/**
- * Report actions the account holds. SuperAdmin holds all. Accounts without
- * an assignment keep the earlier behaviour: view, generate and filter, plus
- * every export when they hold reports:export; saving needs an assignment.
- */
-function reportActionsOf(user) {
-  if (!user) return [];
+function legacyAssignedActions(user, key) {
+  const access = user.reportAccess;
+  if (!(access.reports || []).includes(key)) return [];
+  const actions = new Set(access.actions || []);
+  const out = REPORT_ACTION_KEYS.filter((action) => actions.has(action));
+  if (actions.has('export-excel')) out.push('export-csv');
+  return out;
+}
+
+function reportActionsFor(user, key) {
+  if (!user || !byKey[key]) return [];
   if (isSuper(user)) return [...REPORT_ACTION_KEYS];
   if (!hasPermission(user, 'reports:view')) return [];
-  if (hasAssignedAccess(user)) return REPORT_ACTION_KEYS.filter((a) => (user.reportAccess.actions || []).includes(a));
-  const legacy = ['view', 'generate', 'filter'];
-  if (hasPermission(user, 'reports:export')) legacy.push('export-pdf', 'export-excel');
+  if (hasAssignedAccess(user)) {
+    if (Array.isArray(user.reportAccess.assignments)) {
+      return user.reportAccess.assignments.find((entry) => entry.key === key)?.actions || [];
+    }
+    return legacyAssignedActions(user, key);
+  }
+  if (!hasPermission(user, ...byKey[key].permissions)) return [];
+  const legacy = ['view', 'generate'];
+  if (hasPermission(user, 'reports:export')) legacy.push('export-pdf', 'export-excel', 'export-csv');
   return legacy;
 }
 
-function canReportAction(user, action) {
-  return reportActionsOf(user).includes(action);
+function reportActionsOf(user) {
+  if (!user) return [];
+  if (isSuper(user)) return [...REPORT_ACTION_KEYS, 'filter', 'saved-view', 'saved-delete'];
+  const actions = new Set(REPORTS.flatMap((report) => reportActionsFor(user, report.key)));
+  if (hasAssignedAccess(user)) {
+    if (Array.isArray(user.reportAccess.assignments)) {
+      if (actions.has('view')) actions.add('saved-view');
+      if (actions.has('save')) actions.add('saved-delete');
+    } else {
+      if ((user.reportAccess.actions || []).includes('saved-view')) actions.add('saved-view');
+      if ((user.reportAccess.actions || []).includes('saved-delete')) actions.add('saved-delete');
+    }
+  }
+  if (!hasAssignedAccess(user) && [...actions].includes('generate')) actions.add('filter');
+  return [...REPORT_ACTION_KEYS, 'filter', 'saved-view', 'saved-delete'].filter((action) => actions.has(action));
+}
+
+function canReportAction(user, action, key) {
+  if (action === 'saved-view' || action === 'saved-delete') return reportActionsOf(user).includes(action);
+  if (!key) return reportActionsOf(user).includes(action);
+  return reportActionsFor(user, key).includes(action);
 }
 
 /**
@@ -117,7 +142,12 @@ function canRunReport(user, key) {
   if (!def || !user) return false;
   if (isSuper(user)) return true;
   if (!hasPermission(user, 'reports:view')) return false;
-  if (hasAssignedAccess(user)) return (user.reportAccess.reports || []).includes(key);
+  if (hasAssignedAccess(user)) {
+    if (Array.isArray(user.reportAccess.assignments)) {
+      return user.reportAccess.assignments.some((entry) => entry.key === key && (entry.actions || []).length > 0);
+    }
+    return (user.reportAccess.reports || []).includes(key);
+  }
   return def.permissions.length > 0 && hasPermission(user, ...def.permissions);
 }
 
@@ -125,16 +155,21 @@ function reportsFor(user) {
   if (!canReportAction(user, 'view')) return [];
   // Listed in category order so the apps can show a heading per category.
   const order = REPORT_CATEGORIES.flatMap((c) => c.reports);
-  return REPORTS.filter((r) => canRunReport(user, r.key))
+  return REPORTS.filter((r) => canRunReport(user, r.key) && canReportAction(user, 'view', r.key))
     .sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key))
     .map(({ key, title, filters, category }) => ({
-      key, title, filters, category, categoryTitle: REPORT_CATEGORIES.find((c) => c.key === category).title,
+      key,
+      title,
+      filters,
+      category,
+      categoryTitle: REPORT_CATEGORIES.find((c) => c.key === category).title,
+      actions: reportActionsFor(user, key),
     }));
 }
 
 /** Report keys an account may open, for the Report Access Management table. */
 function assignedReportKeys(user) {
-  return REPORTS.filter((r) => canRunReport(user, r.key)).map((r) => r.key);
+  return REPORTS.filter((r) => canRunReport(user, r.key) && reportActionsFor(user, r.key).length > 0).map((r) => r.key);
 }
 
 const PLAIN_DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -211,9 +246,11 @@ module.exports = {
   REPORT_CATEGORIES,
   REPORT_ACTIONS,
   REPORT_ACTION_KEYS,
+  LEGACY_REPORT_ACTION_KEYS,
   FORMAT_ACTIONS,
   hasAssignedAccess,
   reportActionsOf,
+  reportActionsFor,
   canReportAction,
   assignedReportKeys,
   MAX_ROWS,

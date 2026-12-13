@@ -52,10 +52,30 @@ describe('donor questionnaire', () => {
 
   test('"Other" requires a specification', () => {
     const answers = fullDonorAnswers();
-    answers.interview.howLearned = 'other';
+    answers.interview.howLearned = ['socialMedia', 'other'];
     expect(() => validateAnswers(donorApplication, answers)).toThrow();
     answers.interview.howLearnedOther = 'Radio';
     expect(validateAnswers(donorApplication, answers).interview.howLearnedOther).toBe('Radio');
+  });
+
+  test('howLearned takes several answers and saves them as a list', () => {
+    const answers = fullDonorAnswers();
+    answers.interview.howLearned = ['socialMedia', 'hospital', 'hospital'];
+    expect(validateAnswers(donorApplication, answers).interview.howLearned).toEqual(['socialMedia', 'hospital']);
+    answers.interview.howLearned = ['radio'];
+    expect(() => validateAnswers(donorApplication, answers)).toThrow();
+  });
+
+  test('howLearned from an older app (one string) is saved as a one-item list', () => {
+    const answers = fullDonorAnswers();
+    answers.interview.howLearned = 'barangay';
+    expect(validateAnswers(donorApplication, answers).interview.howLearned).toEqual(['barangay']);
+  });
+
+  test('stored single-answer howLearned still formats', () => {
+    const q = donorApplication.sections[0].questions.find((x) => x.id === 'howLearned');
+    expect(formatAnswer(q, 'hospital')).toBe('Hospital / Ospital');
+    expect(formatAnswer(q, ['socialMedia', 'other'], 'Radio')).toBe('Social Media; Other / Iba pa: Radio');
   });
 
   test('drops unknown keys', () => {

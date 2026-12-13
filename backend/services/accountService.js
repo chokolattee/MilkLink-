@@ -385,7 +385,11 @@ function reportAccessRow(u) {
     assigned: reportRules.hasAssignedAccess(u),
     reports: reportRules.assignedReportKeys(u),
     actions: reportRules.reportActionsOf(u),
-    hasReportsModule: perms.holds(u, 'reports'),
+    assignments: reportRules.assignedReportKeys(u).map((key) => ({
+      key,
+      actions: reportRules.reportActionsFor(u, key),
+    })),
+    hasReportsModule: perms.holds(u, 'reports') && perms.holds(u, 'reports:view'),
     updatedAt: u.reportAccess?.updatedAt || null,
   };
 }
@@ -414,19 +418,48 @@ function reportAccessCatalog() {
 /**
  * Replaces a Staff or Admin account's report assignment. SuperAdmin only,
  * never its own account (SuperAdmin accounts are not assignable). Audited
- * with the previous and new reports and actions.
+ * with the previous and new per-report actions.
  */
-async function setReportAccess(req, id, { reports, actions }) {
+async function setReportAccess(req, id, { assignments, reports, actions }) {
   const target = await getUser(id);
   if (!perms.SCOPED_ROLES.includes(target.role)) throw ApiError.badRequest('Report access applies to Staff and Admin accounts only');
   if (String(target._id) === String(req.user._id)) throw ApiError.forbidden('You cannot change your own report access');
-  const before = { reports: reportRules.assignedReportKeys(target), actions: reportRules.reportActionsOf(target) };
+  const before = {
+    assignments: reportRules.assignedReportKeys(target).map((key) => ({
+      key,
+      actions: reportRules.reportActionsFor(target, key),
+    })),
+  };
   const keys = new Set(reportRules.REPORTS.map((r) => r.key));
-  const nextReports = [...new Set(reports)].filter((k) => keys.has(k));
-  const nextActions = reportRules.REPORT_ACTION_KEYS.filter((a) => actions.includes(a));
-  target.reportAccess = { reports: nextReports, actions: nextActions, updatedAt: new Date(), updatedBy: req.user._id };
+  const updatedAt = new Date();
+  let after;
+  if (assignments === undefined) {
+    const nextReports = [...new Set(reports || [])].filter((key) => keys.has(key));
+    const nextActions = reportRules.LEGACY_REPORT_ACTION_KEYS.filter((action) => (actions || []).includes(action));
+    target.reportAccess = { reports: nextReports, actions: nextActions, updatedAt, updatedBy: req.user._id };
+    after = { reports: nextReports, actions: nextActions };
+  } else {
+    const normalized = new Map();
+    for (const assignment of assignments) {
+      if (!keys.has(assignment.key)) continue;
+      const granted = reportRules.REPORT_ACTION_KEYS.filter((action) => (assignment.actions || []).includes(action));
+      if (granted.length) normalized.set(assignment.key, granted);
+    }
+    const nextAssignments = reportRules.REPORTS
+      .filter((report) => normalized.has(report.key))
+      .map((report) => ({ key: report.key, actions: normalized.get(report.key) }));
+    const nextReports = nextAssignments.map((assignment) => assignment.key);
+    const nextActions = reportRules.REPORT_ACTION_KEYS.filter((action) => nextAssignments.some((entry) => entry.actions.includes(action)));
+    target.reportAccess = {
+      reports: nextReports,
+      actions: nextActions,
+      assignments: nextAssignments,
+      updatedAt,
+      updatedBy: req.user._id,
+    };
+    after = { assignments: nextAssignments };
+  }
   await target.save();
-  const after = { reports: nextReports, actions: nextActions };
   await audit.log({
     req,
     action: 'user.report_access_changed',

@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 const { Schema, ObjectId, optionalEmail, baseToJSON } = require('./common');
 const { roles } = require('../config/contracts');
 const { ALL_GRANTS, grantList } = require('../utils/permissions');
+const { REPORTS, REPORT_ACTION_KEYS } = require('../utils/reportRules');
 
 const acceptanceSchema = new Schema({ version: String, acceptedAt: Date }, { _id: false });
 
@@ -35,14 +36,22 @@ const userSchema = new Schema(
     // migration has not converted yet; those are read as their migrated set.
     // No default on purpose: a default would mark unconverted accounts as converted.
     permissionsVersion: { type: Number },
-    // Reports SuperAdmin assigned to this Staff or Admin account (keys from
-    // utils/reportRules REPORTS) and the report actions it may use. Unset
-    // (no updatedAt) keeps the earlier rule: reports follow module permissions.
+    // Per-report actions assigned to this Staff or Admin account. Legacy
+    // reports/actions fields remain for accounts assigned before this schema.
     reportAccess: {
       type: new Schema(
         {
           reports: [{ type: String, trim: true, maxlength: 60 }],
           actions: [{ type: String, trim: true, maxlength: 30 }],
+          assignments: {
+            type: [
+              {
+                key: { type: String, enum: REPORTS.map((report) => report.key), required: true },
+                actions: [{ type: String, enum: REPORT_ACTION_KEYS }],
+              },
+            ],
+            default: undefined,
+          },
           updatedAt: Date,
           updatedBy: { type: ObjectId, ref: 'User' },
         },
