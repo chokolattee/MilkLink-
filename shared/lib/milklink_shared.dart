@@ -27,6 +27,7 @@ export 'src/forms/strings.dart';
 export 'src/forms/application_models.dart';
 export 'src/design/tokens.dart';
 export 'src/rules/modules.dart';
+export 'src/rules/permissions.dart';
 // Request, collection, storage, batch and report rules. They mirror the backend checks.
 export 'src/rules/operation_rules.dart';
 export 'src/rules/request_timeline.dart';

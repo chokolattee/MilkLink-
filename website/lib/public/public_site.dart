@@ -6,7 +6,6 @@ import 'package:milklink_shared/milklink_shared.dart';
 import 'package:milklink_website/ui_kit/ui_kit.dart';
 
 import '../features/auth/login_dialog.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 /// Anchors on the public page, in page order.
 enum PublicSection { home, about, howItWorks, updates, faq, contact }
@@ -197,11 +196,11 @@ class _PublicSiteState extends State<PublicSite> {
       auth,
       onApplyDonor: () {
         Navigator.of(context).pop();
-        _openApplication(context, '/apply/donor', 'Donor Application');
+        _openApplication(context, '/apply/donor');
       },
       onApplyRecipient: () {
         Navigator.of(context).pop();
-        _openApplication(context, '/apply/recipient', 'Recipient Application');
+        _openApplication(context, '/apply/recipient');
       },
     );
     // After sign-in: the page the visitor asked for, else the role's dashboard.
@@ -210,54 +209,13 @@ class _PublicSiteState extends State<PublicSite> {
     if (mounted && auth.status == AuthStatus.signedIn) milkLinkGo(this.context, from ?? '/app/home');
   }
 
-  Future<void> _openApplication(BuildContext context, String path, String title) async {
-    final uri = Uri.base.replace(fragment: path);
-    bool launched = false;
-    try {
-      launched = await launchUrl(uri, webOnlyWindowName: '_blank');
-    } catch (_) {
-      launched = false;
-    }
-    if (launched || !context.mounted) return;
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('$title: new tab blocked'),
-        content: SingleChildScrollView(
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(
-              'Your browser blocked opening $title in a new tab. '
-              'Allow pop-ups for this site, or copy this link into a new tab:',
-            ),
-            const SizedBox(height: 8),
-            SelectableText(uri.toString(), style: const TextStyle(color: MilkLinkColors.primary)),
-          ]),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Close')),
-          OutlinedButton.icon(
-            onPressed: () async {
-              Navigator.of(ctx).pop();
-              await launchUrl(uri, webOnlyWindowName: '_blank');
-            },
-            icon: const Icon(Icons.open_in_new),
-            label: const Text('Try New Tab'),
-          ),
-          FilledButton.icon(
-            onPressed: () {
-              Navigator.of(ctx).pop();
-              milkLinkGo(context, path);
-            },
-            icon: const Icon(Icons.arrow_forward),
-            label: const Text('Open Here'),
-          ),
-        ],
-      ),
-    );
-  }
+  /// Opens an application form in the current tab, on top of the landing page,
+  /// so the browser's Back button returns here. The form's own exit still goes
+  /// to the landing page; submission and confirmation are unchanged.
+  void _openApplication(BuildContext context, String path) => milkLinkPush(context, path);
 
-  void _applyDonor() => _openApplication(context, '/apply/donor', 'Donor Application');
-  void _applyRecipient() => _openApplication(context, '/apply/recipient', 'Recipient Application');
+  void _applyDonor() => _openApplication(context, '/apply/donor');
+  void _applyRecipient() => _openApplication(context, '/apply/recipient');
 
   Map<String, dynamic> get _sections => Map<String, dynamic>.from((_site['sections'] as Map?) ?? const {});
 
@@ -1166,157 +1124,13 @@ class _ContentCard extends StatelessWidget {
 String _dateLine(String type, Map<String, dynamic> item) =>
     type == 'events' ? eventWhen(item) : 'Published on ${formatDate(parseDate(item['publicationDate'] ?? item['createdAt']))}';
 
-/// Full title, date, content and every image (cover first) in a carousel.
-/// A Dialog, not an AlertDialog: the carousel must not be measured intrinsically.
-Future<void> showPublicContentDetails(BuildContext context, String type, Map<String, dynamic> item) {
-  return showDialog(context: context, builder: (_) => _PublicDetails(type: type, item: item));
+/// Opens the item's full page (`/news/:type/:id`) on top of the landing page,
+/// so Back returns to the same scroll position. Works signed in or out; the
+/// API shows each reader only what their audience may see.
+void showPublicContentDetails(BuildContext context, String type, Map<String, dynamic> item) {
+  milkLinkPush(context, publicContentDetailPath(type, item['_id']));
 }
 
-class _PublicDetails extends StatelessWidget {
-  const _PublicDetails({required this.type, required this.item});
-  final String type;
-  final Map<String, dynamic> item;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final cover = coverUrl(item);
-    final urls = <String>{if (cover != null) cover, ...contentImages(item).map((i) => i.url)}.toList();
-    final body = '${item['content'] ?? item['description'] ?? ''}'.trim();
-    final summary = '${item['summary'] ?? ''}'.trim();
-    final size = MediaQuery.sizeOf(context);
-    return Dialog(
-      insetPadding: const EdgeInsets.all(16),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: 820, maxHeight: size.height * 0.9),
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(24, 16, 8, 0),
-            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Text('${item['title']}', style: theme.textTheme.headlineSmall?.copyWith(color: MilkLinkColors.heading, fontWeight: FontWeight.w700)),
-                ),
-              ),
-              IconButton(tooltip: 'Close', onPressed: () => Navigator.pop(context), icon: const Icon(Icons.close)),
-            ]),
-          ),
-          Flexible(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(24, 4, 24, 24),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                Text(_dateLine(type, item), style: theme.textTheme.bodyMedium?.copyWith(fontStyle: FontStyle.italic)),
-                if (type == 'events' && eventStatus(item) != 'Past')
-                  Padding(
-                    padding: const EdgeInsets.only(top: 4),
-                    child: Text('${eventCapacity(item)} · Log in to register.', style: theme.textTheme.bodySmall),
-                  ),
-                const SizedBox(height: 16),
-                if (urls.isNotEmpty) ...[_Carousel(urls), const SizedBox(height: 20)],
-                if (summary.isNotEmpty) ...[
-                  Text(summary, style: theme.textTheme.bodyLarge?.copyWith(fontStyle: FontStyle.italic)),
-                  const SizedBox(height: 12),
-                ],
-                _TextBlock(body),
-              ]),
-            ),
-          ),
-        ]),
-      ),
-    );
-  }
-}
-
-/// Image carousel: arrows, dots and a counter when there is more than one
-/// image. Tapping an image opens it full size.
-class _Carousel extends StatefulWidget {
-  const _Carousel(this.urls);
-  final List<String> urls;
-
-  @override
-  State<_Carousel> createState() => _CarouselState();
-}
-
-class _CarouselState extends State<_Carousel> {
-  final _page = PageController();
-  int _i = 0;
-
-  @override
-  void dispose() {
-    _page.dispose();
-    super.dispose();
-  }
-
-  void _go(int i) => _page.animateToPage(i % widget.urls.length, duration: const Duration(milliseconds: 300), curve: Curves.easeInOut);
-
-  @override
-  Widget build(BuildContext context) {
-    final many = widget.urls.length > 1;
-    Widget arrow(IconData icon, String tip, VoidCallback onTap) => IconButton.filledTonal(
-          tooltip: tip,
-          onPressed: onTap,
-          style: IconButton.styleFrom(backgroundColor: Colors.white.withValues(alpha: 0.85)),
-          icon: Icon(icon),
-        );
-    return Column(children: [
-      ClipRRect(
-        borderRadius: BorderRadius.circular(12),
-        child: AspectRatio(
-          aspectRatio: 16 / 10,
-          child: ColoredBox(
-            color: MilkLinkColors.lightBlue,
-            child: Stack(fit: StackFit.expand, children: [
-              PageView.builder(
-                controller: _page,
-                itemCount: widget.urls.length,
-                onPageChanged: (i) => setState(() => _i = i),
-                itemBuilder: (context, i) => GestureDetector(
-                  onTap: () => showImagePreview(context, widget.urls, index: i),
-                  child: Image.network(
-                    widget.urls[i],
-                    fit: BoxFit.contain,
-                    semanticLabel: 'Image ${i + 1} of ${widget.urls.length}',
-                    errorBuilder: (_, __, ___) => const Center(child: Icon(Icons.broken_image_outlined, size: 40)),
-                  ),
-                ),
-              ),
-              if (many) ...[
-                Positioned(left: 8, top: 0, bottom: 0, child: Center(child: arrow(Icons.chevron_left, 'Previous image', () => _go(_i - 1)))),
-                Positioned(right: 8, top: 0, bottom: 0, child: Center(child: arrow(Icons.chevron_right, 'Next image', () => _go(_i + 1)))),
-                Positioned(
-                  right: 10,
-                  top: 10,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                    decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(10)),
-                    child: Text('${_i + 1} / ${widget.urls.length}', style: const TextStyle(color: Colors.white, fontSize: 12)),
-                  ),
-                ),
-              ],
-            ]),
-          ),
-        ),
-      ),
-      if (many) ...[
-        const SizedBox(height: 10),
-        Wrap(spacing: 6, children: [
-          for (var i = 0; i < widget.urls.length; i++)
-            GestureDetector(
-              onTap: () => _go(i),
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 200),
-                width: i == _i ? 20 : 8,
-                height: 8,
-                decoration: BoxDecoration(color: i == _i ? _actionBlue : MilkLinkColors.lightBlue, borderRadius: BorderRadius.circular(4)),
-              ),
-            ),
-        ]),
-      ],
-    ]);
-  }
-}
 
 /// Closing call to action for both kinds of applicant.
 class _CallToAction extends StatelessWidget {

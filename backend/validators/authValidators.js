@@ -1,5 +1,6 @@
 const { z, trimmed, phone, optionalEmail, pagination } = require('./common');
 const { roles } = require('../config/contracts');
+const { ALL_GRANTS } = require('../utils/permissions');
 
 const login = z.object({
   username: trimmed(40),
@@ -49,13 +50,16 @@ const updateMe = z
   })
   .refine((v) => Object.values(v).some((x) => x !== undefined), 'Nothing to update');
 
+// Module access ("donors") and actions ("donors:edit") from shared/contracts/permissions.json.
+const grantList = z.array(z.enum(ALL_GRANTS)).max(ALL_GRANTS.length);
+
 const createUser = z.object({
   fullName: trimmed(150),
   username: username.optional(),
   email: optionalEmail,
   contactNumber: phone,
   role: z.enum(['Staff', 'Admin']),
-  permissions: z.array(z.enum(roles.staffPermissions)).max(20).default([]),
+  permissions: grantList.default([]),
   facilities: z.array(trimmed(100)).max(20).default([]),
   outposts: z.array(trimmed(100)).max(20).default([]),
 });
@@ -65,9 +69,19 @@ const updateUser = z.object({
   email: optionalEmail,
   contactNumber: phone.optional(),
   role: z.enum(['Staff', 'Admin']).optional(),
-  permissions: z.array(z.enum(roles.staffPermissions)).max(20).optional(),
+  permissions: grantList.optional(),
   facilities: z.array(trimmed(100)).max(20).optional(),
   outposts: z.array(trimmed(100)).max(20).optional(),
+});
+
+/** Edit Permissions: the complete new set replaces the old one. */
+const userPermissions = z.object({ permissions: grantList });
+
+// Report Access Management (SuperAdmin): report keys and report actions.
+const { REPORTS, REPORT_ACTION_KEYS } = require('../utils/reportRules');
+const userReportAccess = z.object({
+  reports: z.array(z.enum(REPORTS.map((r) => r.key))).max(REPORTS.length * 2),
+  actions: z.array(z.enum(REPORT_ACTION_KEYS)).max(REPORT_ACTION_KEYS.length * 2),
 });
 
 const userStatus = z.object({ status: z.enum(['Active', 'Deactivated']) });
@@ -88,4 +102,4 @@ const setup = z.object({
   contactNumber: phone,
 });
 
-module.exports = { login, refresh, logout, changePassword, acceptLegal, updateMe, createUser, updateUser, userStatus, listUsers, setup };
+module.exports = { login, refresh, logout, changePassword, acceptLegal, updateMe, createUser, updateUser, userPermissions, userReportAccess, userStatus, listUsers, setup };

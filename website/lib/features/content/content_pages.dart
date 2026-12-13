@@ -58,29 +58,11 @@ class _NewsPageState extends State<NewsPage> {
     super.dispose();
   }
 
-  Future<void> _toggleRegistration(Map<String, dynamic> e) async {
-    final registered = e['registered'] == true;
-    try {
-      await widget.auth.api.post('/content/events/${e['_id']}/${registered ? 'unregister' : 'register'}');
-      if (mounted) showSnack(context, registered ? 'Registration cancelled.' : 'You are registered.');
-      await _q.load();
-    } catch (err) {
-      if (mounted) showSnack(context, errorText(err));
-    }
-  }
+  // Staff, Admin and SuperAdmin read here; they manage items in Content Management.
+  bool get _manager => widget.auth.user?.hasModule('content') ?? false;
 
-  void _open(Map<String, dynamic> item) {
-    showContentDialog(context, widget.type, item, actions: [
-      if (widget.type == 'events')
-        FilledButton(
-          onPressed: () {
-            Navigator.pop(context);
-            _toggleRegistration(item);
-          },
-          child: Text(item['registered'] == true ? 'Cancel registration' : 'Register'),
-        ),
-    ]);
-  }
+  /// Opens the full page on top of this list; Back returns with filters and page kept.
+  void _open(Map<String, dynamic> item) => milkLinkPush(context, contentDetailPath(widget.type, item['_id']));
 
   @override
   Widget build(BuildContext context) {
@@ -88,7 +70,15 @@ class _NewsPageState extends State<NewsPage> {
     return PortalPage(
       title: 'News and Events',
       subtitle: 'Announcements, articles and events from the milk bank.',
-      actions: [_typeSwitch(context, Modules.news.path, widget.type)],
+      actions: [
+        _typeSwitch(context, Modules.news.path, widget.type),
+        if (_manager)
+          FilledButton.icon(
+            onPressed: () => milkLinkGo(context, Uri(path: Modules.content.path, queryParameters: {'type': widget.type}).toString()),
+            icon: const Icon(Icons.edit_note),
+            label: const Text('Manage'),
+          ),
+      ],
       children: [
         // Rebuilt with the query so a category or tag clicked on a card shows in its dropdown.
         ListenableBuilder(
@@ -178,6 +168,7 @@ class _ContentManagementPageState extends State<ContentManagementPage> {
   }
 
   bool get _isAdmin => widget.auth.user?.isAdmin ?? false;
+  bool _may(String action) => widget.auth.user?.canDo('content', action) ?? false;
 
   /// Opens the editor, saves the item, then applies cover image changes.
   /// The cover is uploaded after the save because it needs the item's id.
@@ -195,7 +186,7 @@ class _ContentManagementPageState extends State<ContentManagementPage> {
     final result = await showDialog<ContentEditorResult>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => ContentEditorDialog(type: _t, api: _api, initial: item, isAdmin: _isAdmin),
+      builder: (_) => ContentEditorDialog(type: _t, api: _api, initial: item, isAdmin: _isAdmin, may: _may),
     );
     if (result == null) return;
     String? id = item?['_id']?.toString();
@@ -279,14 +270,8 @@ class _ContentManagementPageState extends State<ContentManagementPage> {
     return failed;
   }
 
-  Future<void> _view(RecordRow item) async {
-    try {
-      final r = await _api.get('/content/admin/$_t/${item['_id']}');
-      if (mounted) await showContentDialog(context, _t, mapOf(r.data), showAudience: true);
-    } catch (e) {
-      if (mounted) showSnack(context, errorText(e));
-    }
-  }
+  /// Full-page view (with status and audience); Back returns to this list unchanged.
+  void _view(RecordRow item) => milkLinkPush(context, contentAdminDetailPath(_t, item['_id']));
 
   String _audience(RecordRow r) {
     final a = (r['targetAudience'] as List?) ?? const [];
@@ -297,7 +282,7 @@ class _ContentManagementPageState extends State<ContentManagementPage> {
     try {
       final r = await _api.get('/content/admin/events/${item['_id']}');
       if (!mounted) return;
-      await showDialog(context: context, builder: (_) => _ParticipantsDialog(api: _api, event: mapOf(r.data)));
+      await showDialog(context: context, builder: (_) => _ParticipantsDialog(api: _api, event: mapOf(r.data), canEdit: _may('edit')));
     } catch (e) {
       if (mounted) showSnack(context, errorText(e));
     }
@@ -318,6 +303,12 @@ class _ContentManagementPageState extends State<ContentManagementPage> {
     final ok = await confirmDialog(context,
         title: 'Archive "${r['title']}"?', message: 'Archived items are hidden from readers but kept for administrators.', confirm: 'Archive');
     if (ok) await _run(() => _api.post('/content/admin/$_t/${r['_id']}/archive'), 'Archived.');
+  }
+
+  Future<void> _restore(RecordRow r) async {
+    final ok = await confirmDialog(context,
+        title: 'Restore "${r['title']}"?', message: 'It returns to Draft. Publish it again to show it to readers.', confirm: 'Restore');
+    if (ok) await _run(() => _api.patch('/content/admin/$_t/${r['_id']}', body: {'status': 'Draft'}), 'Restored to Draft.');
   }
 
   /// Permanent delete: the item and all its uploaded images. Cannot be undone.
@@ -365,12 +356,12 @@ class _ContentManagementPageState extends State<ContentManagementPage> {
       Text('Audience: ${_audience(r)}', style: theme.textTheme.bodySmall, maxLines: 1, overflow: TextOverflow.ellipsis),
       const SizedBox(height: 10),
       Wrap(spacing: 8, runSpacing: 8, children: [
-        OutlinedButton.icon(onPressed: () => _edit(r), icon: const Icon(Icons.edit_outlined, size: 18), label: const Text('Edit')),
-        if (published)
+        if (_may('edit')) OutlinedButton.icon(onPressed: () => _edit(r), icon: const Icon(Icons.edit_outlined, size: 18), label: const Text('Edit')),
+        if (published && _may('unpublish'))
           OutlinedButton.icon(onPressed: () => _unpublish(r), icon: const Icon(Icons.unpublished_outlined, size: 18), label: const Text('Unpublish'))
-        else
+        else if (!published && _may('publish'))
           FilledButton.tonalIcon(onPressed: () => _publish(r), icon: const Icon(Icons.publish, size: 18), label: const Text('Publish')),
-        if (_isAdmin)
+        if (_may('delete'))
           TextButton.icon(
           onPressed: () => _delete(r),
           style: TextButton.styleFrom(foregroundColor: MilkLinkColors.error),
@@ -382,12 +373,14 @@ class _ContentManagementPageState extends State<ContentManagementPage> {
           onSelected: (v) => switch (v) {
             'view' => _view(r),
             'participants' => _participants(r),
+            'restore' => _restore(r),
             _ => _archive(r),
           },
           itemBuilder: (_) => [
-            const PopupMenuItem(value: 'view', child: Text('View with gallery')),
+            const PopupMenuItem(value: 'view', child: Text('View full page')),
             if (_t == 'events') const PopupMenuItem(value: 'participants', child: Text('Participants')),
-            if (r['status'] != 'Archived') const PopupMenuItem(value: 'archive', child: Text('Archive')),
+            if (r['status'] != 'Archived' && _may('archive')) const PopupMenuItem(value: 'archive', child: Text('Archive')),
+            if (r['status'] == 'Archived' && _may('restore')) const PopupMenuItem(value: 'restore', child: Text('Restore to draft')),
           ],
         ),
       ]),
@@ -430,7 +423,7 @@ class _ContentManagementPageState extends State<ContentManagementPage> {
                 child: Column(children: [
                   const EmptyState('No content here yet.', icon: Icons.post_add_outlined),
                   const SizedBox(height: 8),
-                  FilledButton.icon(onPressed: () => _edit(), icon: const Icon(Icons.add), label: const Text('Create the first one')),
+                  if (_may('create')) FilledButton.icon(onPressed: () => _edit(), icon: const Icon(Icons.add), label: const Text('Create the first one')),
                 ]),
               ),
             ),
@@ -461,7 +454,7 @@ class _ContentManagementPageState extends State<ContentManagementPage> {
       subtitle: 'Drafts are visible only to content managers. Published items reach only the audiences you choose.',
       actions: [
         _typeSwitch(context, Modules.content.path, _t),
-        FilledButton.icon(onPressed: () => _edit(), icon: const Icon(Icons.add), label: const Text('New')),
+        if (_may('create')) FilledButton.icon(onPressed: () => _edit(), icon: const Icon(Icons.add), label: const Text('New')),
       ],
       children: [
         FilterToolbar(query: _q, searchHint: 'Search titles, categories and tags', filters: [
@@ -477,9 +470,12 @@ class _ContentManagementPageState extends State<ContentManagementPage> {
 }
 
 class _ParticipantsDialog extends StatefulWidget {
-  const _ParticipantsDialog({required this.api, required this.event});
+  const _ParticipantsDialog({required this.api, required this.event, required this.canEdit});
   final ApiClient api;
   final Map<String, dynamic> event;
+
+  /// The account holds content:edit, which marking attendance requires.
+  final bool canEdit;
 
   @override
   State<_ParticipantsDialog> createState() => _ParticipantsDialogState();
@@ -519,7 +515,10 @@ class _ParticipantsDialogState extends State<_ParticipantsDialog> {
                         return ListTile(
                           title: Text('${u['fullName'] ?? '—'}'),
                           subtitle: Text('${statusLabel('${u['role'] ?? ''}')} · ${u['contactNumber'] ?? ''}'),
-                          trailing: SegmentedButton<String>(
+                          // Marking attendance needs content:edit (the API checks too); others see the status only.
+                          trailing: !widget.canEdit
+                              ? StatusBadge(p['attendance'] == 'Pending' ? 'Not marked' : '${p['attendance']}')
+                              : SegmentedButton<String>(
                             segments: const [
                               ButtonSegment(value: 'Attended', label: Text('Attended')),
                               ButtonSegment(value: 'Absent', label: Text('Absent')),

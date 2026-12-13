@@ -55,7 +55,7 @@ class _AssistantLauncherState extends State<AssistantLauncher> {
   @override
   Widget build(BuildContext context) {
     final location = widget.info.location;
-    final show = !_screenOpen && !AssistantLauncher.hiddenOn(location);
+    final show = widget.info.assistantAllowed && !_screenOpen && !AssistantLauncher.hiddenOn(location);
     final bottom = AssistantLauncher.bottomOffset(context, location);
     return Stack(children: [
       Positioned.fill(child: widget.child),

@@ -2,7 +2,7 @@
 const mongoose = require('mongoose');
 const { File, Donor, DonorApplication, Recipient, RecipientApplication, Request, Donation, User } = require('../models');
 const ApiError = require('../utils/ApiError');
-const { isAdmin, hasPermission, isDonorAccount, isRecipientAccount } = require('../utils/permissions');
+const { isSuperAdmin, hasPermission, isDonorAccount, isRecipientAccount } = require('../utils/permissions');
 const storage = require('./storageService');
 const audit = require('./auditService');
 
@@ -49,13 +49,15 @@ async function canAccess(user, file) {
   if (!file || file.deletedAt) return false;
   if (!file.sensitive) return true;
   if (!user) return false;
-  if (isAdmin(user)) return true;
+  if (isSuperAdmin(user)) return true; // Admin and Staff need a matching permission below
   if (file.uploadedBy && String(file.uploadedBy) === String(user._id)) return true;
 
   const { ownerUserId, domain } = await resolveOwnership(file);
   if (ownerUserId && String(ownerUserId) === String(user._id)) return true;
   if (domain === 'donor') return hasPermission(user, ...DONOR_PERMS);
   if (domain === 'recipient') return hasPermission(user, ...RECIPIENT_PERMS);
+  // User Management shows staff and admin pictures.
+  if (domain === 'user' && file.category === 'profile-image' && hasPermission(user, 'users:view')) return true;
   if (domain === 'user' && file.category === 'profile-image') {
     // Staff may see profile images of the people they serve.
     // Donor/recipient owners are identified by their linked profiles, not the role name.

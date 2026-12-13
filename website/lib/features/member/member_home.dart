@@ -69,7 +69,7 @@ class MemberDonorHome extends StatelessWidget {
         final openRequests = requests.where((s) => openScheduleStatuses.contains(s['status'])).toList()
           ..sort((a, b) => (parseDate(a['pickupAt']) ?? DateTime(0)).compareTo(parseDate(b['pickupAt']) ?? DateTime(0)));
         final tracked = openRequests.firstOrNull ?? requests.firstOrNull;
-        return ListView(padding: EdgeInsets.zero, children: [
+        return MemberScrollPage(children: [
           MemberHero(
             tall: true,
             eyebrow: donor.isEmpty ? 'Milk donor' : 'Milk donor · ${donor['donorCode']}',
@@ -194,7 +194,6 @@ class MemberDonorHome extends StatelessWidget {
             (Icons.person_outline, 'My profile', 'Your donor application and screening record.', Modules.myApplication.path),
             (Icons.settings_outlined, 'Account settings', 'Password, contact details and email alerts.', Modules.account.path),
           ]),
-          const MemberFooter(),
         ]);
       },
     );
@@ -231,7 +230,7 @@ class MemberRecipientHome extends StatelessWidget {
         final active = requests.where((r) => !closedRequestStatuses.contains(r['status'])).firstOrNull;
         final stats = mapOf(d['requestStats']);
         final canRequest = active == null && rec['status'] == 'Active';
-        return ListView(padding: EdgeInsets.zero, children: [
+        return MemberScrollPage(children: [
           MemberHero(
             tall: true,
             eyebrow: rec.isEmpty
@@ -413,7 +412,6 @@ class MemberRecipientHome extends StatelessWidget {
             (Icons.person_outline, 'My profile', 'Your application, child information and assessment.', Modules.myApplication.path),
             (Icons.settings_outlined, 'Account settings', 'Password, contact details and email alerts.', Modules.account.path),
           ]),
-          const MemberFooter(),
         ]);
       },
     );

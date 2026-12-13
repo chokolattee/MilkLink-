@@ -1061,9 +1061,9 @@ class _RequestWorkspaceState extends State<RequestWorkspace> {
     await _run(() => _api.multipart('$_base/documents', fields: {'kind': kind}, files: [f]), reload, 'Document attached.');
   }
 
-  /// Only Admin and SuperAdmin process requests; the backend checks again.
+  /// Only accounts with dispensing or cancel permissions process requests; the backend checks again.
   List<Widget> _actions(Map<String, dynamic> r, Future<void> Function() reload) {
-    if (!_u.isAdmin) return const [];
+    if (!_u.canDo('dispensing', 'assign') && !_u.canDo('dispensing', 'edit') && !_u.canDo('requests', 'reject')) return const [];
     final st = '${r['status']}';
     final dispensed = mapOf(r['dispensing'])['releaseDate'] != null;
     Widget primary(String label, IconData icon, VoidCallback onTap) =>

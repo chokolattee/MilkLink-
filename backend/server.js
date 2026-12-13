@@ -22,18 +22,23 @@ async function start() {
   const jobs = require('./services/jobs');
   if (env.jobs.enabled) jobs.start(env.jobs.intervalMinutes);
 
+  let shuttingDown = false;
   const shutdown = (signal) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
     console.log(`${signal} received, shutting down`);
+    // Force exit if open connections stall the close, so a restart never leaves the port held.
+    setTimeout(() => process.exit(1), 5000).unref();
     jobs.stop();
     io.close();
     server.close(async () => {
       await disconnectDatabase();
       process.exit(0);
     });
+    server.closeAllConnections(); // drop idle keep-alive sockets so close() can finish
   };
   process.on('SIGINT', shutdown);
-  process.on('SIGTERM', shutdown);
-}
+  process.on('SIGTERM', shutdown);}
 
 start().catch((err) => {
   console.error('Failed to start server:', err.message);

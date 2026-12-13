@@ -250,7 +250,7 @@ async function updateDonor(req, id, changes) {
   const donor = await getDonor(id);
   if (donor.archivedAt) throw ApiError.conflict('Archived donors cannot be edited');
   const isSelf = req.user.donor && String(req.user.donor) === String(donor._id);
-  if (!isSelf && !hasPermission(req.user, ...STAFF_PERMS)) throw ApiError.forbidden();
+  if (!isSelf && !hasPermission(req.user, 'donors:edit')) throw ApiError.forbidden();
 
   for (const key of ['contactNumber', 'address', 'donorType']) if (changes[key] !== undefined) donor[key] = changes[key];
   if (changes.email !== undefined) donor.email = changes.email;

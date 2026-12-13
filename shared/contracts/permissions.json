@@ -1,0 +1,251 @@
+{
+  "_comment": "Two-level staff and admin permissions. A module key (e.g. \"donors\") grants module access; \"<module>:<action>\" grants one action inside it. An action never counts without its module. SuperAdmin bypasses every check. Admin and Staff hold only what is assigned. Mirrored in shared/lib/src/rules/permissions.dart.",
+  "sections": [
+    {
+      "title": "Overview",
+      "modules": [
+        { "key": "home", "label": "Dashboard", "actions": [{ "key": "view", "label": "View dashboard figures and work queues" }] },
+        {
+          "key": "reports",
+          "label": "Reports",
+          "actions": [
+            { "key": "view", "label": "View and run reports" },
+            { "key": "export", "label": "Export PDF, Excel and CSV files" }
+          ]
+        },
+        { "key": "audit-logs", "label": "Audit Logs", "actions": [{ "key": "view", "label": "View audit logs" }] }
+      ]
+    },
+    {
+      "title": "People",
+      "modules": [
+        {
+          "key": "users",
+          "label": "User Management",
+          "adminOnly": true,
+          "actions": [
+            { "key": "view", "label": "View staff and admin accounts" },
+            { "key": "create", "label": "Create staff accounts" },
+            { "key": "edit", "label": "Edit account details" },
+            { "key": "manage", "label": "Deactivate, reactivate and reset passwords" },
+            { "key": "assign", "label": "Edit staff permissions" }
+          ]
+        },
+        {
+          "key": "accounts",
+          "label": "Account Distribution",
+          "actions": [
+            { "key": "view", "label": "View donors and recipients without accounts" },
+            { "key": "create", "label": "Issue donor and recipient accounts" }
+          ]
+        },
+        {
+          "key": "donors",
+          "label": "Donor Management",
+          "actions": [
+            { "key": "view", "label": "View donor records" },
+            { "key": "edit", "label": "Edit donor records and children" },
+            { "key": "review", "label": "Set donor eligibility" },
+            { "key": "archive", "label": "Archive donor records" }
+          ]
+        },
+        {
+          "key": "donor-applications",
+          "label": "Donor Applications",
+          "actions": [
+            { "key": "view", "label": "View donor applications" },
+            { "key": "review", "label": "Mark under review or for correction, record screening results" },
+            { "key": "approve", "label": "Approve applications" },
+            { "key": "reject", "label": "Reject applications" }
+          ]
+        },
+        {
+          "key": "recipients",
+          "label": "Recipient Management",
+          "actions": [
+            { "key": "view", "label": "View recipient records" },
+            { "key": "edit", "label": "Edit recipient records" },
+            { "key": "review", "label": "Record milk assessments" },
+            { "key": "archive", "label": "Archive recipient records" }
+          ]
+        },
+        {
+          "key": "recipient-applications",
+          "label": "Recipient Applications",
+          "actions": [
+            { "key": "view", "label": "View recipient applications" },
+            { "key": "review", "label": "Mark under review or for correction" },
+            { "key": "approve", "label": "Approve applications" },
+            { "key": "reject", "label": "Reject applications" }
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Operations",
+      "modules": [
+        {
+          "key": "schedules",
+          "label": "Collection Schedules",
+          "actions": [
+            { "key": "view", "label": "View collection schedules" },
+            { "key": "create", "label": "Create schedules for donors" },
+            { "key": "approve", "label": "Confirm requested pickups" },
+            { "key": "reject", "label": "Reject requested pickups" },
+            { "key": "assign", "label": "Assign collection personnel" },
+            { "key": "edit", "label": "Reschedule, cancel, complete or mark missed" }
+          ]
+        },
+        {
+          "key": "donations",
+          "label": "Donations",
+          "actions": [
+            { "key": "view", "label": "View donations" },
+            { "key": "create", "label": "Record collected donations" },
+            { "key": "edit", "label": "Receive into storage and attach waivers" },
+            { "key": "review", "label": "Record donation screening" }
+          ]
+        },
+        {
+          "key": "storage",
+          "label": "Inventory and Storage",
+          "actions": [
+            { "key": "view", "label": "View inventory and storage" },
+            { "key": "create", "label": "Add storage facilities" },
+            { "key": "edit", "label": "Update storage facilities" }
+          ]
+        },
+        {
+          "key": "batches",
+          "label": "Milk Batches",
+          "actions": [
+            { "key": "view", "label": "View milk batches" },
+            { "key": "create", "label": "Create batches" },
+            { "key": "edit", "label": "Start, pasteurize and cool batches" },
+            { "key": "review", "label": "Record laboratory tests" },
+            { "key": "approve", "label": "Give final batch approval" },
+            { "key": "delete", "label": "Delete batches that have not started" }
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Distribution",
+      "modules": [
+        {
+          "key": "requests",
+          "label": "Milk Requests",
+          "actions": [
+            { "key": "view", "label": "View milk requests" },
+            { "key": "create", "label": "File requests for registered recipients" },
+            { "key": "review", "label": "Open request reviews" },
+            { "key": "reject", "label": "Cancel requests" }
+          ]
+        },
+        {
+          "key": "dispensing",
+          "label": "Dispensing and Distribution",
+          "actions": [
+            { "key": "view", "label": "View dispensing and stock" },
+            { "key": "assign", "label": "Check availability and reserve milk" },
+            { "key": "edit", "label": "Dispense and record hand-over" }
+          ]
+        },
+        { "key": "request-history", "label": "Request History", "actions": [{ "key": "view", "label": "View request history" }] }
+      ]
+    },
+    {
+      "title": "Facilities",
+      "modules": [
+        {
+          "key": "outposts",
+          "label": "Outposts",
+          "actions": [
+            { "key": "view", "label": "View all outposts and totals" },
+            { "key": "create", "label": "Add outposts and load samples" },
+            { "key": "edit", "label": "Edit and deactivate outposts" },
+            { "key": "delete", "label": "Delete unused outposts" }
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Content",
+      "modules": [
+        {
+          "key": "content",
+          "label": "Content Management",
+          "actions": [
+            { "key": "view", "label": "View managed content" },
+            { "key": "create", "label": "Create content, categories and tags" },
+            { "key": "edit", "label": "Edit content, images and attendance" },
+            { "key": "publish", "label": "Publish content" },
+            { "key": "unpublish", "label": "Return published content to draft" },
+            { "key": "archive", "label": "Archive content" },
+            { "key": "restore", "label": "Restore archived content" },
+            { "key": "delete", "label": "Permanently delete content" }
+          ]
+        }
+      ]
+    },
+    {
+      "title": "System",
+      "modules": [
+        {
+          "key": "site-settings",
+          "label": "System Settings",
+          "adminOnly": true,
+          "actions": [
+            { "key": "view", "label": "View system settings" },
+            { "key": "edit", "label": "Edit Terms, Privacy Notice and site content" }
+          ]
+        },
+        { "key": "notifications", "label": "Notifications", "actions": [{ "key": "view", "label": "View notifications" }] },
+        { "key": "account", "label": "Account Settings", "locked": true, "actions": [{ "key": "view", "label": "Manage own sign-in, password and profile" }] }
+      ]
+    }
+  ],
+  "legacy": {
+    "_comment": "Old module-level permissions. Runtime: a legacy name passes when the user holds any listed grant. Migration: a Staff account holding the old name receives every grant in `migrate`.",
+    "donors.manage": {
+      "runtime": ["donors:view", "donor-applications:view"],
+      "migrate": ["home:view", "reports:view", "reports:export", "notifications:view", "donors:view", "donors:edit", "donors:review", "donors:archive", "donor-applications:view", "donor-applications:review", "donor-applications:approve", "donor-applications:reject", "accounts:view", "accounts:create", "donations:view", "donations:review"]
+    },
+    "recipients.manage": {
+      "runtime": ["recipients:view", "recipient-applications:view"],
+      "migrate": ["home:view", "reports:view", "reports:export", "notifications:view", "recipients:view", "recipients:edit", "recipients:review", "recipients:archive", "recipient-applications:view", "recipient-applications:review", "recipient-applications:approve", "recipient-applications:reject", "accounts:view", "accounts:create"]
+    },
+    "requests.manage": {
+      "runtime": ["requests:view"],
+      "migrate": ["home:view", "reports:view", "reports:export", "notifications:view", "requests:view", "requests:create", "requests:review", "request-history:view", "recipients:view"]
+    },
+    "collection.manage": {
+      "runtime": ["schedules:view"],
+      "migrate": ["home:view", "reports:view", "reports:export", "notifications:view", "schedules:view", "schedules:create", "schedules:approve", "schedules:reject", "schedules:assign", "schedules:edit", "donations:view", "donations:create", "donations:edit", "storage:view"]
+    },
+    "storage.manage": {
+      "runtime": ["storage:view"],
+      "migrate": ["home:view", "reports:view", "reports:export", "notifications:view", "storage:view", "donations:view", "donations:edit", "batches:view"]
+    },
+    "laboratory.manage": {
+      "runtime": ["batches:review", "donations:review"],
+      "migrate": ["home:view", "reports:view", "reports:export", "notifications:view", "batches:view", "batches:review", "donations:view", "donations:review", "storage:view"]
+    },
+    "pasteurization.manage": {
+      "runtime": ["batches:edit"],
+      "migrate": ["home:view", "reports:view", "reports:export", "notifications:view", "batches:view", "batches:create", "batches:edit", "batches:delete", "storage:view"]
+    },
+    "inventory.manage": {
+      "runtime": ["storage:view", "dispensing:view"],
+      "migrate": ["home:view", "reports:view", "reports:export", "notifications:view", "storage:view", "batches:view", "requests:view", "request-history:view", "dispensing:view"]
+    },
+    "delivery.manage": {
+      "runtime": ["dispensing:view"],
+      "migrate": ["home:view", "reports:view", "reports:export", "notifications:view", "requests:view", "request-history:view", "dispensing:view"]
+    },
+    "content.manage": {
+      "runtime": ["content:view"],
+      "migrate": ["home:view", "reports:view", "reports:export", "notifications:view", "content:view", "content:create", "content:edit", "content:publish", "content:unpublish", "content:archive", "content:restore"]
+    }
+  }
+}

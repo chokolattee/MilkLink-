@@ -13,9 +13,10 @@ const fileService = require('./fileService');
 const storage = require('./storageService');
 const { buildDispensingPdf } = require('./pdf/dispensingPdf');
 
-const STAFF_PERMS = ['requests.manage', 'inventory.manage', 'delivery.manage'];
+const STAFF_PERMS = ['requests:view', 'dispensing:view', 'request-history:view'];
 const isStaff = (user) => hasPermission(user, ...STAFF_PERMS);
-const isAdmin = (user) => user && ['Admin', 'SuperAdmin'].includes(user.role);
+// Reserve, dispense, hand-over and cancel. Each route also checks its exact action.
+const isAdmin = (user) => hasPermission(user, 'dispensing:assign', 'dispensing:edit', 'requests:reject');
 
 const DOC_CATEGORY = {
   prescription: 'recipient-prescription',
@@ -101,7 +102,7 @@ function assertAction(request, action) {
 }
 
 function assertAdmin(user) {
-  if (!isAdmin(user)) throw ApiError.forbidden('Only milk bank admins can do this');
+  if (!isAdmin(user)) throw ApiError.forbidden('You do not have permission to do this');
 }
 
 // ---------- submission / read ----------
@@ -111,7 +112,7 @@ async function create(req, input, idempotencyKey) {
     const existing = await Request.findOne({ idempotencyKey });
     if (existing) return { request: existing, replayed: true };
   }
-  const staff = hasPermission(req.user, 'requests.manage');
+  const staff = hasPermission(req.user, 'requests:create');
   const recipientId = staff && input.recipientId ? input.recipientId : req.user.recipient;
   if (!recipientId) throw ApiError.badRequest(staff ? 'Choose a registered recipient' : 'No recipient profile is linked to this account');
   if (!staff && input.recipientId && String(input.recipientId) !== String(req.user.recipient)) throw ApiError.forbidden();
@@ -321,7 +322,7 @@ async function attachDocument(req, id, kind, file) {
   const category = DOC_CATEGORY[kind];
   if (!category) throw ApiError.badRequest('kind must be prescription, clinicalAbstract or others');
   const { request, owner } = await load(req, id);
-  if (!owner && !hasPermission(req.user, 'requests.manage')) throw ApiError.forbidden();
+  if (!owner && !hasPermission(req.user, 'requests:create', 'requests:review')) throw ApiError.forbidden();
   if (request.status !== 'Pending') throw ApiError.conflict('Documents can only be added while the request is Pending');
   if (request.documents[kind].length >= 5) throw ApiError.conflict('At most 5 files per document type');
   const doc = await fileService.createFile(file, category, { uploadedBy: req.user._id, related: { model: 'Request', id: request._id }, protectedRecord: true });

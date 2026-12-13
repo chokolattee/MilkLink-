@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../api/api_client.dart';
+import '../auth/app_user.dart';
 import '../auth/auth_controller.dart';
 import '../auth/token_store.dart';
 import '../rules/modules.dart';
@@ -14,22 +15,58 @@ void milkLinkGo(BuildContext context, String path) => GoRouter.of(context).go(pa
 /// The URL of the page being shown (path and query), for apps without a direct go_router dependency.
 Uri milkLinkCurrentUri(BuildContext context) => GoRouterState.of(context).uri;
 
-const donationViewPermissions = ['collection.manage', 'storage.manage', 'laboratory.manage', 'donors.manage'];
-const storageViewPermissions = ['storage.manage', 'inventory.manage', 'collection.manage', 'laboratory.manage', 'pasteurization.manage'];
-const requestViewPermissions = ['requests.manage', 'inventory.manage', 'delivery.manage'];
-const batchViewPermissions = ['pasteurization.manage', 'laboratory.manage', 'inventory.manage', 'storage.manage'];
-// Staff with any of these see at least one report; the backend decides which.
-const reportViewPermissions = [
-  'donors.manage',
-  'recipients.manage',
-  'requests.manage',
-  'collection.manage',
-  'storage.manage',
-  'laboratory.manage',
-  'pasteurization.manage',
-  'inventory.manage',
-  'delivery.manage',
-];
+/// Opens [path] on top of the current page. The page underneath keeps its
+/// state (search, filters, page), so going back returns to it unchanged.
+/// Completes when that page is closed.
+Future<void> milkLinkPush(BuildContext context, String path) => GoRouter.of(context).push<void>(path);
+
+/// Back from a pushed page: returns to the page underneath when there is one,
+/// otherwise (direct link or browser refresh) opens [fallback].
+void milkLinkBack(BuildContext context, String fallback) {
+  final router = GoRouter.of(context);
+  if (router.canPop()) {
+    router.pop();
+  } else {
+    router.go(fallback);
+  }
+}
+
+/// Whether [milkLinkBack] would return to a page underneath.
+bool milkLinkCanPop(BuildContext context) => GoRouter.of(context).canPop();
+
+/// Content types with a detail page.
+const contentDetailTypes = {'announcements', 'articles', 'events'};
+
+/// Full-page detail of a published announcement, article or event for a
+/// signed-in reader (donor, recipient or staff account).
+String contentDetailPath(String type, Object id) => '/app/news/$type/$id';
+
+/// The same detail page for signed-out visitors of the public website.
+String publicContentDetailPath(String type, Object id) => '/news/$type/$id';
+
+/// Content Management's own detail page (drafts and archived items included).
+String contentAdminDetailPath(String type, Object id) => '/app/content/$type/$id';
+
+// Module access needed for each page group (see rules/permissions.dart).
+// The backend checks the same grants on every API call.
+const donationViewPermissions = ['donations'];
+const storageViewPermissions = ['storage'];
+// Milk Requests, Dispensing and Request History all open request records.
+const requestViewPermissions = ['requests', 'dispensing', 'request-history'];
+const batchViewPermissions = ['batches'];
+const reportViewPermissions = ['reports'];
+
+/// Where a signed-in user lands: the dashboard, or for a staff or admin account
+/// without Dashboard access, the first page they may open (Account Settings is always open).
+String landingPath(AppUser user) {
+  if (Modules.home.visibleTo(user)) return Modules.home.path;
+  for (final m in Modules.all) {
+    if (m.platform == ModulePlatform.both || m.platform == ModulePlatform.website) {
+      if (m.key != 'news' && m.key != 'account' && m.visibleTo(user)) return m.path;
+    }
+  }
+  return Modules.account.path;
+}
 
 /// Route guard. Kept pure so it can be unit-tested.
 String? authRedirect(AuthController auth, String location) {
@@ -43,39 +80,46 @@ String? authRedirect(AuthController auth, String location) {
       return location == '/activate' ? null : '/activate';
     case AuthStatus.signedIn:
       final user = auth.user!;
+      // Pages a user may not open send them to their landing page, which is
+      // always open to them (no redirect loop when the Dashboard is not assigned).
+      final home = landingPath(user);
+      final deny = location == home ? null : home;
       if (location == '/login' || location == '/activate' || location == '/splash' || location.startsWith('/apply/')) {
-        return '/app/home';
+        return home;
       }
-      if (location.startsWith('/app/users') && !user.isAdmin) return '/app/home';
-      if (location.startsWith('/app/accounts') && !user.can(['donors.manage', 'recipients.manage'])) return '/app/home';
-      if (location.startsWith('/app/applications/donor') && !user.can(['donors.manage'])) return '/app/home';
-      if (location.startsWith('/app/applications/recipient') && !user.can(['recipients.manage'])) return '/app/home';
-      if (location.startsWith('/app/my-application') && !user.isDonor && !user.isRecipient) return '/app/home';
-      if (location.startsWith('/app/my-donations') && !user.isDonor) return '/app/home';
-      if (location.startsWith('/app/schedules') && !user.can(['collection.manage'])) return '/app/home';
-      if (location.startsWith('/app/collections') && !user.can(['collection.manage'])) return '/app/home';
-      if (location.startsWith('/app/donations') && !user.can(donationViewPermissions)) return '/app/home';
-      if (location.startsWith('/app/content') && !user.can(['content.manage'])) return '/app/home';
-      if (location.startsWith('/app/site-settings') && !user.isAdmin) return '/app/home';
-      if (location.startsWith('/app/reports') && !user.can(reportViewPermissions)) return '/app/home';
-      if (location.startsWith('/app/my-requests') && !user.isRecipient) return '/app/home';
+      if (location.startsWith('/app/users') && !user.hasModule('users')) return deny;
+      if (location.startsWith('/app/accounts') && !user.hasModule('accounts')) return deny;
+      if (location.startsWith('/app/applications/donor') && !user.hasModule('donor-applications')) return deny;
+      if (location.startsWith('/app/applications/recipient') && !user.hasModule('recipient-applications')) return deny;
+      if (location.startsWith('/app/my-application') && !user.isDonor && !user.isRecipient) return deny;
+      if (location.startsWith('/app/my-donations') && !user.isDonor) return deny;
+      if (location.startsWith('/app/schedules') && !user.hasModule('schedules')) return deny;
+      if (location.startsWith('/app/collections') && !user.hasModule('schedules')) return deny;
+      if (location.startsWith('/app/donations') && !user.can(donationViewPermissions)) return deny;
+      if (location.startsWith('/app/content') && !user.hasModule('content')) return deny;
+      if (location.startsWith('/app/site-settings') && !user.hasModule('site-settings')) return deny;
+      if (location.startsWith('/app/reports') && !user.can(reportViewPermissions)) return deny;
+      if (location.startsWith('/app/my-requests') && !user.isRecipient) return deny;
       // Recipients may open their own request detail; the backend checks ownership.
-      if (location == '/app/requests' && !user.can(requestViewPermissions)) return '/app/home';
-      if (location.startsWith('/app/requests/') && !user.isRecipient && !user.can(requestViewPermissions)) return '/app/home';
-      if (location == '/app/batches/new' && !user.can(['pasteurization.manage'])) return '/app/home';
-      if (location.startsWith('/app/batches') && !user.can(batchViewPermissions)) return '/app/home';
+      if (location == '/app/requests' && !user.can(requestViewPermissions)) return deny;
+      if (location.startsWith('/app/requests/') && !user.isRecipient && !user.can(requestViewPermissions)) return deny;
+      if (location == '/app/batches/new' && !user.canDo('batches', 'create')) return deny;
+      if (location.startsWith('/app/batches') && !user.can(batchViewPermissions)) return deny;
       // Check storage-units before storage: both share the prefix.
-      if (location.startsWith('/app/storage-units')) return user.isAdmin ? null : '/app/home';
-      if (location.startsWith('/app/storage') && !user.can(storageViewPermissions)) return '/app/home';
+      if (location.startsWith('/app/storage-units')) return user.hasModule('storage') ? null : deny;
+      if (location.startsWith('/app/storage') && !user.can(storageViewPermissions)) return deny;
       // Every other catalogued page follows its module rule. Request details are
       // excluded: recipients open their own, and the backend checks ownership.
       final module = Modules.forLocation(location);
-      if (module != null && !location.startsWith('/app/requests/') && !module.visibleTo(user)) return '/app/home';
+      if (module != null && !location.startsWith('/app/requests/') && !module.visibleTo(user)) return deny;
       return null;
   }
 }
 
 const _publicPaths = ['/', '/login', '/apply/donor', '/apply/recipient'];
+
+/// Public pages, including the public content detail pages (`/news/:type/:id`).
+bool _isPublic(String path) => _publicPaths.contains(path) || path.startsWith('/news/');
 
 /// Accepts only same-site paths ("/x"), never "//host" or full URLs.
 String? safeReturnPath(String? from) {
@@ -102,10 +146,10 @@ String? webRedirect(AuthController auth, Uri uri) {
       if (loc == '/splash') {
         if (from == null) return '/';
         final fromPath = Uri.parse(from).path;
-        return _publicPaths.contains(fromPath) && fromPath != '/login' ? from : _landingWithLogin(from);
+        return _isPublic(fromPath) && fromPath != '/login' ? from : _landingWithLogin(from);
       }
       if (loc == '/login') return _landingWithLogin(from);
-      if (_publicPaths.contains(loc)) return null;
+      if (_isPublic(loc)) return null;
       return _landingWithLogin(uri.toString());
     case AuthStatus.activationRequired:
       return authRedirect(auth, loc);
@@ -175,7 +219,11 @@ GoRouter buildRouter(
   Widget Function(BuildContext context, AuthController auth)? publicLandingWithAuth,
   PortalShellBuilder? shellBuilder,
   PlatformPages platformPages = const {},
+  Widget Function(BuildContext context, AuthController auth, String type, String id)? publicContentPage,
 }) {
+  // Pushed detail pages (milkLinkPush) get their own URL, so the browser can
+  // refresh or share them.
+  GoRouter.optionURLReflectsImperativeAPIs = true;
   return GoRouter(
     initialLocation: '/splash',
     refreshListenable: auth,
@@ -186,7 +234,7 @@ GoRouter buildRouter(
       final target = authRedirect(auth, state.matchedLocation);
       // Without a public landing page (mobile), "/" goes straight to login or home.
       if (target == null && state.matchedLocation == '/' && publicLanding == null) {
-        return auth.status == AuthStatus.signedIn ? '/app/home' : '/login';
+        return auth.status == AuthStatus.signedIn ? landingPath(auth.user!) : '/login';
       }
       return target;
     },
@@ -200,6 +248,12 @@ GoRouter buildRouter(
       GoRoute(path: '/activate', builder: (context, _) => entryPages.activation(context, auth)),
       GoRoute(path: '/apply/donor', builder: (context, _) => entryPages.applyDonor(context, auth.api, () => milkLinkGo(context, '/'))),
       GoRoute(path: '/apply/recipient', builder: (context, _) => entryPages.applyRecipient(context, auth.api, () => milkLinkGo(context, '/'))),
+      // Public website: full-page announcement, article or event (published items only; the API filters).
+      if (publicContentPage != null)
+        GoRoute(
+          path: '/news/:type/:id',
+          builder: (context, s) => publicContentPage(context, auth, s.pathParameters['type']!, s.pathParameters['id']!),
+        ),
       ShellRoute(
         builder: (context, state, child) => shellBuilder?.call(context, auth, state.matchedLocation, child) ?? Scaffold(body: child),
         routes: [
@@ -222,8 +276,15 @@ GoRouter buildRouter(
 
 /// What an app-wide overlay (such as the assistant button) may use.
 class AppOverlayContext {
-  const AppOverlayContext({required this.api, required this.location, required this.navigatorKey});
+  const AppOverlayContext({required this.api, required this.location, required this.navigatorKey, this.user});
   final ApiClient api;
+
+  /// Signed-in account, or null for visitors.
+  final AppUser? user;
+
+  /// The assistant is for visitors, donors and recipients only, never for
+  /// Staff, Admin or SuperAdmin accounts (the chat API also refuses them).
+  bool get assistantAllowed => !(user?.isStaffAccount ?? false);
 
   /// Current route path, e.g. "/" or "/app/home".
   final String location;
@@ -250,9 +311,13 @@ class MilkLinkApp extends StatefulWidget {
     this.shellBuilder,
     this.platformPages = const {},
     this.overlay,
+    this.publicContentPage,
   });
 
   final PlatformPages platformPages;
+
+  /// Public website detail page for `/news/:type/:id` (signed-out visitors).
+  final Widget Function(BuildContext context, AuthController auth, String type, String id)? publicContentPage;
 
   /// Optional layer above every page (the MilkLink assistant button).
   final AppOverlayBuilder? overlay;
@@ -300,6 +365,7 @@ class _MilkLinkAppState extends State<MilkLinkApp> {
       publicLandingWithAuth: widget.publicLandingWithAuth,
       shellBuilder: widget.shellBuilder,
       platformPages: widget.platformPages,
+      publicContentPage: widget.publicContentPage,
     );
     _auth.bootstrap();
   }
@@ -342,6 +408,7 @@ class _MilkLinkAppState extends State<MilkLinkApp> {
                 context,
                 AppOverlayContext(
                   api: _auth.api,
+                  user: _auth.user,
                   location: _router.routerDelegate.currentConfiguration.uri.path,
                   navigatorKey: _router.routerDelegate.navigatorKey,
                 ),

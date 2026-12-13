@@ -1,14 +1,14 @@
 // Phase 10: report catalogue, access rules and CSV formatting.
 // Pure (no env or database imports) so unit tests can load it directly.
-const { isAdmin, hasPermission } = require('./permissions');
+const { hasPermission } = require('./permissions');
 
 const MAX_ROWS = 5000;
 const DEFAULT_RANGE_DAYS = 30;
 const MAX_RANGE_DAYS = 731;
 
 /**
- * Each report lists the permissions that may run it (admins always may) and
- * the filters it accepts. An empty permission list means admins only.
+ * Each report lists the permissions that may run it (SuperAdmin always may)
+ * and the filters it accepts. Old module-level names map to new grants.
  */
 const REPORTS = [
   { key: 'donor-registration', title: 'Donor Registration', permissions: ['donors.manage'], filters: ['status'] },
@@ -45,21 +45,96 @@ const REPORTS = [
     permissions: ['requests.manage', 'inventory.manage'],
     filters: ['facility', 'recipient'],
   },
-  { key: 'staff-activity', title: 'Staff Activity', permissions: [], filters: ['staff'] },
+  // Staff activity is audit data: Audit Logs access is required.
+  { key: 'staff-activity', title: 'Staff Activity', permissions: ['audit-logs:view'], filters: ['staff'] },
   { key: 'delivery', title: 'Delivery', permissions: ['delivery.manage', 'requests.manage'], filters: ['facility', 'staff', 'status'] },
 ];
 
+/** Report categories, in display order. Every report belongs to one. */
+const REPORT_CATEGORIES = [
+  { key: 'donors', title: 'Donor Reports', reports: ['donor-registration', 'donor-eligibility', 'donor-screening'] },
+  { key: 'recipients', title: 'Recipient Reports', reports: ['recipient-registration', 'recipient-application'] },
+  { key: 'collection', title: 'Donation and Collection Reports', reports: ['donation-collection', 'outpost'] },
+  { key: 'inventory', title: 'Inventory and Processing Reports', reports: ['inventory', 'laboratory', 'pasteurization', 'batch'] },
+  { key: 'distribution', title: 'Distribution Reports', reports: ['milk-request', 'inpatient-outpatient', 'requested-approved-dispensed', 'delivery'] },
+  { key: 'administration', title: 'Administration Reports', reports: ['staff-activity'] },
+];
+for (const c of REPORT_CATEGORIES) for (const k of c.reports) REPORTS.find((r) => r.key === k).category = c.key;
+
+/**
+ * Report actions SuperAdmin assigns per Staff or Admin account. CSV counts
+ * as a spreadsheet export, so it follows export-excel.
+ */
+const REPORT_ACTIONS = [
+  { key: 'view', label: 'View reports' },
+  { key: 'generate', label: 'Generate reports' },
+  { key: 'filter', label: 'Apply filters' },
+  { key: 'export-pdf', label: 'Export or download PDF' },
+  { key: 'export-excel', label: 'Export or download Excel and CSV' },
+  { key: 'save', label: 'Save generated reports' },
+  { key: 'saved-view', label: 'View saved reports' },
+  { key: 'saved-delete', label: 'Delete saved reports' },
+];
+const REPORT_ACTION_KEYS = REPORT_ACTIONS.map((a) => a.key);
+const FORMAT_ACTIONS = { pdf: 'export-pdf', xlsx: 'export-excel', csv: 'export-excel' };
+
 const byKey = Object.fromEntries(REPORTS.map((r) => [r.key, r]));
 
+const isSuper = (user) => user?.role === 'SuperAdmin';
+
+/** True once SuperAdmin has assigned this account's report access. */
+function hasAssignedAccess(user) {
+  return Boolean(user?.reportAccess?.updatedAt);
+}
+
+/**
+ * Report actions the account holds. SuperAdmin holds all. Accounts without
+ * an assignment keep the earlier behaviour: view, generate and filter, plus
+ * every export when they hold reports:export; saving needs an assignment.
+ */
+function reportActionsOf(user) {
+  if (!user) return [];
+  if (isSuper(user)) return [...REPORT_ACTION_KEYS];
+  if (!hasPermission(user, 'reports:view')) return [];
+  if (hasAssignedAccess(user)) return REPORT_ACTION_KEYS.filter((a) => (user.reportAccess.actions || []).includes(a));
+  const legacy = ['view', 'generate', 'filter'];
+  if (hasPermission(user, 'reports:export')) legacy.push('export-pdf', 'export-excel');
+  return legacy;
+}
+
+function canReportAction(user, action) {
+  return reportActionsOf(user).includes(action);
+}
+
+/**
+ * Needs the Reports module (reports:view). SuperAdmin passes every check;
+ * Admin is checked like Staff. Once SuperAdmin assigns report access, only
+ * the assigned reports are open; before that, a report needs one of its own
+ * permissions.
+ */
 function canRunReport(user, key) {
   const def = byKey[key];
   if (!def || !user) return false;
-  if (isAdmin(user)) return true;
+  if (isSuper(user)) return true;
+  if (!hasPermission(user, 'reports:view')) return false;
+  if (hasAssignedAccess(user)) return (user.reportAccess.reports || []).includes(key);
   return def.permissions.length > 0 && hasPermission(user, ...def.permissions);
 }
 
 function reportsFor(user) {
-  return REPORTS.filter((r) => canRunReport(user, r.key)).map(({ key, title, filters }) => ({ key, title, filters }));
+  if (!canReportAction(user, 'view')) return [];
+  // Listed in category order so the apps can show a heading per category.
+  const order = REPORT_CATEGORIES.flatMap((c) => c.reports);
+  return REPORTS.filter((r) => canRunReport(user, r.key))
+    .sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key))
+    .map(({ key, title, filters, category }) => ({
+      key, title, filters, category, categoryTitle: REPORT_CATEGORIES.find((c) => c.key === category).title,
+    }));
+}
+
+/** Report keys an account may open, for the Report Access Management table. */
+function assignedReportKeys(user) {
+  return REPORTS.filter((r) => canRunReport(user, r.key)).map((r) => r.key);
 }
 
 const PLAIN_DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -133,6 +208,14 @@ function percent(part, whole) {
 
 module.exports = {
   REPORTS,
+  REPORT_CATEGORIES,
+  REPORT_ACTIONS,
+  REPORT_ACTION_KEYS,
+  FORMAT_ACTIONS,
+  hasAssignedAccess,
+  reportActionsOf,
+  canReportAction,
+  assignedReportKeys,
   MAX_ROWS,
   DEFAULT_RANGE_DAYS,
   MAX_RANGE_DAYS,

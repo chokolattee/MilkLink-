@@ -2,9 +2,11 @@
 
 import '../features/account/account_pages.dart';
 import '../features/admin/admin_pages.dart';
+import '../features/admin/report_access_page.dart';
 import '../features/admin/user_pages.dart';
 import '../features/applications/application_pages.dart';
 import '../features/collection/collection_pages.dart';
+import '../features/content/content_detail_page.dart';
 import '../features/content/content_pages.dart';
 import '../features/content/reader_pages.dart';
 import '../features/dashboard/dashboard_page.dart';
@@ -72,6 +74,9 @@ final PlatformPages webPages = {
 
   // Information
   Modules.news.path: (_, auth, p) => NewsPage(auth: auth, type: p.query['type']),
+  // Full-page announcement, article or event (readers), and the Content Management view of one.
+  '${Modules.news.path}/:type/:id': (_, auth, p) => ContentDetailPage(auth: auth, type: p['type']!, id: p['id']!),
+  '${Modules.content.path}/:type/:id': (_, auth, p) => ContentDetailPage(auth: auth, type: p['type']!, id: p['id']!, admin: true),
   // Donor and recipient readers: one page per content type.
   Modules.announcements.path: (_, auth, p) => ContentReaderPage(auth: auth, type: 'announcements', openId: p.query['id']),
   Modules.articles.path: (_, auth, p) => ContentReaderPage(auth: auth, type: 'articles', openId: p.query['id']),
@@ -92,4 +97,5 @@ final PlatformPages webPages = {
   Modules.outposts.path: (_, auth, __) => OutpostsPage(auth: auth),
   Modules.auditLogs.path: (_, auth, __) => AuditLogsPage(auth: auth),
   Modules.siteSettings.path: (_, auth, __) => SiteSettingsPage(auth: auth),
+  Modules.reportAccess.path: (_, auth, __) => ReportAccessPage(auth: auth),
 };

@@ -34,7 +34,7 @@ class HubPage extends StatelessWidget {
               Text(user.fullName, style: theme.textTheme.titleMedium),
               Text('${statusLabel(user.role)} · ${user.username}', style: theme.textTheme.bodySmall),
               if (user.isStaff && user.permissions.isNotEmpty)
-                Text(user.permissions.map((p) => permissionLabels[p] ?? p).join(', '), style: theme.textTheme.bodySmall),
+                Text(grantSummary(user.permissions), style: theme.textTheme.bodySmall),
               if (scope.isNotEmpty) Text(scope.join(', '), style: theme.textTheme.bodySmall),
             ]),
           ),

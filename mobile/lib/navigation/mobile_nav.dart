@@ -62,12 +62,12 @@ bool _onMobile(MilkModule m) => m.platform != ModulePlatform.website;
 /// Specialized staff get tabs for their own work, chosen by the permissions
 /// they actually hold (not by what they can merely view).
 final _specializedSlots = <(List<String>, _Slot)>[
-  (['collection.manage'], [Modules.donations]),
-  (['laboratory.manage'], [Modules.laboratory, Modules.batches]),
-  (['pasteurization.manage'], [Modules.pasteurization, Modules.batches]),
-  (['storage.manage', 'inventory.manage'], [Modules.storage]),
-  (['delivery.manage'], [Modules.dispensing, Modules.requests]),
-  (['collection.manage'], [Modules.schedules]),
+  (['donations:create', 'donations:edit'], [Modules.donations]),
+  (['batches:review'], [Modules.laboratory, Modules.batches]),
+  (['batches:create', 'batches:edit'], [Modules.pasteurization, Modules.batches]),
+  (['storage'], [Modules.storage]),
+  (['dispensing'], [Modules.dispensing, Modules.requests]),
+  (['schedules'], [Modules.schedules]),
 ];
 
 List<_Slot> _slotsFor(AppUser user) {
@@ -97,7 +97,7 @@ List<_Slot> _slotsFor(AppUser user) {
     case Portal.specializedStaff:
       final own = <_Slot>[
         for (final (perms, slot) in _specializedSlots)
-          if (perms.any(user.permissions.contains)) slot,
+          if (user.can(perms)) slot, // old names map to the new grants
       ];
       return [
         [Modules.home],

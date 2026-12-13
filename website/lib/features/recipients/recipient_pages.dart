@@ -224,7 +224,7 @@ class _RecipientRecordPageState extends State<RecipientRecordPage> {
   bool _busy = false;
 
   ApiClient get _api => widget.auth.api;
-  bool get _canManage => widget.auth.user!.can(['recipients.manage']);
+  bool get _canManage => widget.auth.user!.canDo('recipients', 'edit');
 
   @override
   void dispose() {

@@ -230,7 +230,7 @@ class _BatchCreateMobileState extends State<BatchCreateMobile> {
     'Pasteurization' when past => ('Pasteurization', 'pasteurization', ['Completed', 'Failed'], 'status', false, false),
     'PostPasteurizationTesting' when lab => ('Post-pasteurization test', 'post-pasteurization', ['Passed', 'Failed'], 'result', false, false),
     'Cooling' when past => ('Cooling', 'cooling', ['Completed', 'Failed'], 'status', true, false),
-    'PendingApproval' when u.isAdmin => ('Final approval', 'approval', ['Approved', 'Rejected'], 'decision', false, true),
+    'PendingApproval' when u.canDo('batches', 'approve') => ('Final approval', 'approval', ['Approved', 'Rejected'], 'decision', false, true),
     _ => null,
   };
 }

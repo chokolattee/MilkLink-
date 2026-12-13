@@ -111,33 +111,17 @@ class _ContentReaderPageState extends State<ContentReaderPage> {
     super.dispose();
   }
 
-  Future<void> _openById(String id) async {
-    try {
-      final r = await _api.get('/content/${widget.type}/$id');
-      if (mounted) await _open(mapOf(r.data));
-    } catch (e) {
-      if (mounted) showSnack(context, 'That item is no longer available.');
-    }
-  }
+  // Old links (`/app/events?id=…`, notifications) open the item's full page over the list.
+  Future<void> _openById(String id) => _open({'_id': id});
 
+  /// Opens the full page over this list. Back returns with search, filters and
+  /// page unchanged; the current page reloads so registration changes show.
   Future<void> _open(Map<String, dynamic> item) async {
     _reads.markSeen(item['_id']).then((_) {
       if (mounted) setState(() {});
     });
-    final block = _events ? eventRegistrationBlock(item) : null;
-    await showContentDialog(context, widget.type, item, actions: [
-      if (_events)
-        FilledButton(
-          onPressed: item['registered'] != true && block != null
-              ? null
-              : () async {
-                  Navigator.pop(context);
-                  final updated = await toggleEventRegistration(context, _api, item);
-                  if (updated != null) await _q.load();
-                },
-          child: Text(item['registered'] == true ? 'Cancel registration' : (block ?? 'Register')),
-        ),
-    ]);
+    await milkLinkPush(context, contentDetailPath(widget.type, item['_id']));
+    if (mounted) await _q.load();
   }
 
   @override
@@ -596,8 +580,13 @@ class MyEventsPage extends StatelessWidget {
           if (updated != null) await reload();
         }
 
-        Widget card(Map<String, dynamic> e) =>
-            _EventCard(e: e, onOpen: () => showContentDialog(context, 'events', e), onToggle: () => cancel(e));
+        // Full event page; the list reloads on return in case the registration changed.
+        Future<void> open(Map<String, dynamic> e) async {
+          await milkLinkPush(context, contentDetailPath('events', e['_id']));
+          await reload();
+        }
+
+        Widget card(Map<String, dynamic> e) => _EventCard(e: e, onOpen: () => open(e), onToggle: () => cancel(e));
 
         return PortalPage(
           title: 'My Events',
@@ -623,7 +612,7 @@ class MyEventsPage extends StatelessWidget {
                 ]),
               )
             else
-              _NextEventCard(e: next, onOpen: () => showContentDialog(context, 'events', next), onCancel: () => cancel(next)),
+              _NextEventCard(e: next, onOpen: () => open(next), onCancel: () => cancel(next)),
             if (later.isNotEmpty) ...[
               const SizedBox(height: MilkLinkSpacing.xl),
               Text('Also coming up (${later.length})', style: heading),

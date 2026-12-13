@@ -1,7 +1,7 @@
 const { User } = require('../models');
 const ApiError = require('../utils/ApiError');
 const asyncHandler = require('../utils/asyncHandler');
-const { hasPermission, needsActivation, PROFILE_CHECKS } = require('../utils/permissions');
+const { hasPermission, isStaffAccount, needsActivation, PROFILE_CHECKS } = require('../utils/permissions');
 const tokens = require('../services/tokenService');
 
 async function userFromRequest(req) {
@@ -47,9 +47,25 @@ function requireRole(...roles) {
   return (req, res, next) => (req.user && roles.includes(req.user.role) ? next() : next(ApiError.forbidden()));
 }
 
-/** Admins always pass; Staff need at least one of the listed permissions. */
+/**
+ * SuperAdmin always passes. Staff and Admin need at least one of the listed
+ * permissions: "<module>:<action>" (module access AND that action) or a module
+ * key. Donor and recipient accounts never pass.
+ */
 function requirePermission(...permissions) {
   return (req, res, next) => (hasPermission(req.user, ...permissions) ? next() : next(ApiError.forbidden()));
+}
+
+/**
+ * For routes shared by donors/recipients and staff: staff and admin accounts
+ * need one of the permissions; other accounts pass to the service's own
+ * ownership checks.
+ */
+function requireStaffPermission(...permissions) {
+  return (req, res, next) => {
+    if (!isStaffAccount(req.user)) return next();
+    return hasPermission(req.user, ...permissions) ? next() : next(ApiError.forbidden());
+  };
 }
 
 /**
@@ -62,4 +78,4 @@ function requireProfile(kind) {
   return (req, res, next) => (check(req.user) ? next() : next(ApiError.forbidden()));
 }
 
-module.exports = { authenticate, optionalAuth, requireRole, requirePermission, requireProfile };
+module.exports = { authenticate, optionalAuth, requireRole, requirePermission, requireStaffPermission, requireProfile };

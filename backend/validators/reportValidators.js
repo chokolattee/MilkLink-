@@ -32,5 +32,8 @@ const filters = {
 const runQuery = z.object(filters);
 const exportBody = z.object({ ...filters, format: z.enum(['csv', 'xlsx', 'pdf']) });
 const downloadQuery = z.object({ token: z.string().min(20).max(4096) });
+// Saving keeps the report definition and the format it is downloaded in.
+const saveBody = exportBody;
+const savedIdParam = z.object({ id: z.string().regex(/^[a-f0-9]{24}$/i, 'Invalid id') });
 
-module.exports = { keyParam, runQuery, exportBody, downloadQuery };
+module.exports = { keyParam, runQuery, exportBody, downloadQuery, saveBody, savedIdParam };

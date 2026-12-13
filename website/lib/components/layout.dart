@@ -16,13 +16,12 @@ class PortalPage extends StatelessWidget {
   Widget build(BuildContext context) {
     // Donor and recipient website: photo banner, a full-width section, footer.
     if (MemberSite.of(context)) {
-      return ListView(padding: EdgeInsets.zero, children: [
+      return MemberScrollPage(children: [
         MemberHero(title: title, subtitle: subtitle, actions: actions),
         MemberSection(
           top: MilkLinkSpacing.xl,
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
         ),
-        const MemberFooter(),
       ]);
     }
     final compact = Breakpoints.ofContext(context) == WindowClass.compact;
@@ -147,7 +146,7 @@ class DetailWorkspace extends StatelessWidget {
         ]);
     // Member website: the record's title, status and actions sit in the banner.
     if (MemberSite.of(context)) {
-      return ListView(padding: EdgeInsets.zero, children: [
+      return MemberScrollPage(children: [
         MemberHero(
           title: title,
           subtitle: subtitle,
@@ -165,7 +164,6 @@ class DetailWorkspace extends StatelessWidget {
                 ])
               : column([...main, ...side]),
         ),
-        const MemberFooter(),
       ]);
     }
     final header = Wrap(

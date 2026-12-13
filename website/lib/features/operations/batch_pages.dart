@@ -307,7 +307,7 @@ class _BatchWorkspaceState extends State<BatchWorkspace> {
       if (status == 'Pasteurization' && past) step('Pasteurization', 'pasteurization', ['Completed', 'Failed'], 'status'),
       if (status == 'PostPasteurizationTesting' && lab) step('Post-pasteurization test', 'post-pasteurization', ['Passed', 'Failed'], 'result'),
       if (status == 'Cooling' && past) step('Cooling', 'cooling', ['Completed', 'Failed'], 'status', needsUnit: true),
-      if (status == 'PendingApproval' && u.isAdmin) step('Final approval', 'approval', ['Approved', 'Rejected'], 'decision', approval: true),
+      if (status == 'PendingApproval' && u.canDo('batches', 'approve')) step('Final approval', 'approval', ['Approved', 'Rejected'], 'decision', approval: true),
     ];
   }
 

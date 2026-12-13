@@ -24,4 +24,5 @@ module.exports = {
   DeviceToken: require('./DeviceToken'),
   AuditLog: require('./AuditLog'),
   SiteSettings: require('./SiteSettings'),
+  SavedReport: require('./SavedReport'),
 };

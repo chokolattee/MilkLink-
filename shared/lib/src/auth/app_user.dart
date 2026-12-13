@@ -1,3 +1,5 @@
+import '../rules/permissions.dart';
+
 /// Signed-in user as returned by /auth/me and /auth/login.
 class AppUser {
   AppUser({
@@ -58,8 +60,32 @@ class AppUser {
   bool get isDonor => !isStaff && !isAdmin && donorId != null;
   bool get isRecipient => !isStaff && !isAdmin && recipientId != null;
 
-  /// Mirrors backend RBAC: admins pass, staff need one of the permissions.
-  bool can(List<String> anyOf) => isAdmin || (isStaff && anyOf.any(permissions.contains));
+  /// Staff, Admin or SuperAdmin: the administrative side of MilkLink.
+  bool get isStaffAccount => isStaff || isAdmin;
+
+  /// Mirrors backend utils/permissions.js `holds`: SuperAdmin always; Staff
+  /// and Admin need the module for "<module>", and the module AND the action
+  /// for "<module>:<action>". Account Settings is always available.
+  bool holds(String grant) {
+    if (isSuperAdmin) return true;
+    if (!isStaff && role != 'Admin') return false;
+    final parts = grant.split(':');
+    if (lockedPermissionModules.contains(parts.first)) return true;
+    if (!permissions.contains(parts.first)) return false;
+    return parts.length == 1 || permissions.contains(grant);
+  }
+
+  /// Module access (sidebar tab and pages).
+  bool hasModule(String module) => holds(module);
+
+  /// One action inside a module.
+  bool canDo(String module, String action) => holds('$module:$action');
+
+  /// True when the user holds ANY of the listed permissions. Each entry is a
+  /// grant ("donors:edit", "donors") or an old module-level name
+  /// ("donors.manage"), which passes on any of its mapped grants.
+  bool can(List<String> anyOf) =>
+      anyOf.any((p) => legacyPermissionGrants.containsKey(p) ? legacyPermissionGrants[p]!.any(holds) : holds(p));
 
   static String? _refId(dynamic v) {
     if (v == null) return null;

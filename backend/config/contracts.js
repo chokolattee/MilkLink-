@@ -6,6 +6,7 @@ const load = (name) => require(path.join(contractsDir, name));
 
 module.exports = {
   roles: load('roles.json'),
+  permissions: load('permissions.json'),
   statuses: load('statuses.json'),
   legal: load('legal.json'),
   donorApplication: load('donor-application.json'),

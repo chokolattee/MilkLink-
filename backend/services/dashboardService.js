@@ -167,7 +167,7 @@ const HELD_STATUSES = ['PendingScreening', 'Quarantine', 'AwaitingPasteurization
 const ACTIVE_BATCH = ['Draft', 'PrePasteurizationTesting', 'Pasteurization', 'PostPasteurizationTesting', 'Cooling', 'PendingApproval'];
 
 /** UI-3: the admin overview. Every value is computed from stored records. */
-async function adminPortal() {
+async function adminPortal(includeActivity = true) {
   const now = new Date();
   const since30 = new Date(Date.now() - 30 * 86400000);
   const [
@@ -224,7 +224,10 @@ async function adminPortal() {
     ]),
     Schedule.find({ status: { $in: OPEN_SCHEDULE }, pickupAt: { $gte: startOfDay() } })
       .sort({ pickupAt: 1 }).limit(6).select('scheduleCode donorName pickupAt outpost status'),
-    AuditLog.find().sort({ createdAt: -1 }).limit(10).select('action entityType createdAt actor').populate('actor', 'fullName role'),
+    // The system-wide activity feed is audit data: only with Audit Logs access.
+    includeActivity
+      ? AuditLog.find().sort({ createdAt: -1 }).limit(10).select('action entityType createdAt actor').populate('actor', 'fullName role')
+      : Promise.resolve([]),
   ]);
   const d = donationTotals[0] || { count: 0, volumeMl: 0 };
   const a = available[0] || { bottles: 0, volumeMl: 0 };
@@ -271,17 +274,22 @@ async function forUser(user) {
     return { ...base, portal: donor ? 'donor' : 'recipient', portals: [...(donor ? ['donor'] : []), ...(recipient ? ['recipient'] : [])], ...d, ...r };
   }
   if (user.role === 'User') return { ...base, portal: 'user' };
+  // Staff and Admin without Dashboard access get the page frame but no figures.
+  if (!hasPermission(user, 'home:view')) {
+    return { ...base, portal: isAdmin(user) ? 'admin' : 'staff', specializations: [], queues: {}, stock: null, admin: null, requestQuantities: null, myActivity: [] };
+  }
   const showStock = hasPermission(user, 'storage.manage', 'inventory.manage', 'laboratory.manage', 'pasteurization.manage', 'requests.manage');
   const showQuantities = hasPermission(user, 'requests.manage', 'inventory.manage', 'delivery.manage');
   const [queues, stock, admin, requestQuantities, myActivity] = await Promise.all([
     staffQueues(user),
     showStock ? stockSummary() : null,
-    isAdmin(user) ? adminPortal() : null,
+    isAdmin(user) ? adminPortal(hasPermission(user, 'audit-logs:view')) : null,
     showQuantities ? quantitySummary() : null,
     // Staff see their own recent actions; admins get the whole log in `admin.recentActivities`.
     AuditLog.find({ actor: user._id }).sort({ createdAt: -1 }).limit(8).select('action entityType createdAt'),
   ]);
-  const specialized = ['laboratory.manage', 'pasteurization.manage', 'delivery.manage'].filter((p) => (user.permissions || []).includes(p));
+  // Legacy specialization names, still used by the dashboard labels.
+  const specialized = user.role === 'Staff' ? ['laboratory.manage', 'pasteurization.manage', 'delivery.manage'].filter((p) => hasPermission(user, p)) : [];
   return {
     ...base,
     portal: isAdmin(user) ? 'admin' : specialized.length ? 'specialized' : 'staff',

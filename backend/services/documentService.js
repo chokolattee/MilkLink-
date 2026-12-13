@@ -4,7 +4,7 @@ const mongoose = require('mongoose');
 const { Donor, Recipient } = require('../models');
 const ApiError = require('../utils/ApiError');
 const { categories } = require('../config/fileCategories');
-const { isAdmin, hasPermission, PROFILE_CHECKS } = require('../utils/permissions');
+const { isSuperAdmin, hasPermission, PROFILE_CHECKS } = require('../utils/permissions');
 const fileService = require('./fileService');
 const fileAccess = require('./fileAccessService');
 const audit = require('./auditService');
@@ -24,7 +24,7 @@ async function uploadDocument(req, { category, relatedId }, file) {
   if (!cfg || cfg.system || category === 'profile-image') throw ApiError.badRequest('This category cannot be uploaded here');
 
   if (CONTENT_CATEGORIES.includes(category)) {
-    if (!isAdmin(req.user)) throw ApiError.forbidden();
+    if (!hasPermission(req.user, 'content:create', 'content:edit')) throw ApiError.forbidden();
     const doc = await fileService.createFile(file, category, { uploadedBy: req.user._id });
     await audit.log({ req, action: 'file.uploaded', entityType: 'File', entityId: doc._id, details: { category } });
     return doc;
@@ -59,11 +59,11 @@ async function getAccessLink(req, id, { download }) {
   return fileAccess.issueLink(file, { req, actor: req.user, download });
 }
 
-/** Uploader or admin may delete; official-record files are always refused. */
+/** Uploader or SuperAdmin may delete; official-record files are always refused. */
 async function removeFile(req, id) {
   const file = await fileAccess.getAccessibleFile(req.user, id);
   const isUploader = file.uploadedBy && String(file.uploadedBy) === String(req.user._id);
-  if (!isUploader && !isAdmin(req.user)) throw ApiError.forbidden();
+  if (!isUploader && !isSuperAdmin(req.user)) throw ApiError.forbidden();
   await fileService.deleteFile(file, req.user);
   const rule = PROFILE_RULES[file.category];
   if (rule && file.related && file.related.id) {

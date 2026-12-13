@@ -17,7 +17,56 @@ bool canManageAccount(AppUser me, Map<String, dynamic> u) {
   return true;
 }
 
-/// Opens the staff account form, creates the account and shows its one-time credentials.
+/// Whether the signed-in administrator may edit this account's permissions:
+/// a Staff or Admin account they may manage, and the users:assign action.
+bool canEditPermissions(AppUser me, Map<String, dynamic> u) =>
+    canManageAccount(me, u) && (u['role'] == 'Staff' || u['role'] == 'Admin') && me.canDo('users', 'assign');
+
+/// Permissions column: Staff and Admin show a summary, SuperAdmin full access,
+/// donor and recipient accounts "Not applicable".
+String permissionColumnText(Map<String, dynamic> u) => switch ('${u['role']}') {
+      'SuperAdmin' => 'Full System Access',
+      'Staff' || 'Admin' => grantSummary(((u['permissions'] as List?) ?? const []).map((e) => '$e').toList()),
+      _ => 'Not applicable',
+    };
+
+/// Table cell for the Permissions column: the summary, plus a link to the full list.
+Widget permissionCell(BuildContext context, Map<String, dynamic> u) {
+  final text = permissionColumnText(u);
+  final scoped = u['role'] == 'Staff' || u['role'] == 'Admin';
+  return Row(children: [
+    Flexible(
+      child: Text(text,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: u['role'] == 'SuperAdmin' ? const TextStyle(fontWeight: FontWeight.w600, color: MilkLinkColors.primary) : null),
+    ),
+    if (scoped && ((u['permissions'] as List?) ?? const []).isNotEmpty)
+      IconButton(
+        tooltip: 'View all permissions',
+        visualDensity: VisualDensity.compact,
+        icon: const Icon(Icons.visibility_outlined, size: 18),
+        onPressed: () => showPermissionList(context, u),
+      ),
+  ]);
+}
+
+/// Edit Permissions: opens the editor and saves the new set. Returns true when saved.
+Future<bool> editAccountPermissions(BuildContext context, AuthController auth, Map<String, dynamic> u) async {
+  final grants = await showPermissionEditor(context, me: auth.user!, account: u);
+  if (grants == null || !context.mounted) return false;
+  try {
+    await auth.api.put('/users/${u['_id']}/permissions', body: {'permissions': grants});
+    if (context.mounted) showSnack(context, 'Permissions saved for ${u['fullName']}.');
+    return true;
+  } catch (e) {
+    if (context.mounted) showSnack(context, errorText(e));
+    return false;
+  }
+}
+
+/// Opens the staff account form, creates the account and shows its one-time
+/// credentials, then offers to assign permissions (new accounts start with none).
 /// Returns true when an account was created.
 Future<bool> createStaffAccount(BuildContext context, AuthController auth) async {
   final body = await showDialog<Map<String, dynamic>>(context: context, builder: (_) => UserFormDialog(canCreateAdmin: auth.user!.isSuperAdmin));
@@ -25,7 +74,14 @@ Future<bool> createStaffAccount(BuildContext context, AuthController auth) async
   try {
     final data = mapOf((await auth.api.post('/users', body: body)).data);
     if (!context.mounted) return true;
-    await showCredentialsDialog(context, fullName: '${mapOf(data['user'])['fullName']}', credentials: mapOf(data['credentials']));
+    final user = mapOf(data['user']);
+    await showCredentialsDialog(context, fullName: '${user['fullName']}', credentials: mapOf(data['credentials']));
+    if (!context.mounted || !canEditPermissions(auth.user!, user)) return true;
+    final assign = await confirmDialog(context,
+        title: 'Assign permissions now?',
+        message: '${user['fullName']} has no module access yet and sees only Account Settings until permissions are assigned.',
+        confirm: 'Assign permissions');
+    if (assign && context.mounted) await editAccountPermissions(context, auth, user);
     return true;
   } catch (e) {
     if (context.mounted) showSnack(context, errorText(e));
@@ -70,6 +126,7 @@ class _UserManagementPageState extends State<UserManagementPage> {
   }
 
   bool _can(RecordRow r) => canManageAccount(_auth.user!, r);
+  bool _may(String action) => _auth.user!.canDo('users', action);
 
   Future<void> _setStatus(RecordRow u) async {
     final deactivate = u['accountStatus'] != 'Deactivated';
@@ -107,13 +164,14 @@ class _UserManagementPageState extends State<UserManagementPage> {
       title: 'User Management',
       subtitle: 'All MilkLink accounts. Donor and recipient logins are issued from Account Distribution.',
       actions: [
-        FilledButton.icon(
-          onPressed: () async {
-            if (await createStaffAccount(context, _auth)) await _q.load();
-          },
-          icon: const Icon(Icons.person_add),
-          label: const Text('New staff account'),
-        ),
+        if (_may('create'))
+          FilledButton.icon(
+            onPressed: () async {
+              if (await createStaffAccount(context, _auth)) await _q.load();
+            },
+            icon: const Icon(Icons.person_add),
+            label: const Text('New staff account'),
+          ),
       ],
       children: [
         FilterToolbar(query: _q, searchHint: 'Name or username', filters: const [
@@ -127,10 +185,7 @@ class _UserManagementPageState extends State<UserManagementPage> {
             TableCol.field('Name', 'fullName', sortKey: 'fullName', flex: 2),
             TableCol.field('Username', 'username', sortKey: 'username'),
             TableCol('Role', (r) => Text(statusLabel('${r['role']}')), sortKey: 'role', text: (r) => statusLabel('${r['role']}')),
-            TableCol('Permissions', (r) {
-              final p = ((r['permissions'] as List?) ?? const []).map((e) => permissionLabels['$e'] ?? '$e').join(', ');
-              return Text(p.isEmpty ? '—' : p, maxLines: 2, overflow: TextOverflow.ellipsis);
-            }, flex: 2, text: (r) => ((r['permissions'] as List?) ?? const []).map((e) => permissionLabels['$e'] ?? '$e').join(', ')),
+            TableCol('Permissions', (r) => permissionCell(context, r), flex: 2, text: permissionColumnText),
             TableCol('Created', (r) => Text(day(r['createdAt'])), sortKey: 'createdAt', text: (r) => day(r['createdAt'])),
             TableCol('Last sign-in', (r) => Text(when(r['lastLoginAt'])), sortKey: 'lastLoginAt', text: (r) => when(r['lastLoginAt'])),
             TableCol.status('Status', 'accountStatus', sortKey: 'accountStatus'),
@@ -138,10 +193,17 @@ class _UserManagementPageState extends State<UserManagementPage> {
           rowActions: [
             RowAction('Edit', Icons.edit_outlined, (r) async {
               if (await editStaffAccount(context, _auth, r)) await _q.load();
-            }, visible: (r) => _can(r) && (r['role'] == 'Staff' || r['role'] == 'Admin')),
-            RowAction('Reset password', Icons.lock_reset, _reset, visible: _can),
-            RowAction('Reactivate', Icons.check_circle_outline, _setStatus, visible: (r) => _can(r) && r['accountStatus'] == 'Deactivated'),
-            RowAction('Deactivate', Icons.block, _setStatus, visible: (r) => _can(r) && r['accountStatus'] != 'Deactivated', destructive: true),
+            }, visible: (r) => _may('edit') && _can(r) && (r['role'] == 'Staff' || r['role'] == 'Admin')),
+            RowAction('Edit permissions', Icons.admin_panel_settings_outlined, (r) async {
+              if (await editAccountPermissions(context, _auth, r)) await _q.load();
+            }, visible: (r) => canEditPermissions(_auth.user!, r)),
+            RowAction('View permissions', Icons.visibility_outlined, (r) => showPermissionList(context, r),
+                visible: (r) => (r['role'] == 'Staff' || r['role'] == 'Admin') && !canEditPermissions(_auth.user!, r)),
+            RowAction('Reset password', Icons.lock_reset, _reset, visible: (r) => _may('manage') && _can(r)),
+            RowAction('Reactivate', Icons.check_circle_outline, _setStatus,
+                visible: (r) => _may('manage') && _can(r) && r['accountStatus'] == 'Deactivated'),
+            RowAction('Deactivate', Icons.block, _setStatus,
+                visible: (r) => _may('manage') && _can(r) && r['accountStatus'] != 'Deactivated', destructive: true),
           ],
         ),
       ],
@@ -163,8 +225,10 @@ class AccountDistributionPage extends StatefulWidget {
 }
 
 class _AccountDistributionPageState extends State<AccountDistributionPage> {
-  bool get _canDonors => widget.auth.user!.can(['donors.manage']);
-  bool get _canRecipients => widget.auth.user!.can(['recipients.manage']);
+  // Account Distribution lists both kinds; issuing needs accounts:create.
+  bool get _canDonors => widget.auth.user!.hasModule('accounts');
+  bool get _canRecipients => widget.auth.user!.hasModule('accounts');
+  bool get _canIssue => widget.auth.user!.canDo('accounts', 'create');
 
   late final String _kind = switch (widget._kind) {
     'recipient' when _canRecipients => 'recipient',
@@ -242,7 +306,7 @@ class _AccountDistributionPageState extends State<AccountDistributionPage> {
                   TableCol('Child', (r) => Text('${mapOf(r['child'])['name'] ?? ''}'), sortKey: 'childName', text: (r) => '${mapOf(r['child'])['name'] ?? ''}'),
                   TableCol('Registered', (r) => Text(day(r['registrationDate'])), sortKey: 'registrationDate', text: (r) => day(r['registrationDate'])),
                 ],
-          rowActions: [RowAction('Issue account', Icons.key, _issue)],
+          rowActions: [RowAction('Issue account', Icons.key, _issue, visible: (_) => _canIssue)],
         ),
       ],
     );

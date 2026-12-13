@@ -37,6 +37,7 @@ class _StaffManagementPageState extends State<StaffManagementPage> {
   }
 
   bool _isSelf(RecordRow r) => '${r['_id']}' == widget.auth.user!.id;
+  bool _may(String action) => widget.auth.user!.canDo('users', action);
 
   Future<void> _setStatus(List<RecordRow> rows, String status) async {
     final targets = rows.where((r) => !_isSelf(r) && r['accountStatus'] != status).toList();
@@ -83,7 +84,7 @@ class _StaffManagementPageState extends State<StaffManagementPage> {
       title: 'Staff Management',
       subtitle: 'Staff and administrator accounts, their permissions and facility or outpost scopes.',
       actions: [
-        FilledButton.icon(
+        if (_may('create')) FilledButton.icon(
           onPressed: () async {
             if (await createStaffAccount(context, widget.auth)) await _q.load();
           },
@@ -106,10 +107,7 @@ class _StaffManagementPageState extends State<StaffManagementPage> {
             TableCol.field('Name', 'fullName', sortKey: 'fullName', flex: 2),
             TableCol.field('Username', 'username', sortKey: 'username'),
             TableCol.field('Role', 'role', sortKey: 'role'),
-            TableCol('Permissions', (r) {
-              final p = ((r['permissions'] as List?) ?? const []).map((e) => permissionLabels['$e'] ?? '$e').toList();
-              return Text(r['role'] == 'Staff' ? (p.isEmpty ? 'None' : p.join(', ')) : 'All (administrator)', maxLines: 2, overflow: TextOverflow.ellipsis);
-            }, flex: 3, text: (r) => ((r['permissions'] as List?) ?? const []).map((e) => permissionLabels['$e'] ?? '$e').join(', ')),
+            TableCol('Permissions', (r) => permissionCell(context, r), flex: 3, text: permissionColumnText),
             TableCol('Scope', (r) {
               final s = [...((r['facilities'] as List?) ?? const []), ...((r['outposts'] as List?) ?? const [])];
               return Text(s.isEmpty ? 'All' : s.join(', '), maxLines: 2, overflow: TextOverflow.ellipsis);
@@ -120,12 +118,15 @@ class _StaffManagementPageState extends State<StaffManagementPage> {
           rowActions: [
             RowAction('Edit', Icons.edit_outlined, (r) async {
               if (await editStaffAccount(context, widget.auth, r)) await _q.load();
-            }, visible: (r) => canManageAccount(widget.auth.user!, r)),
-            RowAction('Reset password', Icons.lock_reset, _reset, visible: (r) => !_isSelf(r)),
+            }, visible: (r) => _may('edit') && canManageAccount(widget.auth.user!, r)),
+            RowAction('Edit permissions', Icons.admin_panel_settings_outlined, (r) async {
+              if (await editAccountPermissions(context, widget.auth, r)) await _q.load();
+            }, visible: (r) => canEditPermissions(widget.auth.user!, r)),
+            RowAction('Reset password', Icons.lock_reset, _reset, visible: (r) => _may('manage') && !_isSelf(r)),
             RowAction('Activate', Icons.check_circle_outline, (r) => _setStatus([r], 'Active').then((_) => _q.load()),
-                visible: (r) => !_isSelf(r) && r['accountStatus'] == 'Deactivated'),
+                visible: (r) => _may('manage') && !_isSelf(r) && r['accountStatus'] == 'Deactivated'),
             RowAction('Deactivate', Icons.block, (r) => _setStatus([r], 'Deactivated').then((_) => _q.load()),
-                visible: (r) => !_isSelf(r) && r['accountStatus'] != 'Deactivated', destructive: true),
+                visible: (r) => _may('manage') && !_isSelf(r) && r['accountStatus'] != 'Deactivated', destructive: true),
           ],
           bulkActions: [
             BulkAction('Activate', Icons.check_circle_outline, (rows) => _setStatus(rows, 'Active')),

@@ -1,6 +1,7 @@
 const { Notification, User } = require('../models');
 const ApiError = require('../utils/ApiError');
 const { paginate } = require('../utils/query');
+const { holderFilter } = require('../utils/permissions');
 const realtime = require('./realtime');
 const push = require('./pushService');
 const email = require('./emailService');
@@ -73,12 +74,12 @@ async function notifyMany(userIds, { type, title, body = '', link = null, dedupe
   return { created: inserted.length };
 }
 
-/** Users holding any of the permissions (and all admins), for staff alerts. */
+/**
+ * Active Staff and Admin accounts holding any of the permissions (new grants or
+ * legacy names), plus every SuperAdmin, for staff alerts.
+ */
 async function staffWith(...permissions) {
-  const users = await User.find({
-    accountStatus: 'Active',
-    $or: [{ role: 'Staff', permissions: { $in: permissions } }, { role: { $in: ['Admin', 'SuperAdmin'] } }],
-  }).select('_id');
+  const users = await User.find({ accountStatus: 'Active', ...holderFilter(...permissions) }).select('_id');
   return users.map((u) => u._id);
 }
 

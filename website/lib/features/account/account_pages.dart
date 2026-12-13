@@ -648,7 +648,7 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
                   const SizedBox(height: 16),
                   FieldList([
                     ('Role', statusLabel(u.role)),
-                    if (u.isStaff) ('Permissions', u.permissions.map((p) => permissionLabels[p] ?? p).join(', ')),
+                    if (u.isStaffAccount) ('Permissions', u.role == 'SuperAdmin' ? 'Full System Access' : grantSummary(u.permissions)),
                     if (u.facilities.isNotEmpty) ('Facilities', u.facilities.join(', ')),
                     if (u.outposts.isNotEmpty) ('Outposts', u.outposts.join(', ')),
                   ]),

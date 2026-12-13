@@ -472,7 +472,7 @@ class _FridgeTableState extends State<FridgeTable> {
     ascending: true,
   )..load();
 
-  bool get _admin => widget.auth.user!.isAdmin;
+  bool get _admin => widget.auth.user!.canDo('storage', 'edit');
 
   @override
   void dispose() {
@@ -544,7 +544,7 @@ class _FridgeTableState extends State<FridgeTable> {
   @override
   Widget build(BuildContext context) {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      if (_admin)
+      if (widget.auth.user!.canDo('storage', 'create'))
         Align(
           alignment: Alignment.centerRight,
           child: FilledButton.icon(onPressed: () => _edit(), icon: const Icon(Icons.add), label: const Text('Create fridge')),

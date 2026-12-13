@@ -12,6 +12,18 @@ const {
   audiencesFor, visibleFilter, registrationError, manageFilter, audienceError, canCreateTaxonomy,
   taxonomyKey, statusAction, sameSet, isStaffAccount,
 } = require('../utils/contentRules');
+const { hasPermission } = require('../utils/permissions');
+
+/** Status change -> the content action it needs. */
+const STATUS_ACTIONS = { published: 'publish', unpublished: 'unpublish', archived: 'archive', restored: 'restore' };
+
+/** Throws unless the user may move content from one status to another. */
+function assertStatusAllowed(user, from, to) {
+  const change = statusAction(from, to);
+  if (change && !hasPermission(user, `content:${STATUS_ACTIONS[change]}`)) {
+    throw ApiError.forbidden(`You do not have permission to ${STATUS_ACTIONS[change]} content`);
+  }
+}
 
 // ---------- reader audience ----------
 
@@ -268,6 +280,7 @@ async function create(req, type, input) {
   else doc.createdBy = req.user._id;
   doc.updatedBy = req.user._id;
   const item = new Model(doc);
+  assertStatusAllowed(req.user, 'Draft', item.status);
   stampStatus(item, req.user, 'Draft');
   await item.save();
   const name = entity.toLowerCase();
@@ -294,6 +307,12 @@ async function update(req, type, id, input) {
     const err = audienceError(req.user, input.targetAudience);
     if (err) throw ApiError.forbidden(err);
   }
+  // Field edits need content:edit; a status change needs its own action
+  // (publish, unpublish, archive, restore). Checked before anything is saved.
+  if (Object.keys(input).some((k) => k !== 'status') && !hasPermission(req.user, 'content:edit')) {
+    throw ApiError.forbidden('You do not have permission to edit content');
+  }
+  if (input.status !== undefined) assertStatusAllowed(req.user, before.status, input.status);
   await normalizeTaxonomy(input, item);
   Object.assign(item, input);
 

@@ -268,7 +268,7 @@ async function updateRecipient(req, id, changes) {
   const r = await getRecipient(id);
   if (r.archivedAt) throw ApiError.conflict('Archived recipients cannot be edited');
   const isSelf = req.user.recipient && String(req.user.recipient) === String(r._id);
-  if (!isSelf && !hasPermission(req.user, 'recipients.manage')) throw ApiError.forbidden();
+  if (!isSelf && !hasPermission(req.user, 'recipients:edit')) throw ApiError.forbidden();
   for (const key of ['contactNumber', 'email', 'street', 'barangay', 'city', 'province']) {
     if (changes[key] !== undefined) r.guardian[key] = changes[key];
   }

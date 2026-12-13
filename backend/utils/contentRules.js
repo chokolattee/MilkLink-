@@ -1,4 +1,5 @@
 // Pure content rules (no DB imports) so they can be unit-tested.
+const { hasPermission } = require('./permissions');
 
 const CONTENT_AUDIENCES = ['Public', 'All', 'Donor', 'Recipient', 'Staff', 'Admin'];
 const ADMIN_ROLES = ['Admin', 'SuperAdmin'];
@@ -48,11 +49,13 @@ function visibleFilter(type, user, now = new Date(), groups = audiencesFor(user)
   return { status: 'Published', $and: and };
 }
 
-/** True when the user may use the content management screens and API. */
+/**
+ * True when the user may open the content management screens and API
+ * (Content Management module with view). SuperAdmin always may; Admin and
+ * Staff need the assigned permission. Each operation checks its own action.
+ */
 function canManage(user) {
-  if (!user) return false;
-  if (isAdminRole(user)) return true;
-  return user.role === 'Staff' && (user.permissions || []).includes(MANAGE_PERMISSION);
+  return hasPermission(user, 'content:view');
 }
 
 /**
@@ -70,9 +73,14 @@ function audienceError(user, audience) {
   return null;
 }
 
-/** Only admins add categories; any content manager can add tags. */
+/**
+ * Categories: admin accounts with content:create. Tags: content:create or
+ * content:edit (tags are added while writing or editing an item).
+ */
 function canCreateTaxonomy(user, kind) {
-  return kind === 'category' ? isAdminRole(user) : canManage(user);
+  return kind === 'category'
+    ? isAdminRole(user) && hasPermission(user, 'content:create')
+    : hasPermission(user, 'content:create', 'content:edit');
 }
 
 /** Lower-case, single-spaced key used to compare tag and category names. */

@@ -97,7 +97,7 @@ class _RecipientRecordMobileState extends State<RecipientRecordMobile> {
 
   @override
   Widget build(BuildContext context) {
-    final canManage = widget.auth.user!.can(['recipients.manage']);
+    final canManage = widget.auth.user!.canDo('recipients', 'edit');
     return MobileAsync<(Map<String, dynamic>, List<Map<String, dynamic>>)>(
       load: () async {
         final r = await Future.wait([

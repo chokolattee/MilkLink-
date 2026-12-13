@@ -8,9 +8,20 @@ const v = require('../validators/applicationValidators');
 
 const id = validate(v.idParam, 'params');
 
-function build(kind, { staffPerms, fileFields, extra }) {
+/**
+ * Review decisions need their own action: Approved needs "approve", Rejected
+ * needs "reject", any other status (UnderReview, ForCorrection) needs "review".
+ * Runs after body validation so the status is known.
+ */
+const decisionAction = (module) => (req, res, next) => {
+  const status = req.valid && req.valid.body && req.valid.body.status;
+  const action = status === 'Approved' ? 'approve' : status === 'Rejected' ? 'reject' : 'review';
+  return requirePermission(`${module}:${action}`)(req, res, next);
+};
+
+function build(kind, { module, fileFields, extra }) {
   const router = express.Router();
-  const staff = [authenticate(), requirePermission(...staffPerms)];
+  const staff = [authenticate(), requirePermission(`${module}:view`)];
 
   // Public: applicants have no account yet.
   router.post('/', publicSubmissionLimiter, handleUpload(upload.fields(fileFields)), c.submit(kind));
@@ -23,23 +34,24 @@ function build(kind, { staffPerms, fileFields, extra }) {
   router.get('/:id/pdf', id, optionalAuth, c.pdf(kind));
   router.post('/:id/pdf/retry', publicSubmissionLimiter, id, optionalAuth, c.retryPdf(kind));
 
-  router.patch('/:id/review', id, ...staff, validate(v.review), c.review(kind));
+  router.patch('/:id/review', id, ...staff, validate(v.review), decisionAction(module), c.review(kind));
   if (extra) extra(router);
   return router;
 }
 
 const donorApplications = build('donor', {
-  staffPerms: ['donors.manage'],
+  module: 'donor-applications',
   fileFields: [
     { name: 'signature', maxCount: 1 },
     { name: 'labDocuments', maxCount: 5 },
   ],
+  // Screening results: application reviewers, or laboratory staff who record donation screening.
   extra: (router) =>
-    router.post('/:id/screening', id, authenticate(), requirePermission('donors.manage', 'laboratory.manage'), validate(v.screeningResult), c.addScreening),
+    router.post('/:id/screening', id, authenticate(), requirePermission('donor-applications:review', 'donations:review'), validate(v.screeningResult), c.addScreening),
 });
 
 const recipientApplications = build('recipient', {
-  staffPerms: ['recipients.manage'],
+  module: 'recipient-applications',
   fileFields: [
     { name: 'signature', maxCount: 1 },
     { name: 'prescription', maxCount: 3 },

@@ -12,6 +12,8 @@ const audit = require('./auditService');
 const notifications = require('./notificationService');
 const fileService = require('./fileService');
 const { applyEmailConsent, sessionUser, syncProfileAccountStatus } = require('./authService');
+const perms = require('../utils/permissions');
+const { permissions: catalog } = require('../config/contracts');
 
 const usernameTaken = async (username) => Boolean(await User.exists({ username }));
 const tempExpiry = () => new Date(Date.now() + env.tempPasswordTtlHours * 60 * 60 * 1000);
@@ -187,12 +189,55 @@ function assertCanManage(actor, target) {
   if (target.role === 'Admin' && actor.role !== 'SuperAdmin') throw ApiError.forbidden('Only a SuperAdmin can manage Admin accounts');
 }
 
+/**
+ * Checks and cleans a permission set for a Staff or Admin account.
+ * - Only Staff and Admin accounts hold permissions (SuperAdmin has full access; Users none).
+ * - Staff never receive admin-only modules (User Management, System Settings).
+ * - An Admin assigning permissions may only grant what they hold themselves,
+ *   so nobody can hand out more access than they have.
+ * - Actions without their module are dropped: they would never work.
+ * Returns the cleaned list in catalogue order.
+ */
+function checkedGrants(actor, targetRole, requested) {
+  if (!perms.SCOPED_ROLES.includes(targetRole)) throw ApiError.badRequest('Only Staff and Admin accounts have permissions');
+  const grants = perms.effectiveGrants(requested);
+  if (targetRole === 'Staff') {
+    const adminOnly = grants.filter((g) => perms.ADMIN_ONLY_MODULES.includes(g.split(':')[0]));
+    if (adminOnly.length) {
+      throw ApiError.badRequest('Staff accounts cannot be given User Management or System Settings', [
+        { field: 'permissions', message: `Remove: ${adminOnly.join(', ')}` },
+      ]);
+    }
+  }
+  if (!perms.isSuperAdmin(actor)) {
+    const beyond = grants.filter((g) => !perms.holds(actor, g));
+    if (beyond.length) {
+      throw new ApiError(403, 'FORBIDDEN', 'You can only grant permissions you hold yourself', [
+        { field: 'permissions', message: `Not yours to grant: ${beyond.join(', ')}` },
+      ]);
+    }
+  }
+  return grants;
+}
+
+const changedGrants = (before, after) => ({
+  added: after.filter((g) => !before.includes(g)),
+  removed: before.filter((g) => !after.includes(g)),
+});
+
 async function createStaffUser(req, input) {
   const actor = req.user;
   if (input.role === 'Admin' && actor.role !== 'SuperAdmin') throw ApiError.forbidden('Only a SuperAdmin can create Admin accounts');
   const nameParts = input.fullName.trim().split(/\s+/);
   const username = input.username || (await generateUniqueUsername(nameParts[0], nameParts[nameParts.length - 1], usernameTaken));
   if (await usernameTaken(username)) throw ApiError.conflict('Username is already taken');
+
+  // New Staff and Admin accounts get only what is assigned here; assigning needs users:assign.
+  const requested = input.permissions || [];
+  if (requested.length && !perms.hasPermission(actor, 'users:assign')) {
+    throw ApiError.forbidden('You do not have permission to assign permissions');
+  }
+  const permissions = checkedGrants(actor, input.role, requested);
 
   const temporaryPassword = generateTempPassword();
   const user = await User.create({
@@ -202,7 +247,8 @@ async function createStaffUser(req, input) {
     email: input.email || null,
     contactNumber: input.contactNumber,
     role: input.role,
-    permissions: input.role === 'Staff' ? input.permissions : [],
+    permissions,
+    permissionsVersion: perms.PERMISSIONS_VERSION,
     facilities: input.facilities,
     outposts: input.outposts,
     mustChangePassword: true,
@@ -238,6 +284,11 @@ async function getUser(id) {
 async function updateUser(req, id, changes) {
   const target = await getUser(id);
   assertCanManage(req.user, target);
+  // Convert an unmigrated account in place so the edit starts from its real access.
+  if (perms.SCOPED_ROLES.includes(target.role)) {
+    target.permissions = perms.grantList(target);
+    target.permissionsVersion = perms.PERMISSIONS_VERSION;
+  }
   const before = { role: target.role, permissions: [...target.permissions] };
 
   if (changes.role && changes.role !== target.role) {
@@ -252,8 +303,13 @@ async function updateUser(req, id, changes) {
     if (changes[key] !== undefined) target[key] = changes[key];
   }
   if (changes.email !== undefined) target.email = changes.email || null;
-  if (changes.permissions !== undefined) target.permissions = target.role === 'Staff' ? changes.permissions : [];
-  if (target.role !== 'Staff') target.permissions = [];
+  if (changes.permissions !== undefined) {
+    if (!perms.hasPermission(req.user, 'users:assign')) throw ApiError.forbidden('You do not have permission to assign permissions');
+    target.permissions = checkedGrants(req.user, target.role, changes.permissions);
+  } else if (target.role === 'Staff') {
+    // Demoted to Staff: admin-only modules cannot stay.
+    target.permissions = perms.effectiveGrants(target.permissions).filter((g) => !perms.ADMIN_ONLY_MODULES.includes(g.split(':')[0]));
+  }
 
   const roleChanged = before.role !== target.role;
   await target.save();
@@ -271,6 +327,119 @@ async function updateUser(req, id, changes) {
     details: { before, after: { role: target.role, permissions: target.permissions } },
   });
   return target;
+}
+
+/**
+ * Edit Permissions: replaces a Staff or Admin account's module access and
+ * actions. Same hierarchy as other account edits (never self, Admin accounts
+ * only by a SuperAdmin, SuperAdmin never). The audit entry records who
+ * changed it, the account, the previous and new sets and (via the log) when.
+ */
+async function setPermissions(req, id, requested) {
+  const target = await getUser(id);
+  assertCanManage(req.user, target);
+  const before = perms.SCOPED_ROLES.includes(target.role) ? perms.grantList(target) : [];
+  const after = checkedGrants(req.user, target.role, requested);
+  target.permissions = after;
+  target.permissionsVersion = perms.PERMISSIONS_VERSION;
+  await target.save();
+  await audit.log({
+    req,
+    action: 'user.permissions_changed',
+    entityType: 'User',
+    entityId: target._id,
+    details: {
+      account: { username: target.username, role: target.role },
+      changedBy: { id: req.user._id, username: req.user.username, role: req.user.role },
+      before,
+      after,
+      ...changedGrants(before, after),
+    },
+  });
+  return target;
+}
+
+/** The permission catalogue for the editor, plus what this actor may grant. */
+function permissionCatalog(actor) {
+  return {
+    sections: catalog.sections,
+    adminOnlyModules: perms.ADMIN_ONLY_MODULES,
+    lockedModules: perms.LOCKED_MODULES,
+    assignable: perms.ALL_GRANTS.filter((g) => perms.holds(actor, g)),
+  };
+}
+
+// ---------- Report Access Management (SuperAdmin only; routes enforce the role) ----------
+
+const reportRules = require('../utils/reportRules');
+
+/** One Staff or Admin account as the Report Access Management table shows it. */
+function reportAccessRow(u) {
+  return {
+    _id: u._id,
+    fullName: u.fullName,
+    username: u.username,
+    role: u.role,
+    accountStatus: u.accountStatus,
+    // false: no assignment yet; reports still follow module permissions.
+    assigned: reportRules.hasAssignedAccess(u),
+    reports: reportRules.assignedReportKeys(u),
+    actions: reportRules.reportActionsOf(u),
+    hasReportsModule: perms.holds(u, 'reports'),
+    updatedAt: u.reportAccess?.updatedAt || null,
+  };
+}
+
+async function reportAccessList(query, pagination) {
+  const filter = { role: { $in: perms.SCOPED_ROLES } };
+  if (query.role && perms.SCOPED_ROLES.includes(query.role)) filter.role = query.role;
+  const rx = searchRegex(query.q);
+  if (rx) filter.$or = [{ fullName: rx }, { username: rx }];
+  const sort = sortFrom(query.sort, { fullName: 'fullName', username: 'username', role: 'role' }, { fullName: 1 });
+  const page = await paginate(User, filter, pagination, { sort });
+  return { ...page, items: page.items.map(reportAccessRow) };
+}
+
+function reportAccessCatalog() {
+  return {
+    categories: reportRules.REPORT_CATEGORIES.map((c) => ({
+      key: c.key,
+      title: c.title,
+      reports: c.reports.map((k) => ({ key: k, title: reportRules.REPORTS.find((r) => r.key === k).title })),
+    })),
+    actions: reportRules.REPORT_ACTIONS,
+  };
+}
+
+/**
+ * Replaces a Staff or Admin account's report assignment. SuperAdmin only,
+ * never its own account (SuperAdmin accounts are not assignable). Audited
+ * with the previous and new reports and actions.
+ */
+async function setReportAccess(req, id, { reports, actions }) {
+  const target = await getUser(id);
+  if (!perms.SCOPED_ROLES.includes(target.role)) throw ApiError.badRequest('Report access applies to Staff and Admin accounts only');
+  if (String(target._id) === String(req.user._id)) throw ApiError.forbidden('You cannot change your own report access');
+  const before = { reports: reportRules.assignedReportKeys(target), actions: reportRules.reportActionsOf(target) };
+  const keys = new Set(reportRules.REPORTS.map((r) => r.key));
+  const nextReports = [...new Set(reports)].filter((k) => keys.has(k));
+  const nextActions = reportRules.REPORT_ACTION_KEYS.filter((a) => actions.includes(a));
+  target.reportAccess = { reports: nextReports, actions: nextActions, updatedAt: new Date(), updatedBy: req.user._id };
+  await target.save();
+  const after = { reports: nextReports, actions: nextActions };
+  await audit.log({
+    req,
+    action: 'user.report_access_changed',
+    entityType: 'User',
+    entityId: target._id,
+    details: {
+      account: { username: target.username, role: target.role },
+      changedBy: { id: req.user._id, username: req.user.username, role: req.user.role },
+      before,
+      after,
+    },
+  });
+  return reportAccessRow(target);
 }
 
 async function setUserStatus(req, id, status) {
@@ -377,6 +546,11 @@ module.exports = {
   listUsers,
   getUser,
   updateUser,
+  setPermissions,
+  permissionCatalog,
+  reportAccessList,
+  reportAccessCatalog,
+  setReportAccess,
   setUserStatus,
   resetPassword,
   issueProfileAccount,

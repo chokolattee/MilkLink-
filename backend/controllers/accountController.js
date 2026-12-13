@@ -30,6 +30,22 @@ module.exports = {
   async updateUser(req, res) {
     ok(res, await accountService.updateUser(req, req.params.id, req.valid.body));
   },
+  async setPermissions(req, res) {
+    ok(res, await accountService.setPermissions(req, req.params.id, req.valid.body.permissions));
+  },
+  async permissionCatalog(req, res) {
+    ok(res, accountService.permissionCatalog(req.user));
+  },
+  async reportAccessList(req, res) {
+    const { items, meta } = await accountService.reportAccessList(req.valid.query, parsePagination(req.valid.query));
+    ok(res, items, meta);
+  },
+  async reportAccessCatalog(req, res) {
+    ok(res, accountService.reportAccessCatalog());
+  },
+  async setReportAccess(req, res) {
+    ok(res, await accountService.setReportAccess(req, req.params.id, req.valid.body));
+  },
   async setStatus(req, res) {
     ok(res, await accountService.setUserStatus(req, req.params.id, req.valid.body.status));
   },

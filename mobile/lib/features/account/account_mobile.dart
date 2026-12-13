@@ -6,6 +6,7 @@ import '../../components/cards.dart';
 import '../../components/mobile_dialogs.dart';
 import '../../components/mobile_records.dart';
 import '../../components/record_list.dart';
+import '../content/content_reader_mobile.dart' show openContentDetail;
 import '../staff/recipient_records.dart' show WebsiteNote;
 import 'edit_profile_mobile.dart';
 
@@ -209,54 +210,9 @@ class _NewsMobileState extends State<NewsMobile> {
     WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
   }
 
-  Future<void> _toggleRegistration(Map<String, dynamic> e) async {
-    final registered = e['registered'] == true;
-    await runAction(
-      context,
-      () => widget.auth.api.post('/content/events/${e['_id']}/${registered ? 'unregister' : 'register'}'),
-      registered ? 'Registration cancelled.' : 'You are registered.',
-      reload: _q.refresh,
-    );
-  }
-
-  void _open(Map<String, dynamic> item) {
-    final type = _type;
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (ctx) => DraggableScrollableSheet(
-        expand: false,
-        initialChildSize: 0.8,
-        maxChildSize: 0.95,
-        builder: (_, controller) => ListView(controller: controller, padding: const EdgeInsets.fromLTRB(MilkLinkSpacing.md, 0, MilkLinkSpacing.md, MilkLinkSpacing.lg), children: [
-          ContentCover(coverUrl(item), height: 200),
-          const SizedBox(height: 12),
-          Text('${item['title']}', style: Theme.of(ctx).textTheme.titleLarge),
-          const SizedBox(height: 4),
-          if (type == 'events') ...[
-            Text(eventWhen(item), style: const TextStyle(fontWeight: FontWeight.w600)),
-            Text(eventCapacity(item)),
-            if (item['registrationDeadline'] != null) Text('Register by ${day(item['registrationDeadline'])}'),
-          ] else
-            Text(day(item['publicationDate'] ?? item['createdAt']), style: Theme.of(ctx).textTheme.bodySmall),
-          const SizedBox(height: 12),
-          SelectableText('${item['content'] ?? item['description'] ?? ''}'),
-          if (type == 'events') ...[
-            const SizedBox(height: 16),
-            FilledButton(
-              style: wideButton,
-              onPressed: () {
-                Navigator.pop(ctx);
-                _toggleRegistration(item);
-              },
-              child: Text(item['registered'] == true ? 'Cancel registration' : 'Register'),
-            ),
-          ],
-        ]),
-      ),
-    );
-  }
+  /// Full-screen page over this list; the selected type and list stay as they were.
+  /// (Event registration on that page is for donors and recipients, not staff accounts.)
+  void _open(Map<String, dynamic> item) => openContentDetail(context, _type, item['_id'], onReturn: _q.refresh);
 
   @override
   Widget build(BuildContext context) {
@@ -382,7 +338,7 @@ class _AccountMobileState extends State<AccountMobile> {
             child: FactList([
               ('Role', u.role),
               ('Status', statusLabel(u.accountStatus)),
-              if (u.isStaff) ('Permissions', u.permissions.map((p) => permissionLabels[p] ?? p).join(', ')),
+              if (u.isStaffAccount) ('Permissions', u.role == 'SuperAdmin' ? 'Full System Access' : grantSummary(u.permissions)),
               if (u.facilities.isNotEmpty) ('Facilities', u.facilities.join(', ')),
               if (u.outposts.isNotEmpty) ('Outposts', u.outposts.join(', ')),
             ]),

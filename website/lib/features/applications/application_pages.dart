@@ -136,7 +136,7 @@ class _ApplicationWorkspaceState extends State<ApplicationWorkspace> {
   bool get _donor => widget.kind == 'donor';
   String get _base => '/${widget.kind}-applications/${widget.id}';
   AppUser get _user => widget.auth.user!;
-  bool get _canReview => !widget.owner && _user.can([_donor ? 'donors.manage' : 'recipients.manage']);
+  bool get _canReview => !widget.owner && _user.canDo(_donor ? 'donor-applications' : 'recipient-applications', 'review');
   bool get _canScreen => !widget.owner && _donor && _user.can(['donors.manage', 'laboratory.manage']);
 
   Future<void> _run(Future<void> Function() action, Future<void> Function() reload, String success) async {

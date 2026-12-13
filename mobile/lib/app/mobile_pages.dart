@@ -86,6 +86,8 @@ final PlatformPages mobilePages = {
   Modules.notifications.path: (_, auth, __) => NotificationsMobile(auth: auth),
   Modules.sync.path: (_, auth, __) => SyncMobile(auth: auth),
   Modules.news.path: (_, auth, __) => NewsMobile(auth: auth),
+  // Full-screen announcement, article or event, pushed over its list.
+  '${Modules.news.path}/:type/:id': (_, auth, p) => ContentDetailMobile(auth: auth, type: p['type']!, id: p['id']!),
   // Donor and recipient readers: one screen per content type.
   Modules.announcements.path: (_, auth, p) => ContentListMobile(auth: auth, type: 'announcements', openId: p['id']),
   Modules.articles.path: (_, auth, p) => ContentListMobile(auth: auth, type: 'articles', openId: p['id']),

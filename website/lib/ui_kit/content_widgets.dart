@@ -160,59 +160,6 @@ class ContentGallery extends StatelessWidget {
   }
 }
 
-/// Shows a content item in full ("View details").
-Future<void> showContentDialog(BuildContext context, String type, Map<String, dynamic> item,
-    {List<Widget> actions = const [], bool showAudience = false}) {
-  final body = '${item['content'] ?? item['description'] ?? ''}';
-  final summary = '${item['summary'] ?? ''}'.trim();
-  final author = item['author'] is Map ? '${(item['author'] as Map)['fullName'] ?? ''}' : '';
-  final audience = ((item['targetAudience'] as List?) ?? const []).join(', ');
-  return showDialog(
-    context: context,
-    builder: (ctx) => AlertDialog(
-      title: Text('${item['title']}'),
-      content: SizedBox(
-        width: 720,
-        child: SingleChildScrollView(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-            ContentCover(coverUrl(item), height: 260),
-            const SizedBox(height: 10),
-            ContentTaxonomyChips(item),
-            const SizedBox(height: 8),
-            if (type == 'events') ...[
-              Text(eventWhen(item), style: const TextStyle(fontWeight: FontWeight.w600)),
-              Text(eventCapacity(item)),
-              if (item['registrationDeadline'] != null) Text('Register by ${formatDate(parseDate(item['registrationDeadline']))}'),
-            ] else
-              Text(
-                [
-                  if (item['publicationDate'] != null || item['createdAt'] != null) 'Published ${formatDate(parseDate(item['publicationDate'] ?? item['createdAt']))}',
-                  if (author.isNotEmpty) 'by $author',
-                ].join(' '),
-                style: const TextStyle(fontSize: 12),
-              ),
-            if (showAudience && audience.isNotEmpty) Text('Audience: $audience', style: const TextStyle(fontSize: 12)),
-            if (showAudience && item['status'] != null) ...[const SizedBox(height: 4), StatusBadge('${item['status']}')],
-            const SizedBox(height: 12),
-            if (summary.isNotEmpty) ...[
-              Text(summary, style: const TextStyle(fontStyle: FontStyle.italic)),
-              const SizedBox(height: 12),
-            ],
-            SelectableText(body, style: const TextStyle(height: 1.5)),
-            if (contentImages(item).isNotEmpty) ...[
-              const SizedBox(height: 16),
-              const Text('Gallery', style: TextStyle(fontWeight: FontWeight.w600)),
-              const SizedBox(height: 8),
-              ContentGallery(item),
-            ],
-          ]),
-        ),
-      ),
-      actions: [...actions, TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close'))],
-    ),
-  );
-}
-
 /// A reader card: cover, category and tags, title, date and description, and View Details.
 class ContentCard extends StatelessWidget {
   const ContentCard({super.key, required this.type, required this.item, required this.onOpen, this.footer, this.onCategory, this.onTag});
@@ -297,13 +244,18 @@ class ContentEditorResult {
 /// Editor for all three content types. Loads categories and tags from
 /// `/content/admin/taxonomy`; new tags are created there before being selected.
 class ContentEditorDialog extends StatefulWidget {
-  const ContentEditorDialog({super.key, required this.type, required this.api, this.initial, this.isAdmin = false});
+  const ContentEditorDialog({super.key, required this.type, required this.api, this.initial, this.isAdmin = false, this.may});
   final String type;
   final ApiClient api;
   final Map<String, dynamic>? initial;
 
   /// Admins may target the Admin audience and add categories.
   final bool isAdmin;
+
+  /// Whether the signed-in account holds a Content Management action
+  /// (create, edit, publish, unpublish, archive, restore). Null allows all.
+  /// Only the save buttons the account may use are shown; the API checks again.
+  final bool Function(String action)? may;
 
   @override
   State<ContentEditorDialog> createState() => _ContentEditorDialogState();
@@ -344,6 +296,21 @@ class _ContentEditorDialogState extends State<ContentEditorDialog> {
   bool get _event => widget.type == 'events';
   bool get _article => widget.type == 'articles';
   bool get _editing => widget.initial != null;
+
+  bool _may(String action) => widget.may?.call(action) ?? true;
+
+  /// Whether the account may save the item with status [to]: field edits
+  /// need edit (or create for a new item), and a status change needs the
+  /// matching action, the same rules the API applies.
+  bool _canSave(String to) {
+    if (!_may(_editing ? 'edit' : 'create')) return false;
+    if (to == _status) return true;
+    if (to == 'Published') return _may('publish');
+    if (to == 'Archived') return _may('archive');
+    if (_status == 'Archived') return _may('restore');
+    return _may('unpublish');
+  }
+
   String get _noun => contentTypes[widget.type]!.toLowerCase().replaceAll(RegExp(r's$'), '');
 
   static TimeOfDay? _parseTime(dynamic v) {
@@ -855,14 +822,22 @@ class _ContentEditorDialogState extends State<ContentEditorDialog> {
       ),
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-        if (_editing && _status != 'Archived')
+        if (_editing && _status != 'Archived' && _canSave('Archived'))
           TextButton.icon(onPressed: () => _submit('Archived'), icon: const Icon(Icons.archive_outlined), label: const Text('Archive')),
-        OutlinedButton(onPressed: () => _submit('Draft'), child: Text(published ? 'Unpublish to draft' : 'Save draft')),
-        FilledButton.icon(
-          onPressed: () => _submit('Published'),
-          icon: const Icon(Icons.publish),
-          label: Text(published ? 'Save changes' : 'Publish'),
-        ),
+        if (_canSave('Draft'))
+          OutlinedButton(
+            onPressed: () => _submit('Draft'),
+            child: Text(published ? 'Unpublish to draft' : (_status == 'Archived' ? 'Restore to draft' : 'Save draft')),
+          ),
+        if (_canSave('Published'))
+          FilledButton.icon(
+            onPressed: () => _submit('Published'),
+            icon: const Icon(Icons.publish),
+            label: Text(published ? 'Save changes' : 'Publish'),
+          ),
+        // An archived item edited without restore rights keeps its status.
+        if (_status == 'Archived' && !_canSave('Draft') && _canSave('Archived'))
+          FilledButton(onPressed: () => _submit('Archived'), child: const Text('Save changes')),
       ],
     );
   }

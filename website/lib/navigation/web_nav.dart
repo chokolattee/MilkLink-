@@ -16,33 +16,36 @@ List<NavGroup> webNav(AppUser user) {
     // information pages, then the profile record and account.
     case Portal.donor:
       groups = [
-        const NavGroup('Overview', [Modules.home]),
+        NavGroup('Overview', [Modules.home]),
         NavGroup('Donations', [Modules.mySchedule, Modules.donationHistory, Modules.myDonations]),
         NavGroup('Information', [Modules.events, Modules.myEvents, Modules.announcements, Modules.articles]),
         NavGroup('Profile', [Modules.myApplication, Modules.screening]),
-        const NavGroup('Account', [Modules.notifications, Modules.account]),
+        NavGroup('Account', [Modules.notifications, Modules.account]),
       ];
     case Portal.recipient:
       groups = [
-        const NavGroup('Overview', [Modules.home]),
+        NavGroup('Overview', [Modules.home]),
         NavGroup('Milk Requests', [Modules.requestMilk, Modules.myRequests, Modules.myRequestHistory]),
         NavGroup('Information', [Modules.events, Modules.myEvents, Modules.announcements, Modules.articles]),
         NavGroup('Profile', [Modules.myApplication, Modules.childInfo, Modules.assessment]),
-        const NavGroup('Account', [Modules.notifications, Modules.account]),
+        NavGroup('Account', [Modules.notifications, Modules.account]),
       ];
     case Portal.staff:
     case Portal.specializedStaff:
       groups = [
-        NavGroup('Overview', [Modules.home, Modules.reports]),
+        // Every module a Staff account can be assigned appears here once it is
+        // assigned (Content Management, Outposts and Audit Logs included).
+        NavGroup('Overview', [Modules.home, Modules.reports, Modules.auditLogs]),
         NavGroup('Recipients', [Modules.recipients, Modules.recipientApplications, Modules.accounts]),
         NavGroup('Donors', [Modules.donors, Modules.donorApplications]),
         NavGroup('Requests', [Modules.requests, Modules.requestHistory]),
         NavGroup('Collection', [Modules.schedules, Modules.donations]),
         NavGroup('Laboratory and Processing', [Modules.batches, Modules.laboratory, Modules.pasteurization]),
-        NavGroup('Storage', [Modules.storage]),
+        NavGroup('Storage', [Modules.storage, Modules.storageUnits]),
         NavGroup('Distribution', [Modules.dispensing]),
-        const NavGroup('Information', [Modules.news]),
-        const NavGroup('Account', [Modules.notifications, Modules.account]),
+        NavGroup('Facilities', [Modules.outposts]),
+        NavGroup('Information', [Modules.news, Modules.content]),
+        NavGroup('Account', [Modules.notifications, Modules.account]),
       ];
     // Admins see each feature once: Staff Management, Laboratory Records,
     // Pasteurization, Storage Facilities and News and Events are filtered or
@@ -58,7 +61,7 @@ List<NavGroup> webNav(AppUser user) {
         NavGroup('Distribution', [Modules.requests, Modules.dispensing, Modules.requestHistory]),
         NavGroup('Facilities', [Modules.outposts]),
         NavGroup('Content', [Modules.content]),
-        NavGroup('System', [Modules.siteSettings, Modules.notifications, Modules.account]),
+        NavGroup('System', [Modules.siteSettings, Modules.reportAccess, Modules.notifications, Modules.account]),
       ];
   }
   return [

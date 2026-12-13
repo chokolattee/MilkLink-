@@ -55,59 +55,208 @@ Future<bool> toggleEventRegistrationMobile(BuildContext context, ApiClient api, 
   }
 }
 
-/// Full item in a bottom sheet, with Register for events.
-Future<void> showContentSheet(BuildContext context, ApiClient api, String type, Map<String, dynamic> item, {Future<void> Function()? onChanged}) {
-  final events = type == 'events';
-  final block = events ? eventRegistrationBlock(item) : null;
-  final left = events ? eventSlotsLeft(item) : null;
-  final author = item['author'] is Map ? '${(item['author'] as Map)['fullName'] ?? ''}' : '';
-  return showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    showDragHandle: true,
-    builder: (ctx) => DraggableScrollableSheet(
-      expand: false,
-      initialChildSize: 0.85,
-      maxChildSize: 0.95,
-      builder: (_, controller) => ListView(controller: controller, padding: const EdgeInsets.fromLTRB(16, 0, 16, 32), children: [
-        ContentCover(coverUrl(item), height: 200),
-        const SizedBox(height: 12),
-        if (item['category'] != null) Text('${item['category']}'.toUpperCase(), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: MilkLinkColors.primary)),
-        Text('${item['title']}', style: Theme.of(ctx).textTheme.titleLarge),
-        const SizedBox(height: 6),
-        if (events) ...[
-          FactList([
-            ('When', eventWhen(item)),
-            ('Registration deadline', item['registrationDeadline'] == null ? null : when(item['registrationDeadline'])),
-            ('Slots', left == null ? eventCapacity(item) : '$left left · ${eventCapacity(item)}'),
-            ('Registration', item['registered'] == true ? 'You are registered' : (block ?? 'Open')),
-          ]),
-        ] else
-          Text(['Published ${day(item['publicationDate'] ?? item['createdAt'])}', if (author.isNotEmpty) 'by $author'].join(' '),
-              style: Theme.of(ctx).textTheme.bodySmall),
-        const SizedBox(height: 12),
-        if ('${item['summary'] ?? ''}'.isNotEmpty) ...[
-          Text('${item['summary']}', style: const TextStyle(fontStyle: FontStyle.italic)),
-          const SizedBox(height: 12),
-        ],
-        SelectableText('${item['content'] ?? item['description'] ?? ''}', style: const TextStyle(height: 1.5)),
-        if (events) ...[
-          const SizedBox(height: 20),
-          FilledButton(
-            style: wideButton,
-            onPressed: item['registered'] != true && block != null
-                ? null
-                : () async {
-                    Navigator.pop(ctx);
-                    final changed = await toggleEventRegistrationMobile(context, api, item);
-                    if (changed && onChanged != null) await onChanged();
-                  },
-            child: Text(item['registered'] == true ? 'Cancel registration' : (block ?? 'Register')),
+/// Opens an item's full-screen page over the current list (`/app/news/:type/:id`).
+/// Back returns to the list with its search and filters kept; [onReturn]
+/// then refreshes it (registration may have changed).
+Future<void> openContentDetail(BuildContext context, String type, dynamic id, {Future<void> Function()? onReturn}) async {
+  await milkLinkPush(context, contentDetailPath(type, id));
+  if (onReturn != null) await onReturn();
+}
+
+/// Full-screen announcement, article or event. Loads the item by id from the
+/// audience-filtered `/content` API, so links from notifications work too.
+/// Shows only the fields the record has; Register is for donors and recipients.
+class ContentDetailMobile extends StatelessWidget {
+  const ContentDetailMobile({super.key, required this.auth, required this.type, required this.id});
+  final AuthController auth;
+  final String type;
+  final String id;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!contentDetailTypes.contains(type)) {
+      return const Center(child: Padding(padding: EdgeInsets.all(24), child: Text('This page does not exist.')));
+    }
+    return MobileAsync<Map<String, dynamic>>(
+      load: () async => mapOf((await auth.api.get('/content/$type/$id')).data),
+      builder: (context, item, reload) {
+        final theme = Theme.of(context);
+        final events = type == 'events';
+        final cover = coverUrl(item);
+        final gallery = contentImages(item).map((i) => i.url).toList();
+        final all = <String>{if (cover != null) cover, ...gallery}.toList();
+        final block = events ? eventRegistrationBlock(item) : null;
+        final left = events ? eventSlotsLeft(item) : null;
+        final author = item['author'] is Map ? '${(item['author'] as Map)['fullName'] ?? ''}'.trim() : '';
+        final summary = '${item['summary'] ?? ''}'.trim();
+        final body = '${item['content'] ?? item['description'] ?? ''}'.trim();
+        final tags = contentTags(item);
+        final canRegister = events && !(auth.user?.isStaffAccount ?? true);
+        final width = MediaQuery.sizeOf(context).width;
+        // Two gallery columns on phones, three on tablets.
+        final columns = width >= 600 ? 3 : 2;
+
+        return [
+          if (cover != null)
+            AspectRatio(
+              aspectRatio: 16 / 9,
+              child: Material(
+                color: MilkLinkColors.paleBlue,
+                child: InkWell(
+                  onTap: () => openImageViewerMobile(context, all),
+                  child: Image.network(cover,
+                      fit: BoxFit.cover,
+                      semanticLabel: 'Featured image. Opens full size.',
+                      errorBuilder: (_, __, ___) => const Center(child: Icon(Icons.broken_image_outlined, color: MilkLinkColors.primary))),
+                ),
+              ),
+            ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              if ('${item['category'] ?? ''}'.isNotEmpty || tags.isNotEmpty)
+                Wrap(spacing: 6, runSpacing: 6, children: [
+                  if ('${item['category'] ?? ''}'.isNotEmpty)
+                    Chip(
+                      label: Text('${item['category']}'),
+                      visualDensity: VisualDensity.compact,
+                      labelStyle: const TextStyle(color: MilkLinkColors.primary, fontWeight: FontWeight.w600),
+                      backgroundColor: MilkLinkColors.paleBlue,
+                      side: BorderSide.none,
+                    ),
+                  for (final t in tags) Chip(label: Text('#$t'), visualDensity: VisualDensity.compact, side: BorderSide.none),
+                ]),
+              const SizedBox(height: 8),
+              SelectableText('${item['title'] ?? ''}',
+                  style: theme.textTheme.headlineSmall?.copyWith(color: MilkLinkColors.heading, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 6),
+              if (!events && (item['publicationDate'] ?? item['createdAt']) != null)
+                Text(['Published ${day(item['publicationDate'] ?? item['createdAt'])}', if (author.isNotEmpty) 'by $author'].join(' '),
+                    style: theme.textTheme.bodySmall),
+            ]),
           ),
-        ],
-      ]),
-    ),
-  );
+          if (events)
+            FactList([
+              ('Date', item['date'] == null ? null : day(item['date'])),
+              ('Time', eventTimes(item).isEmpty ? null : eventTimes(item)),
+              ('Venue', '${item['venue'] ?? ''}'.trim().isEmpty ? null : '${item['venue']}'),
+              ('Register by', item['registrationDeadline'] == null ? null : day(item['registrationDeadline'])),
+              ('Participants', left == null ? eventCapacity(item) : '$left left · ${eventCapacity(item)}'),
+              if (canRegister) ('Your registration', item['registered'] == true ? 'You are registered' : (block ?? 'Open')),
+            ]),
+          if (canRegister)
+            Inset(FilledButton(
+              style: wideButton,
+              onPressed: item['registered'] != true && block != null
+                  ? null
+                  : () async {
+                      if (await toggleEventRegistrationMobile(context, auth.api, item)) await reload();
+                    },
+              child: Text(item['registered'] == true ? 'Cancel registration' : (block ?? 'Register')),
+            )),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              if (summary.isNotEmpty) ...[
+                Text(summary, style: theme.textTheme.titleMedium?.copyWith(fontStyle: FontStyle.italic, fontWeight: FontWeight.w400)),
+                const SizedBox(height: 12),
+              ],
+              if (body.isNotEmpty) SelectableText(body, style: theme.textTheme.bodyLarge?.copyWith(height: 1.6)),
+            ]),
+          ),
+          if (gallery.isNotEmpty) ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 24, 16, 8),
+              child: Text('Gallery', style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: GridView.count(
+                crossAxisCount: columns,
+                mainAxisSpacing: 8,
+                crossAxisSpacing: 8,
+                childAspectRatio: 4 / 3,
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                children: [
+                  for (var i = 0; i < gallery.length; i++)
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: Material(
+                        color: MilkLinkColors.paleBlue,
+                        child: InkWell(
+                          onTap: () => openImageViewerMobile(context, all, index: all.indexOf(gallery[i])),
+                          child: Image.network(gallery[i],
+                              fit: BoxFit.cover,
+                              semanticLabel: 'Image ${i + 1}',
+                              errorBuilder: (_, __, ___) => const Center(child: Icon(Icons.broken_image_outlined))),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+          const SizedBox(height: 32),
+        ];
+      },
+    );
+  }
+}
+
+/// Full-screen image viewer: swipe between images, pinch to zoom.
+Future<void> openImageViewerMobile(BuildContext context, List<String> urls, {int index = 0}) {
+  if (urls.isEmpty) return Future.value();
+  return Navigator.of(context, rootNavigator: true).push(MaterialPageRoute<void>(
+    fullscreenDialog: true,
+    builder: (_) => _ImageViewerMobile(urls: urls, start: index < 0 ? 0 : index),
+  ));
+}
+
+class _ImageViewerMobile extends StatefulWidget {
+  const _ImageViewerMobile({required this.urls, required this.start});
+  final List<String> urls;
+  final int start;
+
+  @override
+  State<_ImageViewerMobile> createState() => _ImageViewerMobileState();
+}
+
+class _ImageViewerMobileState extends State<_ImageViewerMobile> {
+  late final PageController _page = PageController(initialPage: widget.start);
+  late int _i = widget.start;
+
+  @override
+  void dispose() {
+    _page.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: Colors.black,
+        foregroundColor: Colors.white,
+        title: Text(widget.urls.length > 1 ? '${_i + 1} / ${widget.urls.length}' : ''),
+      ),
+      body: PageView.builder(
+        controller: _page,
+        itemCount: widget.urls.length,
+        onPageChanged: (i) => setState(() => _i = i),
+        itemBuilder: (_, i) => InteractiveViewer(
+          maxScale: 4,
+          child: Center(
+            child: Image.network(widget.urls[i],
+                fit: BoxFit.contain,
+                semanticLabel: 'Image ${i + 1} of ${widget.urls.length}',
+                errorBuilder: (_, __, ___) => const Text('Image unavailable', style: TextStyle(color: Colors.white))),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// One content type as a touch list.
@@ -145,20 +294,14 @@ class _ContentListMobileState extends State<ContentListMobile> {
     super.dispose();
   }
 
-  Future<void> _openById(String id) async {
-    try {
-      final r = await widget.auth.api.get('/content/${widget.type}/$id');
-      if (mounted) await _open(mapOf(r.data));
-    } catch (_) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('That item is no longer available.')));
-    }
-  }
+  // Links from notifications (`?id=…`) open the item's page over the list.
+  Future<void> _openById(String id) => _open({'_id': id});
 
   Future<void> _open(Map<String, dynamic> item) async {
     _reads.markSeen(item['_id']).then((_) {
       if (mounted) setState(() {});
     });
-    await showContentSheet(context, widget.auth.api, widget.type, item, onChanged: _q.refresh);
+    await openContentDetail(context, widget.type, item['_id'], onReturn: _q.refresh);
   }
 
   @override
@@ -245,7 +388,7 @@ class MyEventsMobile extends StatelessWidget {
               status: isPast ? 'Past' : 'Registered',
               leading: ContentThumb(url: coverUrl(e), icon: Icons.event_outlined),
               lines: [(Icons.event, eventWhen(e)), (Icons.groups_outlined, eventCapacity(e))],
-              onTap: () => showContentSheet(context, auth.api, 'events', e, onChanged: reload),
+              onTap: () => openContentDetail(context, 'events', e['_id'], onReturn: reload),
             );
         return [
           FigureGrid(tiles: [

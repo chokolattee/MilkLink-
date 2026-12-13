@@ -48,7 +48,7 @@ class _AssistantLauncherState extends State<AssistantLauncher> {
   @override
   void didUpdateWidget(AssistantLauncher old) {
     super.didUpdateWidget(old);
-    if (old.info.location != widget.info.location) {
+    if (old.info.location != widget.info.location || old.info.user?.role != widget.info.user?.role) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _entry.markNeedsBuild();
       });
@@ -56,7 +56,7 @@ class _AssistantLauncherState extends State<AssistantLauncher> {
   }
 
   Widget _layer(BuildContext context) {
-    if (AssistantLauncher.hiddenOn(widget.info.location)) return const SizedBox.shrink();
+    if (!widget.info.assistantAllowed || AssistantLauncher.hiddenOn(widget.info.location)) return const SizedBox.shrink();
     final size = MediaQuery.sizeOf(context);
     if (size.width < 200 || size.height < 200) return const SizedBox.shrink();
     final phone = size.width < 600;

@@ -274,43 +274,74 @@ class MemberArtwork extends StatelessWidget {
   }
 }
 
-/// Site footer for member pages.
+/// Footer height: one value per layout, never dependent on page content.
+/// Phones stack the brand above the tagline, so they get a taller band.
+const double memberFooterHeight = 96;
+const double memberFooterHeightCompact = 136;
+
+/// Site footer for member pages. Always [memberFooterHeight] tall
+/// ([memberFooterHeightCompact] on phones); text that does not fit is
+/// shortened with an ellipsis instead of growing the band.
 class MemberFooter extends StatelessWidget {
   const MemberFooter({super.key});
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final compact = Breakpoints.ofContext(context) == WindowClass.compact;
+    final tagline = Text(
+      'Every drop gives a newborn a stronger start.',
+      maxLines: compact ? 2 : 1,
+      overflow: TextOverflow.ellipsis,
+      textAlign: compact ? TextAlign.center : TextAlign.end,
+      style: theme.textTheme.bodyMedium?.copyWith(color: Colors.white70),
+    );
+    final brand = Row(mainAxisSize: MainAxisSize.min, children: [
+      Container(
+        padding: const EdgeInsets.all(3),
+        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(MilkLinkRadii.sm)),
+        child: MilkLinkAssets.logo(height: 32),
+      ),
+      const SizedBox(width: 12),
+      Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+        Text('MilkLink', style: theme.textTheme.titleMedium?.copyWith(color: Colors.white, fontWeight: FontWeight.w700)),
+        Text('Pasig City Human Milk Bank', maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.bodySmall?.copyWith(color: Colors.white70)),
+      ]),
+    ]);
     return Container(
       width: double.infinity,
+      height: compact ? memberFooterHeightCompact : memberFooterHeight,
       color: MilkLinkColors.heading,
-      padding: EdgeInsets.symmetric(horizontal: memberGutter(context), vertical: MilkLinkSpacing.xl),
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: memberMaxWidth),
-          child: Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 24,
-            runSpacing: 16,
-            children: [
-              Row(mainAxisSize: MainAxisSize.min, children: [
-                Container(
-                  padding: const EdgeInsets.all(3),
-                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(MilkLinkRadii.sm)),
-                  child: MilkLinkAssets.logo(height: 32),
-                ),
-                const SizedBox(width: 12),
-                Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                  Text('MilkLink', style: theme.textTheme.titleMedium?.copyWith(color: Colors.white, fontWeight: FontWeight.w700)),
-                  Text('Pasig City Human Milk Bank', style: theme.textTheme.bodySmall?.copyWith(color: Colors.white70)),
-                ]),
-              ]),
-              Text('Every drop gives a newborn a stronger start.', style: theme.textTheme.bodyMedium?.copyWith(color: Colors.white70)),
-            ],
-          ),
-        ),
+      padding: EdgeInsets.symmetric(horizontal: memberGutter(context)),
+      alignment: Alignment.center,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: memberMaxWidth),
+        child: compact
+            ? Column(mainAxisAlignment: MainAxisAlignment.center, children: [brand, const SizedBox(height: 12), tagline])
+            : Row(children: [brand, const SizedBox(width: 24), Expanded(child: tagline)]),
       ),
     );
+  }
+}
+
+/// Scrolling layout for every member page: content, then [MemberFooter].
+/// Short pages fill the viewport (min-height 100vh) and push the footer to
+/// the bottom; long pages scroll and the footer follows the content. The
+/// footer is part of the scroll, never fixed over content.
+class MemberScrollPage extends StatelessWidget {
+  const MemberScrollPage({super.key, required this.children});
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomScrollView(slivers: [
+      SliverList(delegate: SliverChildListDelegate(children)),
+      // Takes the rest of the viewport when content is short (no blank band
+      // under the footer), and only the footer's height when content is long.
+      const SliverFillRemaining(
+        hasScrollBody: false,
+        child: Column(mainAxisAlignment: MainAxisAlignment.end, children: [MemberFooter()]),
+      ),
+    ]);
   }
 }

@@ -4,6 +4,7 @@ library;
 export 'content_widgets.dart';
 export 'member_notifications.dart';
 export 'member_site.dart';
+export 'permission_editor.dart';
 export 'pickers.dart';
 export 'signature_pad.dart';
 export 'status_indicators.dart';

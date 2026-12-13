@@ -1,0 +1,35 @@
+{
+  "watch": [
+    "server.js",
+    "app.js",
+    "config/",
+    "controllers/",
+    "middleware/",
+    "models/",
+    "routes/",
+    "services/",
+    "utils/",
+    "validators/",
+    ".env"
+  ],
+  "ext": "js,ts,json,env",
+  "ignore": [
+    "node_modules/",
+    ".git/",
+    "uploads/",
+    "coverage/",
+    "dist/",
+    "build/",
+    "tests/",
+    "scripts/",
+    "logs/",
+    "tmp/",
+    "temp/",
+    "*.log",
+    "*.tmp",
+    "*.test.js",
+    "package-lock.json"
+  ],
+  "delay": 500,
+  "signal": "SIGTERM"
+}

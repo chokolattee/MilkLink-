@@ -2,7 +2,7 @@
 // PDF access, and the retry-safe submission skeleton.
 const { File } = require('../models');
 const ApiError = require('../utils/ApiError');
-const { isAdmin, hasPermission } = require('../utils/permissions');
+const { hasPermission } = require('../utils/permissions');
 const { withTransaction } = require('../utils/transaction');
 const tokens = require('./tokenService');
 const fileService = require('./fileService');
@@ -86,7 +86,8 @@ async function createFileRecords(uploaded, related, session) {
 function canAccessApplication(req, kind, app, ownerUserId, staffPermissions) {
   const user = req.user;
   if (user) {
-    if (isAdmin(user) || hasPermission(user, ...staffPermissions)) return true;
+    // hasPermission passes SuperAdmin; Admin and Staff need an assigned permission.
+    if (hasPermission(user, ...staffPermissions)) return true;
     if (ownerUserId && String(ownerUserId) === String(user._id)) return true;
   }
   const applicantToken = req.get('x-applicant-token');

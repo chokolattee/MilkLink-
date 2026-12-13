@@ -39,8 +39,9 @@ class MobileShell extends StatelessWidget {
           : IconButton(
               tooltip: 'Back',
               icon: const Icon(Icons.arrow_back),
-              // A record detail goes back to its list; any other page to the hub.
-              onPressed: () => milkLinkGo(context, location != current.path ? current.path : nav.hub.path),
+              // A pushed page (content detail) returns to the page underneath with its
+              // state kept. Otherwise a record detail goes back to its list; any other page to the hub.
+              onPressed: () => milkLinkBack(context, location != current.path ? current.path : nav.hub.path),
             ),
       title: current == null || current == Modules.home
           ? Row(children: [

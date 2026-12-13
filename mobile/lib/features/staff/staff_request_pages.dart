@@ -179,7 +179,7 @@ class _StaffRequestDetailMobileState extends State<StaffRequestDetailMobile> {
 
   /// Actions at the request's status: (label, icon, primary, destructive, run).
   List<(String, IconData, bool, bool, VoidCallback)> _actions(Map<String, dynamic> r, Future<void> Function() reload) {
-    if (!_u.isAdmin) return const [];
+    if (!_u.canDo('dispensing', 'assign') && !_u.canDo('dispensing', 'edit') && !_u.canDo('requests', 'reject')) return const [];
     final st = '${r['status']}';
     final dispensed = mapOf(r['dispensing'])['releaseDate'] != null;
     return [

@@ -21,7 +21,6 @@ class _UserFormDialogState extends State<UserFormDialog> {
   late final TextEditingController _facilities;
   late final TextEditingController _outposts;
   late String _role;
-  late Set<String> _permissions;
 
   bool get _editing => widget.existing != null;
 
@@ -36,7 +35,6 @@ class _UserFormDialogState extends State<UserFormDialog> {
     _facilities = TextEditingController(text: ((e['facilities'] as List?) ?? const []).join(', '));
     _outposts = TextEditingController(text: ((e['outposts'] as List?) ?? const []).join(', '));
     _role = e['role']?.toString() ?? 'Staff';
-    _permissions = Set<String>.from((e['permissions'] as List?) ?? const []);
   }
 
   @override
@@ -56,7 +54,7 @@ class _UserFormDialogState extends State<UserFormDialog> {
       'email': _email.text.trim(),
       'contactNumber': _contact.text.trim(),
       'role': _role,
-      'permissions': _role == 'Staff' ? _permissions.toList() : <String>[],
+      // Permissions are set separately with Edit Permissions (module access + actions).
       'facilities': _split(_facilities.text),
       'outposts': _split(_outposts.text),
     };
@@ -97,16 +95,13 @@ class _UserFormDialogState extends State<UserFormDialog> {
                 items: roles.map((r) => DropdownMenuItem(value: r, child: Text(r))).toList(),
                 onChanged: (v) => setState(() => _role = v ?? 'Staff'),
               ),
-              if (_role == 'Staff') ...[
-                const SizedBox(height: 12),
-                const Align(alignment: Alignment.centerLeft, child: Text('Permissions', style: TextStyle(fontWeight: FontWeight.w600))),
-                ...permissionLabels.entries.map((p) => CheckboxListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      value: _permissions.contains(p.key),
-                      title: Text(p.value),
-                      onChanged: (on) => setState(() => on == true ? _permissions.add(p.key) : _permissions.remove(p.key)),
-                    )),
+              if (!_editing) ...[
+                const SizedBox(height: 8),
+                const Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text('New accounts start with no module access. Assign permissions after creating the account.',
+                      style: TextStyle(fontSize: 12)),
+                ),
               ],
               const SizedBox(height: 12),
               TextFormField(controller: _facilities, decoration: const InputDecoration(labelText: 'Facilities (comma-separated)')),

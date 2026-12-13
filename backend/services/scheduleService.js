@@ -2,7 +2,7 @@
 const { Schedule, Donor, User, Counter, Outpost } = require('../models');
 const ApiError = require('../utils/ApiError');
 const { paginate, searchRegex, sortFrom } = require('../utils/query');
-const { hasPermission } = require('../utils/permissions');
+const { hasPermission, holderFilter } = require('../utils/permissions');
 const { applyScope, assertInScope } = require('../utils/scope');
 const audit = require('./auditService');
 const notifications = require('./notificationService');
@@ -302,7 +302,8 @@ async function eligibleDonors({ q, id }) {
  * name, username, email or contact number. Donor and recipient accounts never match.
  */
 async function personnel(req, { q } = {}) {
-  const filter = { accountStatus: 'Active', $and: [{ $or: [{ role: 'Staff', permissions: 'collection.manage' }, { role: { $in: ['Admin', 'SuperAdmin'] } }] }] };
+  // Accounts with Collection Schedules access (any Staff/Admin holding it, and every SuperAdmin).
+  const filter = { accountStatus: 'Active', $and: [holderFilter('schedules:view')] };
   const rx = searchRegex(q);
   if (rx) filter.$and.push({ $or: [{ fullName: rx }, { username: rx }, { email: rx }, { contactNumber: rx }] });
   return User.find(filter).select('fullName username role contactNumber outposts').sort({ fullName: 1 }).limit(rx ? 30 : 200);
@@ -348,7 +349,7 @@ async function assign(req, id, { personnelId, manual }) {
   }
 
   const person = await User.findById(personnelId);
-  if (!person || person.accountStatus !== 'Active' || !hasPermission(person, 'collection.manage')) {
+  if (!person || person.accountStatus !== 'Active' || !hasPermission(person, 'schedules:view')) {
     throw ApiError.badRequest('Choose active staff with collection permission', [{ field: 'personnelId', message: 'This account cannot be assigned to pickups' }]);
   }
   if (s.collectionMethod !== 'DropOff') await assertPersonnelFree(person._id, s.pickupAt, s._id);

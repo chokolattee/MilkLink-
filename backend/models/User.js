@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 const { Schema, ObjectId, optionalEmail, baseToJSON } = require('./common');
 const { roles } = require('../config/contracts');
+const { ALL_GRANTS, grantList } = require('../utils/permissions');
 
 const acceptanceSchema = new Schema({ version: String, acceptedAt: Date }, { _id: false });
 
@@ -25,8 +26,30 @@ const userSchema = new Schema(
       withdrawnAt: Date,
     },
 
-    // Staff scope. Admin and SuperAdmin bypass permission checks.
-    permissions: [{ type: String, enum: roles.staffPermissions }],
+    // Staff and Admin scope: module keys ("donors") and actions ("donors:edit")
+    // from shared/contracts/permissions.json. Only SuperAdmin bypasses checks.
+    // Old module-level names (roles.staffPermissions) stay valid until
+    // scripts/migrate-permissions.js converts them.
+    permissions: [{ type: String, enum: [...ALL_GRANTS, ...roles.staffPermissions] }],
+    // 2 = permissions use the module/action format. Missing on accounts the
+    // migration has not converted yet; those are read as their migrated set.
+    // No default on purpose: a default would mark unconverted accounts as converted.
+    permissionsVersion: { type: Number },
+    // Reports SuperAdmin assigned to this Staff or Admin account (keys from
+    // utils/reportRules REPORTS) and the report actions it may use. Unset
+    // (no updatedAt) keeps the earlier rule: reports follow module permissions.
+    reportAccess: {
+      type: new Schema(
+        {
+          reports: [{ type: String, trim: true, maxlength: 60 }],
+          actions: [{ type: String, trim: true, maxlength: 30 }],
+          updatedAt: Date,
+          updatedBy: { type: ObjectId, ref: 'User' },
+        },
+        { _id: false }
+      ),
+      default: undefined,
+    },
     facilities: [{ type: String, trim: true, maxlength: 100 }],
     outposts: [{ type: String, trim: true, maxlength: 100 }],
 
@@ -47,5 +70,18 @@ userSchema.index({ role: 1, accountStatus: 1 });
 userSchema.index({ email: 1 }, { sparse: true });
 
 baseToJSON(userSchema, ['passwordHash', 'tokenVersion', 'failedLoginCount', 'lockUntil']);
+
+// The apps and User Management always see the effective module/action grants,
+// also for accounts the permission migration has not converted yet.
+const jsonOptions = userSchema.get('toJSON');
+userSchema.set('toJSON', {
+  ...jsonOptions,
+  transform(doc, ret) {
+    jsonOptions.transform(doc, ret);
+    ret.permissions = ['Staff', 'Admin'].includes(ret.role) ? grantList(doc) : [];
+    delete ret.permissionsVersion;
+    return ret;
+  },
+});
 
 module.exports = mongoose.model('User', userSchema);

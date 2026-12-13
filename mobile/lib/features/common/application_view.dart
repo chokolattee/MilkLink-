@@ -41,7 +41,7 @@ class _ApplicationDetailMobileState extends State<ApplicationDetailMobile> {
   String get _kind => widget.kind;
   bool get _donor => _kind == 'donor';
   bool get _owner => widget.id == null;
-  bool get _canReview => !_owner && auth.user!.can([_donor ? 'donors.manage' : 'recipients.manage']);
+  bool get _canReview => !_owner && auth.user!.canDo(_donor ? 'donor-applications' : 'recipient-applications', 'review');
   bool get _canScreen => !_owner && _donor && auth.user!.can(['donors.manage', 'laboratory.manage']);
 
   Future<void> _run(Future<void> Function() call, String done, Future<void> Function() reload) async {

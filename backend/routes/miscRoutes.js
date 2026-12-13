@@ -1,6 +1,6 @@
 const express = require('express');
 const c = require('../controllers/miscController');
-const { authenticate, requireRole } = require('../middleware/auth');
+const { authenticate, requirePermission, requireStaffPermission } = require('../middleware/auth');
 const { validate } = require('../middleware/validate');
 const { upload, handleUpload } = require('../middleware/upload');
 const { z, objectId, pagination } = require('../validators/common');
@@ -22,7 +22,8 @@ files.get('/:id/access', id, c.fileAccess);
 files.delete('/:id', id, c.deleteFile);
 
 const notifications = express.Router();
-notifications.use(authenticate());
+// Donors and recipients always have notifications; staff and admin accounts need the Notifications module.
+notifications.use(authenticate(), requireStaffPermission('notifications:view'));
 notifications.get('/', validate(z.object({ ...pagination, unreadOnly: z.enum(['true', 'false']).optional() }), 'query'), c.listNotifications);
 notifications.patch('/read-all', c.markAllRead);
 notifications.get('/channels', c.channels);
@@ -32,7 +33,7 @@ notifications.post('/devices/remove', validate(device.pick({ token: true })), c.
 notifications.patch('/:id/read', id, c.markRead);
 
 const auditLogs = express.Router();
-auditLogs.use(authenticate(), requireRole('Admin', 'SuperAdmin'));
+auditLogs.use(authenticate(), requirePermission('audit-logs:view'));
 auditLogs.get(
   '/',
   validate(
