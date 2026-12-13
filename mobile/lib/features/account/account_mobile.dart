@@ -212,7 +212,7 @@ class _NewsMobileState extends State<NewsMobile> {
 
   /// Full-screen page over this list; the selected type and list stay as they were.
   /// (Event registration on that page is for donors and recipients, not staff accounts.)
-  void _open(Map<String, dynamic> item) => openContentDetail(context, _type, item['_id'], onReturn: _q.refresh);
+  void _open(Map<String, dynamic> item) => openContentDetail(context, _type, item, onReturn: _q.refresh);
 
   @override
   Widget build(BuildContext context) {

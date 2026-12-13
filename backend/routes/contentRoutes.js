@@ -8,6 +8,8 @@ const v = require('../validators/contentValidators');
 
 const type = validate(v.typeParam, 'params');
 const typeId = validate(v.typeIdParam, 'params');
+// Detail reads accept the opaque ref used in page URLs.
+const typeRef = validate(v.typeRefParam, 'params');
 const list = validate(v.listContent, 'query');
 // Content Management module: each route names its action. SuperAdmin always
 // passes; Admin and Staff need the assigned action. PATCH also checks status
@@ -32,7 +34,7 @@ content.get('/admin/taxonomy/:kind', authenticate(), manager, validate(v.taxonom
 content.post('/admin/taxonomy', authenticate(), requirePermission('content:create', 'content:edit'), validate(v.taxonomyCreate), c.createTaxonomy);
 content.patch('/admin/events/:id/attendance', validate(idParam, 'params'), authenticate(), can('edit'), validate(v.attendance), c.attendance);
 content.get('/admin/:type', authenticate(), manager, type, list, c.adminList);
-content.get('/admin/:type/:id', authenticate(), manager, typeId, c.adminGet);
+content.get('/admin/:type/:id', authenticate(), manager, typeRef, c.adminGet);
 content.post('/admin/:type', authenticate(), can('create'), type, body('create'), c.create);
 // Field edits need content:edit and status changes their own action (checked in the service).
 content.patch('/admin/:type/:id', authenticate(), manager, typeId, body('update'), c.update);
@@ -49,6 +51,6 @@ content.delete('/admin/:type/:id/images/:fileId', authenticate(), can('edit'), v
 
 content.get('/:type/facets', optionalAuth, type, c.facets);
 content.get('/:type', optionalAuth, type, list, c.list);
-content.get('/:type/:id', optionalAuth, typeId, c.get);
+content.get('/:type/:id', optionalAuth, typeRef, c.get);
 
 module.exports = { dashboard, content };

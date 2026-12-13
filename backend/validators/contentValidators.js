@@ -81,6 +81,8 @@ const schemas = {
 const typeParam = z.object({ type: z.enum(['announcements', 'articles', 'events']) });
 const typeIdParam = typeParam.extend({ id: objectId });
 const typeImageParam = typeIdParam.extend({ fileId: objectId });
+// Detail pages: the opaque content ref (22 base64url chars), or a legacy _id.
+const typeRefParam = typeParam.extend({ id: z.union([z.string().regex(/^[A-Za-z0-9_-]{22}$/), objectId]) });
 const listContent = z.object({
   ...pagination,
   q: z.string().max(100).optional(),
@@ -102,5 +104,5 @@ const taxonomyCreate = z.object({
 }).refine((v) => v.kind === 'category' || v.name.length <= 40, { message: 'Tags can be at most 40 characters', path: ['name'] });
 
 module.exports = {
-  AUDIENCES, schemas, typeParam, typeIdParam, typeImageParam, listContent, attendance, taxonomyKind, taxonomyList, taxonomyCreate,
+  AUDIENCES, schemas, typeParam, typeIdParam, typeRefParam, typeImageParam, listContent, attendance, taxonomyKind, taxonomyList, taxonomyCreate,
 };

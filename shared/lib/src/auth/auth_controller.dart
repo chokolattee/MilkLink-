@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import '../api/api_client.dart';
+import '../app/record_links.dart';
 import '../offline/offline_queue.dart';
 import '../realtime/notification_center.dart';
 import 'app_user.dart';
@@ -43,6 +44,8 @@ class AuthController extends ChangeNotifier {
   }
 
   Future<void> bootstrap() async {
+    // URL handles for record pages (see RecordLinks), before any page is built.
+    await RecordLinks.instance.load();
     if (await api.tokenStore.refreshToken() == null) {
       _set(null);
       return;
@@ -137,6 +140,8 @@ class AuthController extends ChangeNotifier {
   }
 
   void _set(AppUser? user) {
+    // Record-page handles belong to one signed-in account only.
+    if (user == null || (_user != null && _user!.id != user.id)) RecordLinks.instance.clear();
     _user = user;
     _status = user == null
         ? AuthStatus.signedOut

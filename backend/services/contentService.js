@@ -13,6 +13,31 @@ const {
   taxonomyKey, statusAction, sameSet, isStaffAccount,
 } = require('../utils/contentRules');
 const { hasPermission } = require('../utils/permissions');
+const { newContentRef, CONTENT_REF } = require('../models/Content');
+
+/**
+ * Page URLs carry the item's opaque ref, not its _id. A 24-hex _id is still
+ * accepted so links made before refs existed keep working; either way the
+ * caller's visibility or management filter is applied, so an unknown,
+ * hidden or forbidden item is the same 404.
+ */
+function idOrRef(value) {
+  const v = String(value);
+  if (CONTENT_REF.test(v)) return { ref: v };
+  return { _id: v };
+}
+
+/** Gives items made before refs existed a ref (once), so clients never fall back to _id. */
+async function ensureRefs(Model, items) {
+  for (const item of items) {
+    if (item.ref) continue;
+    const ref = newContentRef();
+    const r = await Model.updateOne({ _id: item._id, ref: { $exists: false } }, { $set: { ref } });
+    if (r.modifiedCount) item.ref = ref;
+    else item.ref = (await Model.findById(item._id).select('ref').lean())?.ref;
+  }
+  return items;
+}
 
 /** Status change -> the content action it needs. */
 const STATUS_ACTIONS = { published: 'publish', unpublished: 'unpublish', archived: 'archive', restored: 'restore' };
@@ -127,15 +152,17 @@ async function listVisible(type, user, query, pagination) {
     // Gallery images too: the public page builds its photo gallery from them.
     populate: [...MEDIA, ...(type === 'articles' ? [{ path: 'author', select: 'fullName' }] : [])],
   });
+  await ensureRefs(Model, items);
   return { items: items.map((i) => readerView(i, type, user)), meta };
 }
 
 async function getVisible(type, user, id) {
   const { Model } = typeOf(type);
-  const item = await Model.findOne({ _id: id, ...(await visibleFor(type, user)) })
+  const item = await Model.findOne({ ...idOrRef(id), ...(await visibleFor(type, user)) })
     .populate(MEDIA)
     .populate(type === 'articles' ? { path: 'author', select: 'fullName' } : []);
   if (!item) throw ApiError.notFound('Not found');
+  await ensureRefs(Model, [item]);
   return readerView(item, type, user);
 }
 
@@ -241,16 +268,19 @@ async function adminList(type, user, query, pagination) {
     { title: 'title', status: 'status', createdAt: 'createdAt', updatedAt: 'updatedAt', publicationDate: 'publicationDate', date: 'date', category: 'category' },
     { updatedAt: -1 }
   );
-  return paginate(Model, filter, pagination, { sort, populate: [...MEDIA, ...PEOPLE], select: '-participants' });
+  const page = await paginate(Model, filter, pagination, { sort, populate: [...MEDIA, ...PEOPLE], select: '-participants' });
+  await ensureRefs(Model, page.items);
+  return page;
 }
 
 async function adminGet(type, user, id) {
   const { Model } = typeOf(type);
-  const item = await Model.findOne({ _id: id, ...manageFilter(user) })
+  const item = await Model.findOne({ ...idOrRef(id), ...manageFilter(user) })
     .populate(MEDIA)
     .populate(PEOPLE)
     .populate(type === 'events' ? { path: 'participants.user', select: 'fullName role contactNumber' } : []);
   if (!item) throw ApiError.notFound('Not found');
+  await ensureRefs(Model, [item]);
   return item;
 }
 

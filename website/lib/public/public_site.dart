@@ -330,14 +330,11 @@ class _PublicSiteState extends State<PublicSite> {
               tinted: true,
               child: _Contact(contact),
             ),
-          _Footer(
-            note: '${_site['footerNote'] ?? ''}',
-            contact: contact,
-            links: [for (final s in PublicSection.values) if (visible.contains(s)) s],
-            onLink: _goTo,
-            onApplyDonor: _applyDonor,
-            onApplyRecipient: _applyRecipient,
-          ),
+          // Same fixed-height footer as every other website page.
+          MemberFooter(links: [
+            ('Privacy Notice', () => _showLegal(context, 'Privacy Notice', 'privacy.md')),
+            ('Terms and Conditions', () => _showLegal(context, 'Terms and Conditions', 'terms.md')),
+          ]),
         ]),
       ),
     );
@@ -1128,7 +1125,7 @@ String _dateLine(String type, Map<String, dynamic> item) =>
 /// so Back returns to the same scroll position. Works signed in or out; the
 /// API shows each reader only what their audience may see.
 void showPublicContentDetails(BuildContext context, String type, Map<String, dynamic> item) {
-  milkLinkPush(context, publicContentDetailPath(type, item['_id']));
+  milkLinkPush(context, publicContentDetailPath(type, item));
 }
 
 
@@ -1529,133 +1526,21 @@ class _Contact extends StatelessWidget {
   }
 }
 
-class _Footer extends StatelessWidget {
-  const _Footer({
-    required this.note,
-    required this.contact,
-    required this.links,
-    required this.onLink,
-    required this.onApplyDonor,
-    required this.onApplyRecipient,
-  });
-  final String note;
-  final Map<String, dynamic> contact;
-  final List<PublicSection> links;
-  final ValueChanged<PublicSection> onLink;
-  final VoidCallback onApplyDonor;
-  final VoidCallback onApplyRecipient;
-
-  Future<void> _legal(BuildContext context, String title, String asset) async {
-    String text;
-    try {
-      text = await rootBundle.loadString('packages/milklink_shared/contracts/legal/$asset');
-    } catch (_) {
-      text = 'This document could not be loaded.';
-    }
-    if (!context.mounted) return;
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(title),
-        content: SizedBox(width: 720, child: SingleChildScrollView(child: SelectableText(text))),
-        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close'))],
-      ),
-    );
+/// Shows a legal document (Privacy Notice, Terms) from the shared contracts.
+Future<void> _showLegal(BuildContext context, String title, String asset) async {
+  String text;
+  try {
+    text = await rootBundle.loadString('packages/milklink_shared/contracts/legal/$asset');
+  } catch (_) {
+    text = 'This document could not be loaded.';
   }
-
-  @override
-  Widget build(BuildContext context) {
-    const light = TextStyle(color: Colors.white70);
-    const heading = TextStyle(color: Colors.white, fontWeight: FontWeight.w600);
-    Widget link(String text, VoidCallback onTap) => InkWell(
-          onTap: onTap,
-          child: Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Text(text, style: light)),
-        );
-    final address = '${contact['address'] ?? ''}'.trim();
-    final hours = '${contact['hours'] ?? ''}'.trim();
-    final phone = '${contact['phone'] ?? ''}'.trim().isEmpty ? _officialPhone : '${contact['phone']}'.trim();
-    final email = '${contact['email'] ?? ''}'.trim().isEmpty ? _officialEmail : '${contact['email']}'.trim();
-    final telDigits = phone.replaceAll(RegExp(r'[^0-9+]'), '');
-
-    final contactRows = <(IconData, String, String?)>[
-      if (address.isNotEmpty) (Icons.place_outlined, address, null),
-      (Icons.phone_outlined, phone, 'tel:$telDigits'),
-      (Icons.email_outlined, email, 'mailto:$email'),
-      (Icons.facebook_outlined, 'facebook.com/pcghhmb', _officialFacebookUrl),
-      if (hours.isNotEmpty) (Icons.schedule_outlined, hours, null),
-    ];
-    return Container(
-      color: MilkLinkColors.heading,
-      padding: const EdgeInsets.symmetric(vertical: MilkLinkSpacing.xl, horizontal: MilkLinkSpacing.md),
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: _maxContent),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Wrap(spacing: 48, runSpacing: 24, children: [
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 320),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Row(mainAxisSize: MainAxisSize.min, children: [
-                    Container(
-                      padding: const EdgeInsets.all(3),
-                      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(MilkLinkRadii.sm)),
-                      child: MilkLinkAssets.logo(height: 40),
-                    ),
-                    const SizedBox(width: 12),
-                    const Text('MilkLink', style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w700)),
-                  ]),
-                  const SizedBox(height: 12),
-                  const Text('Pasig City Human Milk Bank', style: TextStyle(color: Colors.white)),
-                  if (note.isNotEmpty) ...[const SizedBox(height: 8), Text(note, style: light)],
-                ]),
-              ),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 280),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  const Text('Contact', style: heading),
-                  const SizedBox(height: 8),
-                  for (final (icon, value, url) in contactRows)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 4),
-                      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Icon(icon, size: 18, color: Colors.white70),
-                        const SizedBox(width: 8),
-                        Flexible(
-                          child: url != null
-                              ? InkWell(
-                                  onTap: () => openExternalUrl(url),
-                                  child: Text(value, style: light.copyWith(decoration: TextDecoration.underline)),
-                                )
-                              : SelectableText(value, style: light),
-                        ),
-                      ]),
-                    ),
-                ]),
-              ),
-              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                const Text('Quick links', style: heading),
-                const SizedBox(height: 8),
-                for (final l in links) link(publicSectionLabels[l]!, () => onLink(l)),
-              ]),
-              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                const Text('Apply', style: heading),
-                const SizedBox(height: 8),
-                link('Donor application', onApplyDonor),
-                link('Recipient application', onApplyRecipient),
-                const SizedBox(height: 16),
-                const Text('Legal', style: heading),
-                const SizedBox(height: 8),
-                link('Privacy Notice', () => _legal(context, 'Privacy Notice', 'privacy.md')),
-                link('Terms and Conditions', () => _legal(context, 'Terms and Conditions', 'terms.md')),
-              ]),
-            ]),
-            const SizedBox(height: 24),
-            const Divider(color: Colors.white24),
-            const SizedBox(height: 8),
-            Text('© ${DateTime.now().year} MilkLink. Personal data is handled under RA 10173, the Data Privacy Act of 2012.', style: light),
-          ]),
-        ),
-      ),
-    );
-  }
+  if (!context.mounted) return;
+  await showDialog<void>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Text(title),
+      content: SizedBox(width: 720, child: SingleChildScrollView(child: SelectableText(text))),
+      actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close'))],
+    ),
+  );
 }

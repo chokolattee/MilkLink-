@@ -120,7 +120,7 @@ class _ContentReaderPageState extends State<ContentReaderPage> {
     _reads.markSeen(item['_id']).then((_) {
       if (mounted) setState(() {});
     });
-    await milkLinkPush(context, contentDetailPath(widget.type, item['_id']));
+    await milkLinkPush(context, contentDetailPath(widget.type, item));
     if (mounted) await _q.load();
   }
 
@@ -582,7 +582,7 @@ class MyEventsPage extends StatelessWidget {
 
         // Full event page; the list reloads on return in case the registration changed.
         Future<void> open(Map<String, dynamic> e) async {
-          await milkLinkPush(context, contentDetailPath('events', e['_id']));
+          await milkLinkPush(context, contentDetailPath('events', e));
           await reload();
         }
 

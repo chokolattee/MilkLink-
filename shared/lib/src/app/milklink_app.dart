@@ -8,6 +8,7 @@ import '../auth/token_store.dart';
 import '../rules/modules.dart';
 import '../offline/offline_queue.dart';
 import '../realtime/notification_center.dart';
+import 'record_links.dart';
 
 /// Navigates within the MilkLink router (lets app shells avoid importing go_router).
 void milkLinkGo(BuildContext context, String path) => GoRouter.of(context).go(path);
@@ -34,18 +35,67 @@ void milkLinkBack(BuildContext context, String fallback) {
 /// Whether [milkLinkBack] would return to a page underneath.
 bool milkLinkCanPop(BuildContext context) => GoRouter.of(context).canPop();
 
+// Content pages use the item's own opaque ref, so an unknown 22-character
+// segment there is a ref, not a stale handle.
+const _contentPrefixes = ['/app/news/', '/app/content/', '/news/'];
+
+/// Rewrites a signed-in page URL so it holds no database id: every 24-hex
+/// ObjectId path segment, and an ObjectId `?id=`, becomes a session handle
+/// ([RecordLinks]). A record-page handle this session never issued (a link
+/// copied from someone else, or from before sign-out) leads to the list page
+/// above it. Returns null when the URL needs no change.
+///
+/// Hiding ids is not access control: the API checks every record request.
+String? maskRecordIds(Uri uri) {
+  final path = uri.path;
+  if (!path.startsWith('/app/') && !path.startsWith('/news/')) return null;
+  final links = RecordLinks.instance;
+  final content = _contentPrefixes.any(path.startsWith);
+  final segments = uri.pathSegments;
+  final out = <String>[];
+  var changed = false;
+  for (final s in segments) {
+    if (RecordLinks.objectId.hasMatch(s)) {
+      out.add(links.handleFor(s));
+      changed = true;
+    } else if (!content && RecordLinks.handleFormat.hasMatch(s) && !links.isHandle(s)) {
+      // Stale or foreign handle: open the list it belongs to instead.
+      return '/${out.join('/')}';
+    } else {
+      out.add(s);
+    }
+  }
+  final query = Map<String, String>.of(uri.queryParameters);
+  final qid = query['id'];
+  if (qid != null && RecordLinks.objectId.hasMatch(qid)) {
+    query['id'] = links.handleFor(qid);
+    changed = true;
+  }
+  if (!changed) return null;
+  return Uri(path: '/${out.join('/')}', queryParameters: query.isEmpty ? null : query).toString();
+}
+
 /// Content types with a detail page.
 const contentDetailTypes = {'announcements', 'articles', 'events'};
 
+/// The URL segment for a content item: its opaque `ref` from the API, never
+/// the database `_id`. Pass the item map; a bare string is used as given
+/// (a ref already taken from a URL). The API resolves the ref and applies the
+/// viewer's access rules, so a guessed or edited link is only ever a 404.
+String contentUrlRef(Object item) {
+  if (item is Map) return Uri.encodeComponent('${item['ref'] ?? item['_id']}');
+  return Uri.encodeComponent('$item');
+}
+
 /// Full-page detail of a published announcement, article or event for a
 /// signed-in reader (donor, recipient or staff account).
-String contentDetailPath(String type, Object id) => '/app/news/$type/$id';
+String contentDetailPath(String type, Object item) => '/app/news/$type/${contentUrlRef(item)}';
 
 /// The same detail page for signed-out visitors of the public website.
-String publicContentDetailPath(String type, Object id) => '/news/$type/$id';
+String publicContentDetailPath(String type, Object item) => '/news/$type/${contentUrlRef(item)}';
 
 /// Content Management's own detail page (drafts and archived items included).
-String contentAdminDetailPath(String type, Object id) => '/app/content/$type/$id';
+String contentAdminDetailPath(String type, Object item) => '/app/content/$type/${contentUrlRef(item)}';
 
 // Module access needed for each page group (see rules/permissions.dart).
 // The backend checks the same grants on every API call.
@@ -172,6 +222,17 @@ typedef PortalShellBuilder = Widget Function(BuildContext context, AuthControlle
 /// Path and query parameters of the page being opened.
 class PageParams {
   const PageParams({this.path = const {}, this.query = const {}});
+
+  /// Params as pages expect them: URL handles (see [RecordLinks]) turned back
+  /// into the record ids the API takes. Unknown values pass through unchanged.
+  factory PageParams.unmasked(Map<String, String> path, Map<String, String> query) {
+    String un(String v) => RecordLinks.instance.idFor(v) ?? v;
+    return PageParams(
+      path: {for (final e in path.entries) e.key: un(e.value)},
+      query: {for (final e in query.entries) e.key: e.key == 'id' ? un(e.value) : e.value},
+    );
+  }
+
   final Map<String, String> path;
   final Map<String, String> query;
 
@@ -228,6 +289,9 @@ GoRouter buildRouter(
     initialLocation: '/splash',
     refreshListenable: auth,
     redirect: (context, state) {
+      // Database ids never stay in the address bar (see RecordLinks).
+      final masked = maskRecordIds(state.uri);
+      if (masked != null) return masked;
       // Website (has a public landing page): landing first, login as a modal.
       if (publicLanding != null || publicLandingWithAuth != null) return webRedirect(auth, state.uri);
       // Mobile: unchanged; signed-out users get the login screen.
@@ -252,7 +316,7 @@ GoRouter buildRouter(
       if (publicContentPage != null)
         GoRoute(
           path: '/news/:type/:id',
-          builder: (context, s) => publicContentPage(context, auth, s.pathParameters['type']!, s.pathParameters['id']!),
+          builder: (context, s) => publicContentPage(context, auth, s.pathParameters['type']!, PageParams.unmasked(s.pathParameters, const {})['id']!),
         ),
       ShellRoute(
         builder: (context, state, child) => shellBuilder?.call(context, auth, state.matchedLocation, child) ?? Scaffold(body: child),
@@ -262,7 +326,7 @@ GoRouter buildRouter(
               path: e.key,
               builder: (context, s) => KeyedSubtree(
                 key: ValueKey(s.uri.toString()),
-                child: e.value(context, auth, PageParams(path: s.pathParameters, query: s.uri.queryParameters)),
+                child: e.value(context, auth, PageParams.unmasked(s.pathParameters, s.uri.queryParameters)),
               ),
             ),
         ],

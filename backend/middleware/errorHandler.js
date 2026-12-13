@@ -3,7 +3,8 @@ const ApiError = require('../utils/ApiError');
 const { isProduction } = require('../config/env');
 
 function notFound(req, res, next) {
-  next(ApiError.notFound(`Route not found: ${req.method} ${req.originalUrl}`));
+  // Path only: the query string may hold search terms or a download code.
+  next(ApiError.notFound(`Route not found: ${req.method} ${req.originalUrl.split('?')[0]}`));
 }
 
 // Central error handler. Never leaks stack traces or internals in production.
@@ -26,7 +27,8 @@ function errorHandler(err, req, res, next) {
   }
 
   if (!(error instanceof ApiError)) {
-    console.error(err);
+    // Name, message and stack only: never the request, its body or headers.
+    console.error(`[${req.method} ${req.originalUrl.split('?')[0]}]`, err && err.stack ? err.stack : String(err));
     error = new ApiError(500, 'INTERNAL_ERROR', 'An unexpected error occurred');
   }
 

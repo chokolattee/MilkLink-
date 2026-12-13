@@ -57,9 +57,10 @@ Future<bool> toggleEventRegistrationMobile(BuildContext context, ApiClient api, 
 
 /// Opens an item's full-screen page over the current list (`/app/news/:type/:id`).
 /// Back returns to the list with its search and filters kept; [onReturn]
-/// then refreshes it (registration may have changed).
-Future<void> openContentDetail(BuildContext context, String type, dynamic id, {Future<void> Function()? onReturn}) async {
-  await milkLinkPush(context, contentDetailPath(type, id));
+/// then refreshes it (registration may have changed). Pass the item map so the
+/// route uses its opaque `ref`, not the database id.
+Future<void> openContentDetail(BuildContext context, String type, Object item, {Future<void> Function()? onReturn}) async {
+  await milkLinkPush(context, contentDetailPath(type, item));
   if (onReturn != null) await onReturn();
 }
 
@@ -301,7 +302,7 @@ class _ContentListMobileState extends State<ContentListMobile> {
     _reads.markSeen(item['_id']).then((_) {
       if (mounted) setState(() {});
     });
-    await openContentDetail(context, widget.type, item['_id'], onReturn: _q.refresh);
+    await openContentDetail(context, widget.type, item, onReturn: _q.refresh);
   }
 
   @override
@@ -388,7 +389,7 @@ class MyEventsMobile extends StatelessWidget {
               status: isPast ? 'Past' : 'Registered',
               leading: ContentThumb(url: coverUrl(e), icon: Icons.event_outlined),
               lines: [(Icons.event, eventWhen(e)), (Icons.groups_outlined, eventCapacity(e))],
-              onTap: () => openContentDetail(context, 'events', e['_id'], onReturn: reload),
+              onTap: () => openContentDetail(context, 'events', e, onReturn: reload),
             );
         return [
           FigureGrid(tiles: [

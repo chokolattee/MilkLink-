@@ -1,4 +1,5 @@
 // Announcement, Article and Event models.
+const crypto = require('crypto');
 const mongoose = require('mongoose');
 const { Schema, ObjectId, baseToJSON } = require('./common');
 const { statuses } = require('../config/contracts');
@@ -13,6 +14,11 @@ const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 // coverImage points at a File record, which holds the Cloudinary public ID,
 // secure URL, format, size and original name of the upload.
 const shared = {
+  // Opaque public reference used in page URLs and shared links instead of the
+  // database _id: 128 random bits, base64url (22 characters), not derived from
+  // the _id, so it reveals nothing and cannot be enumerated. Set on create;
+  // older items get one from scripts/backfill-content-refs.js or on first read.
+  ref: { type: String, default: undefined },
   coverImage: { type: ObjectId, ref: 'File', default: null },
   // Gallery images shown in the content details, in display order. Each is its
   // own File record (Cloudinary upload), separate from the cover image.
@@ -94,7 +100,21 @@ eventSchema.index({ status: 1, targetAudience: 1, category: 1 });
 eventSchema.index({ tags: 1 });
 baseToJSON(eventSchema);
 
+/** A new opaque content reference. */
+const newContentRef = () => crypto.randomBytes(16).toString('base64url');
+const CONTENT_REF = /^[A-Za-z0-9_-]{22}$/;
+
+for (const schema of [announcementSchema, articleSchema, eventSchema]) {
+  schema.index({ ref: 1 }, { unique: true, sparse: true });
+  schema.pre('validate', function setRef(next) {
+    if (!this.ref) this.ref = newContentRef();
+    next();
+  });
+}
+
 module.exports = {
+  newContentRef,
+  CONTENT_REF,
   Announcement: mongoose.model('Announcement', announcementSchema),
   Article: mongoose.model('Article', articleSchema),
   Event: mongoose.model('Event', eventSchema),

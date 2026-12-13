@@ -62,7 +62,7 @@ class _NewsPageState extends State<NewsPage> {
   bool get _manager => widget.auth.user?.hasModule('content') ?? false;
 
   /// Opens the full page on top of this list; Back returns with filters and page kept.
-  void _open(Map<String, dynamic> item) => milkLinkPush(context, contentDetailPath(widget.type, item['_id']));
+  void _open(Map<String, dynamic> item) => milkLinkPush(context, contentDetailPath(widget.type, item));
 
   @override
   Widget build(BuildContext context) {
@@ -271,7 +271,7 @@ class _ContentManagementPageState extends State<ContentManagementPage> {
   }
 
   /// Full-page view (with status and audience); Back returns to this list unchanged.
-  void _view(RecordRow item) => milkLinkPush(context, contentAdminDetailPath(_t, item['_id']));
+  void _view(RecordRow item) => milkLinkPush(context, contentAdminDetailPath(_t, item));
 
   String _audience(RecordRow r) {
     final a = (r['targetAudience'] as List?) ?? const [];

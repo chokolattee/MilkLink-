@@ -276,26 +276,48 @@ class MemberArtwork extends StatelessWidget {
 
 /// Footer height: one value per layout, never dependent on page content.
 /// Phones stack the brand above the tagline, so they get a taller band.
-const double memberFooterHeight = 96;
-const double memberFooterHeightCompact = 136;
+/// Both include the copyright line at the bottom.
+const double memberFooterHeight = 124;
+const double memberFooterHeightCompact = 176;
 
 /// Site footer for member pages. Always [memberFooterHeight] tall
 /// ([memberFooterHeightCompact] on phones); text that does not fit is
 /// shortened with an ellipsis instead of growing the band.
 class MemberFooter extends StatelessWidget {
-  const MemberFooter({super.key});
+  const MemberFooter({super.key, this.links = const []});
+
+  /// Optional small links shown with the tagline (the landing page's
+  /// Privacy Notice and Terms). They fit inside the same fixed height.
+  final List<(String, VoidCallback)> links;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final compact = Breakpoints.ofContext(context) == WindowClass.compact;
-    final tagline = Text(
+    final text = Text(
       'Every drop gives a newborn a stronger start.',
-      maxLines: compact ? 2 : 1,
+      maxLines: compact && links.isEmpty ? 2 : 1,
       overflow: TextOverflow.ellipsis,
       textAlign: compact ? TextAlign.center : TextAlign.end,
       style: theme.textTheme.bodyMedium?.copyWith(color: Colors.white70),
     );
+    final linkStyle = theme.textTheme.bodySmall?.copyWith(color: Colors.white, decoration: TextDecoration.underline, decorationColor: Colors.white);
+    final tagline = links.isEmpty
+        ? text
+        : Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: compact ? CrossAxisAlignment.center : CrossAxisAlignment.end,
+            children: [
+              text,
+              const SizedBox(height: 6),
+              Row(mainAxisSize: MainAxisSize.min, children: [
+                for (final (i, (label, onTap)) in links.indexed) ...[
+                  if (i > 0) const SizedBox(width: 16),
+                  InkWell(onTap: onTap, child: Text(label, maxLines: 1, style: linkStyle)),
+                ],
+              ]),
+            ],
+          );
     final brand = Row(mainAxisSize: MainAxisSize.min, children: [
       Container(
         padding: const EdgeInsets.all(3),
@@ -316,9 +338,20 @@ class MemberFooter extends StatelessWidget {
       alignment: Alignment.center,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: memberMaxWidth),
-        child: compact
-            ? Column(mainAxisAlignment: MainAxisAlignment.center, children: [brand, const SizedBox(height: 12), tagline])
-            : Row(children: [brand, const SizedBox(width: 24), Expanded(child: tagline)]),
+        child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+          if (compact) ...[brand, SizedBox(height: links.isEmpty ? 12 : 8), tagline]
+          else Row(children: [brand, const SizedBox(width: 24), Expanded(child: tagline)]),
+          const SizedBox(height: 10),
+          const Divider(height: 1, color: Colors.white24),
+          const SizedBox(height: 8),
+          Text(
+            '© ${DateTime.now().year} MilkLink. Personal data is handled under RA 10173, the Data Privacy Act of 2012.',
+            maxLines: compact ? 2 : 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: compact ? TextAlign.center : TextAlign.start,
+            style: theme.textTheme.bodySmall?.copyWith(color: Colors.white70),
+          ),
+        ]),
       ),
     );
   }

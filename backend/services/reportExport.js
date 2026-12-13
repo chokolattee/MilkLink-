@@ -40,6 +40,38 @@ function verifyExportToken(token) {
   }
 }
 
+// ---------- opaque, single-use download codes ----------
+// A JWT in the URL can be decoded by anyone who sees it (browser history,
+// proxy logs, a copied link): it carried the account _id and report filters.
+// The link now carries only a random code; the signed token stays on the
+// server, keyed by that code, and is removed on first use or after
+// LINK_TTL_SECONDS. Note: held in this process's memory, so with several API
+// instances the download must reach the instance that issued it (sticky
+// sessions) or this map must move to a shared store such as Redis.
+const crypto = require('crypto');
+const pendingDownloads = new Map();
+
+function sweepDownloads(now = Date.now()) {
+  for (const [code, entry] of pendingDownloads) if (entry.expires <= now) pendingDownloads.delete(code);
+}
+
+/** Returns an opaque code (256 random bits) for a fresh export token. */
+function issueDownloadCode(user, key, format, filters) {
+  sweepDownloads();
+  const code = crypto.randomBytes(32).toString('base64url');
+  pendingDownloads.set(code, { token: signExportToken(user, key, format, filters), expires: Date.now() + LINK_TTL_SECONDS * 1000 });
+  return code;
+}
+
+/** Exchanges a code for its verified payload, once. */
+function redeemDownloadCode(code) {
+  sweepDownloads();
+  const entry = typeof code === 'string' ? pendingDownloads.get(code) : null;
+  if (!entry) throw ApiError.unauthenticated('This download link has expired or was already used. Export the report again.');
+  pendingDownloads.delete(code);
+  return verifyExportToken(entry.token);
+}
+
 let excelJs;
 function loadExcel() {
   if (excelJs === undefined) {
@@ -169,4 +201,4 @@ async function render(report, format) {
   return { body, contentType: FORMATS[format], fileName: exportFileName(report.key, report.range, format) };
 }
 
-module.exports = { signExportToken, verifyExportToken, render, excelAvailable: () => Boolean(loadExcel()), FORMATS, LINK_TTL_SECONDS };
+module.exports = { signExportToken, verifyExportToken, issueDownloadCode, redeemDownloadCode, render, excelAvailable: () => Boolean(loadExcel()), FORMATS, LINK_TTL_SECONDS };

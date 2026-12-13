@@ -33,10 +33,13 @@ function checkFormat(user, format) {
   }
 }
 
-/** Signs a short-lived download link for a report the user may still run. */
+/**
+ * A short-lived, single-use download link for a report the user may still run.
+ * The URL holds only an opaque code: no account id, filters or signed token.
+ */
 function linkFor(user, key, format, filters) {
-  const token = exporter.signExportToken(user, key, format, filters);
-  return { path: `/reports/download?token=${encodeURIComponent(token)}`, expiresInSeconds: exporter.LINK_TTL_SECONDS };
+  const code = exporter.issueDownloadCode(user, key, format, filters);
+  return { path: `/reports/download?token=${encodeURIComponent(code)}`, expiresInSeconds: exporter.LINK_TTL_SECONDS };
 }
 
 /** The caller's own saved report, or 404 (never reveals other accounts' reports). */
@@ -80,7 +83,7 @@ module.exports = {
 
   /** Opened directly by the browser. Re-checks the account and permission before sending the file. */
   async download(req, res) {
-    const payload = exporter.verifyExportToken(req.valid.query.token);
+    const payload = exporter.redeemDownloadCode(req.valid.query.token);
     const user = await User.findById(payload.sub).select('+tokenVersion');
     if (!user || user.tokenVersion !== payload.tv || ['Deactivated', 'Archived'].includes(user.accountStatus) || needsActivation(user)) {
       throw ApiError.unauthenticated('This download link is no longer valid. Sign in and export the report again.');
