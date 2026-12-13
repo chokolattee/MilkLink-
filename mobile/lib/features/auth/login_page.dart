@@ -1,4 +1,4 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:milklink_shared/milklink_shared.dart';
 import 'package:milklink_mobile/ui_kit/ui_kit.dart';
 
@@ -93,14 +93,6 @@ class _LoginScreenState extends State<LoginScreen> {
                             mainAxisSize: MainAxisSize.min,
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              Center(child: MilkLinkAssets.logo(height: 84)),
-                              const SizedBox(height: 10),
-                              const Text(
-                                'Pasig City Human Milk Bank',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: MilkLinkColors.text),
-                              ),
-                              const SizedBox(height: 24),
                               const Text(
                                 'Welcome Back!',
                                 textAlign: TextAlign.center,

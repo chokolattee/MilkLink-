@@ -1,4 +1,4 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:milklink_shared/milklink_shared.dart';
 import 'package:milklink_website/ui_kit/ui_kit.dart';
 
@@ -48,25 +48,14 @@ class LoginDialog extends StatelessWidget {
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 880, maxHeight: 560),
         child: LayoutBuilder(
-          builder: (context, constraints) {
-            final isWide = constraints.maxWidth >= 660;
-            if (!isWide) {
-              return SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    SizedBox(height: 180, child: _BrandPanel()),
-                    _WebLoginPanel(auth: auth),
-                  ],
-                ),
-              );
-            }
+          builder: (context, c) {
+            final wide = c.maxWidth >= 720;
+            if (!wide) return _WebLoginPanel(auth: auth);
             return Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Expanded(child: _BrandPanel()),
-                Expanded(child: _WebLoginPanel(auth: auth)),
+                const Expanded(child: _LoginPhotoSide()),
+                SizedBox(width: 440, child: _WebLoginPanel(auth: auth)),
               ],
             );
           },
@@ -76,31 +65,26 @@ class LoginDialog extends StatelessWidget {
   }
 }
 
-class _BrandPanel extends StatelessWidget {
+/// Decorative left side: login photo under a blue shade, no text.
+class _LoginPhotoSide extends StatelessWidget {
+  const _LoginPhotoSide();
+
   @override
   Widget build(BuildContext context) {
     return Stack(
       fit: StackFit.expand,
       children: [
         Image(image: MilkLinkAssets.photo(), fit: BoxFit.cover),
-        Container(color: const Color(0xFF0A3D7A).withValues(alpha: 0.78)),
-        const Padding(
-          padding: EdgeInsets.all(28),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Text(
-                'MilkLink',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 34, fontWeight: FontWeight.w700, color: Colors.white),
-              ),
-              SizedBox(height: 10),
-              Text(
-                'Pasig City Human Milk Bank.\nEvery drop gives a newborn a chance.',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 14, height: 1.5, color: Colors.white),
-              ),
-            ],
+        DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [
+                MilkLinkColors.primary.withValues(alpha: 0.55),
+                const Color(0xFF0D47A1).withValues(alpha: 0.75),
+              ],
+            ),
           ),
         ),
       ],

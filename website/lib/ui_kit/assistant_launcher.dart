@@ -48,15 +48,20 @@ class _AssistantLauncherState extends State<AssistantLauncher> {
   @override
   void didUpdateWidget(AssistantLauncher old) {
     super.didUpdateWidget(old);
-    if (old.info.location != widget.info.location) _entry.markNeedsBuild();
+    if (old.info.location != widget.info.location) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _entry.markNeedsBuild();
+      });
+    }
   }
 
   Widget _layer(BuildContext context) {
     if (AssistantLauncher.hiddenOn(widget.info.location)) return const SizedBox.shrink();
     final size = MediaQuery.sizeOf(context);
+    if (size.width < 200 || size.height < 200) return const SizedBox.shrink();
     final phone = size.width < 600;
-    final width = phone ? size.width - 16 : 400.0;
-    final height = phone ? size.height - 96 : (size.height - 120).clamp(360.0, 620.0);
+    final width = (phone ? size.width - 16 : 400.0).clamp(240.0, size.width);
+    final height = (phone ? size.height - 96 : (size.height - 120).clamp(360.0, 620.0)).clamp(200.0, size.height);
     return Stack(children: [
       if (_open)
         Positioned(

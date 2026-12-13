@@ -105,7 +105,7 @@ class Modules {
   static final recipients = MilkModule('recipients', '/app/recipients', 'Recipient Management', Icons.family_restroom_outlined,
       visible: (u) => _staffWith(u, ['recipients.manage', 'requests.manage']));
   static final donors = MilkModule('donors', '/app/donors', 'Donor Management', Icons.volunteer_activism,
-      visible: (u) => _staffWith(u, ['donors.manage']), platform: _web);
+      visible: (u) => _staffWith(u, ['donors.manage']));
   static final requestHistory = MilkModule('request-history', '/app/request-history', 'Request History', Icons.history,
       visible: (u) => _staffWith(u, ['requests.manage', 'inventory.manage', 'delivery.manage']));
   // Mobile screens added in UI-5b-2.

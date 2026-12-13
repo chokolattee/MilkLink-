@@ -338,17 +338,14 @@ class _MilkLinkAppState extends State<MilkLinkApp> {
       routerConfig: _router,
       builder: widget.overlay == null
           ? null
-          : (context, child) => ListenableBuilder(
-                listenable: _router.routerDelegate,
-                builder: (context, _) => widget.overlay!(
-                  context,
-                  AppOverlayContext(
-                    api: _auth.api,
-                    location: _router.routerDelegate.currentConfiguration.uri.path,
-                    navigatorKey: _router.routerDelegate.navigatorKey,
-                  ),
-                  child ?? const SizedBox.shrink(),
+          : (context, child) => widget.overlay!(
+                context,
+                AppOverlayContext(
+                  api: _auth.api,
+                  location: _router.routerDelegate.currentConfiguration.uri.path,
+                  navigatorKey: _router.routerDelegate.navigatorKey,
                 ),
+                child ?? const SizedBox.shrink(),
               ),
     );
   }

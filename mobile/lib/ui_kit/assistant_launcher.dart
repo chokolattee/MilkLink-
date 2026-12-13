@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:milklink_shared/milklink_shared.dart';
 
+import 'theme.dart';
+
 /// Floating MilkLink Assistant button above every page. It opens the
 /// assistant on its own screen. The conversation lasts while the app runs
 /// (until Clear or the app is closed).
@@ -11,6 +13,22 @@ class AssistantLauncher extends StatefulWidget {
 
   /// Pages where the button would cover form actions.
   static bool hiddenOn(String location) => location.startsWith('/apply') || location == '/splash' || location == '/activate';
+
+  /// Portal pages whose Scaffold shows a FloatingActionButton (bottom right).
+  static const _pagesWithFab = {'/app/my-schedule', '/app/schedules', '/app/donations', '/app/batches'};
+
+  /// Distance from the screen bottom to the button. Narrow portal screens
+  /// have an 80 px NavigationBar (Material 3 default) on top of the system
+  /// inset; pages with their own FAB push the button above it.
+  static double bottomOffset(BuildContext context, String location) {
+    final inset = MediaQuery.viewPaddingOf(context).bottom;
+    final inPortal = location.startsWith('/app');
+    final hasBottomBar = inPortal && MediaQuery.sizeOf(context).width < MobileTheme.railWidth;
+    var bottom = inset + 16;
+    if (hasBottomBar) bottom += 80;
+    if (inPortal && _pagesWithFab.contains(location)) bottom += 56 + 16;
+    return bottom;
+  }
 
   @override
   State<AssistantLauncher> createState() => _AssistantLauncherState();
@@ -38,9 +56,7 @@ class _AssistantLauncherState extends State<AssistantLauncher> {
   Widget build(BuildContext context) {
     final location = widget.info.location;
     final show = !_screenOpen && !AssistantLauncher.hiddenOn(location);
-    // Portal pages have a bottom navigation bar; keep the button above it.
-    final inPortal = location.startsWith('/app');
-    final bottom = MediaQuery.paddingOf(context).bottom + (inPortal ? 88 : 20);
+    final bottom = AssistantLauncher.bottomOffset(context, location);
     return Stack(children: [
       Positioned.fill(child: widget.child),
       if (show)

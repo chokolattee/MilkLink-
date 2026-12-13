@@ -11,6 +11,7 @@ import '../features/operations/collection_mobile.dart';
 import '../features/operations/storage_mobile.dart';
 import '../features/recipient/recipient_pages.dart';
 import '../features/recipient/request_milk_page.dart';
+import '../features/staff/donor_records.dart';
 import '../features/staff/recipient_records.dart';
 import '../features/staff/staff_home.dart';
 import '../features/staff/staff_request_pages.dart';
@@ -56,6 +57,8 @@ final PlatformPages mobilePages = {
   Modules.approvals.path: (_, auth, __) => ApprovalsMobile(auth: auth),
   Modules.recipients.path: (_, auth, __) => RecipientsMobile(auth: auth),
   '${Modules.recipients.path}/:id': (_, auth, p) => RecipientRecordMobile(auth: auth, id: p['id']!),
+  Modules.donors.path: (_, auth, __) => DonorsMobile(auth: auth),
+  '${Modules.donors.path}/:id': (_, auth, p) => DonorRecordMobile(auth: auth, id: p['id']!),
   Modules.requests.path: (_, auth, p) => StaffRequestsMobile(auth: auth, status: p['status']),
   Modules.requestHistory.path: (_, auth, p) => StaffRequestsMobile(auth: auth, history: true, status: p['status']),
   '/app/applications/:kind': (_, auth, p) => ApplicationsMobile(auth: auth, kind: _kind(p['kind']), status: p['status']),

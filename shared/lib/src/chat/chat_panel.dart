@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 
 import '../theme/milklink_colors.dart';
+import '../util/links.dart';
 import 'chat_controller.dart';
 import 'milklink_mascot.dart';
+
+const _staffFacebookUrl = 'https://www.facebook.com/pcghhmb';
 
 /// The assistant conversation: messages, suggested questions, typing
 /// indicator, errors with retry, and the input box. The website shows it in a
@@ -148,6 +151,40 @@ class _ChatPanelState extends State<ChatPanel> {
                 : const Icon(Icons.send),
           ),
         ]),
+      ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+        child: Wrap(
+          alignment: WrapAlignment.center,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 6,
+          children: [
+            Text(
+              isTl ? 'Kailangan pa ng tulong?' : 'Need further assistance?',
+              style: theme.textTheme.bodySmall?.copyWith(fontSize: 11),
+            ),
+            InkWell(
+              onTap: () => openExternalUrl(_staffFacebookUrl),
+              borderRadius: BorderRadius.circular(4),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  const Icon(Icons.facebook, size: 14, color: MilkLinkColors.primary),
+                  const SizedBox(width: 4),
+                  Text(
+                    isTl ? 'Makipag-usap sa Staff' : 'Talk to our Staff',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      fontSize: 11,
+                      color: MilkLinkColors.primary,
+                      fontWeight: FontWeight.w600,
+                      decoration: TextDecoration.underline,
+                    ),
+                  ),
+                ]),
+              ),
+            ),
+          ],
+        ),
       ),
       Padding(
         padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),

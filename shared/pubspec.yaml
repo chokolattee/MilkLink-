@@ -26,6 +26,7 @@ dev_dependencies:
 flutter:
   assets:
     - assets/images/
+    - assets/images/donations/
     - contracts/
     - contracts/legal/
   # Poppins (SIL Open Font License). Download the four files from Google Fonts into shared/assets/fonts/.

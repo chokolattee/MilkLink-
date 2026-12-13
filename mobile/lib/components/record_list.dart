@@ -338,6 +338,9 @@ class _RecordListState extends State<RecordList> {
         },
         child: ListView.builder(
           physics: const AlwaysScrollableScrollPhysics(),
+          // Room below the last card so the floating assistant button
+          // (and a page FAB) never hides its actions.
+          padding: const EdgeInsets.only(bottom: 160),
           itemCount: items.length,
           itemBuilder: (_, i) => items[i],
         ),

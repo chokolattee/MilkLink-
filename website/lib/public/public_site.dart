@@ -1,4 +1,6 @@
-﻿import 'package:flutter/material.dart';
+import 'dart:async';
+
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:milklink_shared/milklink_shared.dart';
 import 'package:milklink_website/ui_kit/ui_kit.dart';
@@ -26,9 +28,12 @@ const publicHeaderSections = [
   PublicSection.updates,
 ];
 
+const _officialFacebookUrl = 'https://www.facebook.com/pcghhmb';
+const _officialEmail = 'pcghmilkbank@gmail.com';
+const _officialPhone = '0945 804 8919';
+
 /// Which sections the page shows. The main sections are always present (with
 /// general text or an empty state), so every header link has a target.
-/// Contact appears only when the milk bank has entered contact details.
 Set<PublicSection> visiblePublicSections(Map<String, dynamic> site) {
   return {
     PublicSection.home,
@@ -36,7 +41,7 @@ Set<PublicSection> visiblePublicSections(Map<String, dynamic> site) {
     PublicSection.howItWorks,
     PublicSection.updates,
     PublicSection.faq,
-    if (((site['contact'] as Map?) ?? const {}).isNotEmpty) PublicSection.contact,
+    PublicSection.contact,
   };
 }
 
@@ -438,7 +443,18 @@ class _Header extends StatelessWidget {
                       onTap: () => onLink(PublicSection.home),
                       borderRadius: BorderRadius.circular(8),
                       child: Row(children: [
-                        MilkLinkAssets.logo(height: 42),
+                        // Icon-only mark stays legible at phone widths.
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(8),
+                          child: Image.asset(
+                            MilkLinkAssets.markPath,
+                            package: MilkLinkAssets.package,
+                            height: 40,
+                            width: 40,
+                            fit: BoxFit.contain,
+                            errorBuilder: (_, __, ___) => MilkLinkAssets.logo(height: 40),
+                          ),
+                        ),
                         const SizedBox(width: 10),
                         Flexible(
                           child: Text(
@@ -550,26 +566,23 @@ class _Hero extends StatelessWidget {
     final theme = Theme.of(context);
     return Container(
       constraints: BoxConstraints(minHeight: compact ? 360 : 460),
-      decoration: BoxDecoration(
-        image: DecorationImage(image: MilkLinkAssets.photo(), fit: BoxFit.cover, onError: (_, __) {}),
+      decoration: const BoxDecoration(
+        color: MilkLinkColors.heading,
       ),
       child: Container(
-        decoration: BoxDecoration(
+        decoration: const BoxDecoration(
           gradient: LinearGradient(
             begin: Alignment.centerLeft,
             end: Alignment.centerRight,
-            colors: [MilkLinkColors.heading.withValues(alpha: 0.92), MilkLinkColors.primary.withValues(alpha: 0.65)],
+            colors: [MilkLinkColors.heading, MilkLinkColors.primary],
           ),
         ),
         alignment: Alignment.center,
         padding: EdgeInsets.symmetric(horizontal: MilkLinkSpacing.lg, vertical: compact ? 48 : 80),
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: _maxContent),
-          child: Align(
-            alignment: Alignment.centerLeft,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 640),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          child: LayoutBuilder(builder: (context, c) {
+            final text = Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                   decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.18), borderRadius: BorderRadius.circular(20)),
@@ -608,9 +621,33 @@ class _Hero extends StatelessWidget {
                     label: const Text('Request Donor Milk', style: TextStyle(fontWeight: FontWeight.w700)),
                   ),
                 ]),
-              ]),
-            ),
-          ),
+              ]);
+            // Rounded slideshow with a soft shadow; never overlaps the text.
+            final slides = DecoratedBox(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(MilkLinkRadii.lg),
+                boxShadow: [
+                  BoxShadow(color: Colors.black.withValues(alpha: 0.25), blurRadius: 28, offset: const Offset(0, 12)),
+                ],
+              ),
+              child: const _DonationSlideshow(),
+            );
+            // Stacked below 900px (phones, portrait tablets).
+            if (c.maxWidth < 900) {
+              return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                text,
+                SizedBox(height: compact ? 28 : 36),
+                Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 680), child: slides)),
+              ]);
+            }
+            // Wider screens give the slideshow more room.
+            final wide = c.maxWidth >= 1150;
+            return Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+              Expanded(flex: wide ? 5 : 1, child: text),
+              SizedBox(width: wide ? 56 : 36),
+              Expanded(flex: wide ? 6 : 1, child: slides),
+            ]);
+          }),
         ),
       ),
     );
@@ -800,6 +837,8 @@ class _About extends StatelessWidget {
           ]),
         );
     final cards = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      const _Photo(MilkLinkAssets.staffPath, caption: 'Our milk bank team', semantic: 'Pasig City Human Milk Bank staff'),
+      if (mission.isNotEmpty || vision.isNotEmpty) const SizedBox(height: 16),
       if (mission.isNotEmpty) card(Icons.flag_outlined, 'Our mission', mission),
       if (mission.isNotEmpty && vision.isNotEmpty) const SizedBox(height: 16),
       if (vision.isNotEmpty) card(Icons.visibility_outlined, 'Our vision', vision),
@@ -985,7 +1024,7 @@ class _UpdatesState extends State<_Updates> {
   }
 
   /// Heading with count and divider, then the cards or an empty or error note.
-  Widget _group(String key, String type, String title, String empty) {
+  Widget _group(String key, String type, String title, String empty, {Widget? lead}) {
     final items = widget.content[key];
     final Widget body;
     if (items == null) {
@@ -1000,6 +1039,7 @@ class _UpdatesState extends State<_Updates> {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       _GroupHeading(title, count: items?.length),
       const SizedBox(height: 16),
+      if (lead != null) ...[lead, const SizedBox(height: 20)],
       body,
     ]);
   }
@@ -1341,6 +1381,214 @@ class _CallToAction extends StatelessWidget {
   }
 }
 
+/// Bundled photo at a fixed aspect ratio: covers its box without stretching,
+/// rounded, with an optional caption on a dark fade for readability.
+class _Photo extends StatelessWidget {
+  const _Photo(this.path, {this.caption, this.semantic});
+  final String path;
+  final String? caption;
+  final String? semantic;
+
+  @override
+  Widget build(BuildContext context) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(MilkLinkRadii.lg),
+      child: AspectRatio(
+        aspectRatio: 16 / 9,
+        child: Stack(fit: StackFit.expand, children: [
+          Image(
+            image: MilkLinkAssets.image(path),
+            fit: BoxFit.cover,
+            semanticLabel: semantic,
+            filterQuality: FilterQuality.medium,
+            errorBuilder: (_, __, ___) => Container(
+              color: MilkLinkColors.paleBlue,
+              alignment: Alignment.center,
+              child: const Icon(Icons.image_outlined, color: MilkLinkColors.primary, size: 40),
+            ),
+          ),
+          if (caption != null)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(16, 28, 16, 12),
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [Colors.transparent, MilkLinkColors.heading.withValues(alpha: 0.8)],
+                  ),
+                ),
+                child: Text(caption!,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+              ),
+            ),
+        ]),
+      ),
+    );
+  }
+}
+
+/// Donation drive slideshow in the hero: one photo at a time,
+/// auto-advancing, with arrows and dots. Hovering pauses playback.
+class _DonationSlideshow extends StatefulWidget {
+  const _DonationSlideshow();
+
+  @override
+  State<_DonationSlideshow> createState() => _DonationSlideshowState();
+}
+
+class _DonationSlideshowState extends State<_DonationSlideshow> {
+  static const _interval = Duration(seconds: 5);
+  static const _transition = Duration(milliseconds: 600);
+  static const _captions = [
+    'Donation drive with partner health centers',
+    'Donors bringing expressed milk to the milk bank',
+    'Milk collected for Pasig City infants',
+    'Breastmilk Donation Drive at Pasig City General Hospital',
+  ];
+
+  final _pages = PageController();
+  Timer? _timer;
+  int _index = 0;
+  bool _hover = false;
+
+  int get _count => MilkLinkAssets.donationPaths.length;
+
+  @override
+  void initState() {
+    super.initState();
+    _restart();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Decode every slide up front so transitions never flash empty.
+    for (final p in MilkLinkAssets.donationPaths) {
+      precacheImage(MilkLinkAssets.image(p), context, onError: (_, __) {});
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _pages.dispose();
+    super.dispose();
+  }
+
+  /// Restarts the countdown, so a manual change gets a full interval.
+  void _restart() {
+    _timer?.cancel();
+    if (_hover) return;
+    _timer = Timer.periodic(_interval, (_) => _go(_index + 1));
+  }
+
+  void _go(int i, {bool manual = false}) {
+    if (!mounted || !_pages.hasClients) return;
+    final target = i % _count;
+    _pages.animateToPage(target, duration: _transition, curve: Curves.easeInOutCubic);
+    if (manual) _restart();
+  }
+
+  void _setHover(bool v) {
+    _hover = v;
+    v ? _timer?.cancel() : _restart();
+  }
+
+  Widget _arrow(IconData icon, String tip, VoidCallback onTap) => Material(
+        color: Colors.white.withValues(alpha: 0.9),
+        shape: const CircleBorder(),
+        elevation: 2,
+        child: IconButton(
+          tooltip: tip,
+          onPressed: onTap,
+          icon: Icon(icon, color: MilkLinkColors.primary),
+          constraints: const BoxConstraints.tightFor(width: 44, height: 44),
+          padding: EdgeInsets.zero,
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    const paths = MilkLinkAssets.donationPaths;
+    return MouseRegion(
+      onEnter: (_) => _setHover(true),
+      onExit: (_) => _setHover(false),
+      child: LayoutBuilder(builder: (context, c) {
+        final narrow = c.maxWidth < 600;
+        // Fixed ratio: the box never changes height between slides.
+        return ClipRRect(
+          borderRadius: BorderRadius.circular(MilkLinkRadii.lg),
+          child: AspectRatio(
+            aspectRatio: narrow ? 4 / 3 : 16 / 9,
+            child: Stack(fit: StackFit.expand, children: [
+              ColoredBox(
+                color: MilkLinkColors.paleBlue,
+                child: PageView.builder(
+                  controller: _pages,
+                  itemCount: paths.length,
+                  onPageChanged: (i) => setState(() => _index = i),
+                  itemBuilder: (_, i) => Semantics(
+                    label: _captions[i % _captions.length],
+                    image: true,
+                    child: _Photo(paths[i], caption: _captions[i % _captions.length]),
+                  ),
+                ),
+              ),
+              Positioned(
+                left: 12,
+                top: 0,
+                bottom: 0,
+                child: Center(child: _arrow(Icons.chevron_left, 'Previous photo', () => _go(_index - 1 + _count, manual: true))),
+              ),
+              Positioned(
+                right: 12,
+                top: 0,
+                bottom: 0,
+                child: Center(child: _arrow(Icons.chevron_right, 'Next photo', () => _go(_index + 1, manual: true))),
+              ),
+              Positioned(
+                top: 12,
+                left: 0,
+                right: 0,
+                child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                  for (var i = 0; i < paths.length; i++)
+                    Semantics(
+                      button: true,
+                      label: 'Show photo ${i + 1} of ${paths.length}',
+                      child: InkWell(
+                        onTap: () => _go(i, manual: true),
+                        borderRadius: BorderRadius.circular(8),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 250),
+                            width: i == _index ? 24 : 10,
+                            height: 10,
+                            decoration: BoxDecoration(
+                              color: i == _index ? MilkLinkColors.primary : Colors.white.withValues(alpha: 0.85),
+                              borderRadius: BorderRadius.circular(5),
+                              border: Border.all(color: MilkLinkColors.primary.withValues(alpha: 0.6)),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ]),
+              ),
+            ]),
+          ),
+        );
+      }),
+    );
+  }
+}
+
 class _Faq extends StatelessWidget {
   const _Faq(this.faqs);
   final List<Map<String, dynamic>> faqs;
@@ -1373,27 +1621,96 @@ class _Contact extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final rows = [
-      (Icons.place_outlined, 'Address', contact['address']),
-      (Icons.phone_outlined, 'Phone', contact['phone']),
-      (Icons.email_outlined, 'Email', contact['email']),
-      (Icons.schedule_outlined, 'Office hours', contact['hours']),
-    ].where((r) => r.$3 != null && '${r.$3}'.isNotEmpty);
-    return Wrap(spacing: 32, runSpacing: 20, children: [
-      for (final (icon, label, value) in rows)
-        SizedBox(
-          width: 260,
-          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Icon(icon, color: MilkLinkColors.primary),
-            const SizedBox(width: 12),
-            Expanded(
+    final address = '${contact['address'] ?? ''}'.trim();
+    final hours = '${contact['hours'] ?? ''}'.trim();
+    final phone = '${contact['phone'] ?? ''}'.trim().isEmpty ? _officialPhone : '${contact['phone']}'.trim();
+    final email = '${contact['email'] ?? ''}'.trim().isEmpty ? _officialEmail : '${contact['email']}'.trim();
+    final telDigits = phone.replaceAll(RegExp(r'[^0-9+]'), '');
+
+    final items = <(IconData, String, String, String?)>[
+      if (address.isNotEmpty) (Icons.place_outlined, 'Address', address, null),
+      (Icons.phone_outlined, 'Phone', phone, 'tel:$telDigits'),
+      (Icons.email_outlined, 'Email', email, 'mailto:$email'),
+      (Icons.facebook_outlined, 'Facebook Page', 'facebook.com/pcghhmb', _officialFacebookUrl),
+      if (hours.isNotEmpty) (Icons.schedule_outlined, 'Office hours', hours, null),
+    ];
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Wrap(spacing: 32, runSpacing: 20, children: [
+        for (final (icon, label, value, url) in items)
+          SizedBox(
+            width: 260,
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Icon(icon, color: MilkLinkColors.primary),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(label, style: Theme.of(context).textTheme.titleSmall),
+                  if (url != null)
+                    InkWell(
+                      onTap: () => openExternalUrl(url),
+                      borderRadius: BorderRadius.circular(4),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 2),
+                        child: Text(
+                          value,
+                          style: const TextStyle(
+                            color: MilkLinkColors.primary,
+                            decoration: TextDecoration.underline,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                    )
+                  else
+                    SelectableText(value),
+                ]),
+              ),
+            ]),
+          ),
+      ]),
+      const SizedBox(height: 24),
+      Container(
+        padding: const EdgeInsets.all(20),
+        decoration: BoxDecoration(
+          color: MilkLinkColors.paleBlue,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: MilkLinkColors.lightBlue),
+        ),
+        child: Wrap(
+          spacing: 20,
+          runSpacing: 16,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          alignment: WrapAlignment.spaceBetween,
+          children: [
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 520),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(label, style: Theme.of(context).textTheme.titleSmall),
-                SelectableText('$value'),
+                Text(
+                  'Need to reach the Pasig City General Hospital Human Milk Bank?',
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(color: MilkLinkColors.heading, fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Send a message to our staff on our official Facebook page for inquiries, donor coordination, or milk request follow-ups.',
+                  style: Theme.of(context).textTheme.bodyMedium,
+                ),
               ]),
             ),
-          ]),
+            FilledButton.icon(
+              onPressed: () => openExternalUrl(_officialFacebookUrl),
+              style: FilledButton.styleFrom(
+                backgroundColor: MilkLinkColors.primary,
+                foregroundColor: Colors.white,
+                minimumSize: const Size(0, 48),
+                padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 12),
+              ),
+              icon: const Icon(Icons.facebook),
+              label: const Text('Message Us on Facebook', style: TextStyle(fontWeight: FontWeight.w700)),
+            ),
+          ],
         ),
+      ),
     ]);
   }
 }
@@ -1440,12 +1757,19 @@ class _Footer extends StatelessWidget {
           onTap: onTap,
           child: Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Text(text, style: light)),
         );
-    final contactRows = [
-      (Icons.place_outlined, contact['address']),
-      (Icons.phone_outlined, contact['phone']),
-      (Icons.email_outlined, contact['email']),
-      (Icons.schedule_outlined, contact['hours']),
-    ].where((r) => r.$2 != null && '${r.$2}'.trim().isNotEmpty);
+    final address = '${contact['address'] ?? ''}'.trim();
+    final hours = '${contact['hours'] ?? ''}'.trim();
+    final phone = '${contact['phone'] ?? ''}'.trim().isEmpty ? _officialPhone : '${contact['phone']}'.trim();
+    final email = '${contact['email'] ?? ''}'.trim().isEmpty ? _officialEmail : '${contact['email']}'.trim();
+    final telDigits = phone.replaceAll(RegExp(r'[^0-9+]'), '');
+
+    final contactRows = <(IconData, String, String?)>[
+      if (address.isNotEmpty) (Icons.place_outlined, address, null),
+      (Icons.phone_outlined, phone, 'tel:$telDigits'),
+      (Icons.email_outlined, email, 'mailto:$email'),
+      (Icons.facebook_outlined, 'facebook.com/pcghhmb', _officialFacebookUrl),
+      if (hours.isNotEmpty) (Icons.schedule_outlined, hours, null),
+    ];
     return Container(
       color: MilkLinkColors.heading,
       padding: const EdgeInsets.symmetric(vertical: MilkLinkSpacing.xl, horizontal: MilkLinkSpacing.md),
@@ -1471,23 +1795,29 @@ class _Footer extends StatelessWidget {
                   if (note.isNotEmpty) ...[const SizedBox(height: 8), Text(note, style: light)],
                 ]),
               ),
-              if (contactRows.isNotEmpty)
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 280),
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    const Text('Contact', style: heading),
-                    const SizedBox(height: 8),
-                    for (final (icon, value) in contactRows)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 4),
-                        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                          Icon(icon, size: 18, color: Colors.white70),
-                          const SizedBox(width: 8),
-                          Flexible(child: SelectableText('$value', style: light)),
-                        ]),
-                      ),
-                  ]),
-                ),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 280),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  const Text('Contact', style: heading),
+                  const SizedBox(height: 8),
+                  for (final (icon, value, url) in contactRows)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Icon(icon, size: 18, color: Colors.white70),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: url != null
+                              ? InkWell(
+                                  onTap: () => openExternalUrl(url),
+                                  child: Text(value, style: light.copyWith(decoration: TextDecoration.underline)),
+                                )
+                              : SelectableText(value, style: light),
+                        ),
+                      ]),
+                    ),
+                ]),
+              ),
               Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 const Text('Quick links', style: heading),
                 const SizedBox(height: 8),
