@@ -6,6 +6,7 @@ import '../../components/cards.dart';
 import '../../components/mobile_dialogs.dart';
 import '../../components/mobile_records.dart';
 import '../../components/record_list.dart';
+import '../staff/profile_scan_mobile.dart';
 import 'collection_mobile.dart';
 
 String batchStage(dynamic s) => batchStatusLabels['$s'] ?? '$s';
@@ -52,19 +53,65 @@ class _BatchesMobileState extends State<BatchesMobile> {
           : null,
       body: RecordList(
         query: _q,
-        searchHint: 'Batch number or bag code',
+        header: [
+          // Batch QR scanning (the server checks batches:view on every scan).
+          Inset(OutlinedButton.icon(
+            style: wideOutlined,
+            onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => ProfileScanMobile(auth: widget.auth))),
+            icon: const Icon(Icons.qr_code_scanner),
+            label: const Text('Scan a batch QR code'),
+          )),
+        ],
+        searchHint: 'Batch number or donation reference',
         emptyMessage: 'No batches match.',
-        filters: [MobileFilter('status', 'Stage', batchViewStatuses[widget.view]!.$1, labels: batchStatusLabels)],
+        filters: [
+          MobileFilter('status', 'Processing', batchViewStatuses[widget.view]!.$1, labels: batchStatusLabels),
+          const MobileFilter('stage', 'Stage', milkStages, labels: milkStageLabels),
+        ],
         sorts: const [MobileSort('createdAt', 'Newest first'), MobileSort('createdAt', 'Oldest first', ascending: true)],
         itemBuilder: (context, b) => RecordCard(
           title: '${b['batchNumber']}',
           status: batchStage(b['status']),
           lines: [
             (Icons.event, 'Created ${day(b['createdAt'])}${mapOf(b['createdBy'])['fullName'] == null ? '' : ' by ${mapOf(b['createdBy'])['fullName']}'}'),
-            (Icons.local_drink_outlined, '${b['bottleCount'] ?? (b['bottles'] as List?)?.length ?? '—'} bottle(s) · ${ml(b['totalVolumeMl'])}'),
+            (Icons.water_drop_outlined, '${b['donationCount'] ?? '—'} donation(s) · ${ml(b['totalVolumeMl'])}'
+                '${b['stage'] == null ? '' : ' · Stage ${milkStageLetters[b['stage']] ?? ''}'}'),
+            if (((b['donorReferences'] as List?) ?? const []).isNotEmpty)
+              (Icons.badge_outlined, 'Donors: ${(b['donorReferences'] as List).join(', ')}'),
           ],
           onTap: () => milkLinkGo(context, '/app/batches/${b['_id']}'),
+          // Print shortcut, same label as the batch details page; the row already holds the batch.
+          onActions: canPrintBatchLabel(widget.auth.user!) ? () => _batchActions(b) : null,
         ),
+      ),
+    );
+  }
+
+  void _batchActions(Map<String, dynamic> batch) {
+    final id = '${batch['_id']}';
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheet) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          ListTile(title: Text('Batch ${batch['batchNumber'] ?? ''}', style: Theme.of(sheet).textTheme.titleMedium)),
+          ListTile(
+            leading: const Icon(Icons.open_in_new),
+            title: const Text('Open batch details'),
+            onTap: () {
+              Navigator.pop(sheet);
+              milkLinkGo(context, '/app/batches/$id');
+            },
+          ),
+          ListTile(
+            leading: const Icon(Icons.print_outlined),
+            title: const Text('Print batch label'),
+            onTap: () {
+              Navigator.pop(sheet);
+              printBatchLabel(context, widget.auth.api, id, batch: batch);
+            },
+          ),
+        ]),
       ),
     );
   }
@@ -72,8 +119,9 @@ class _BatchesMobileState extends State<BatchesMobile> {
 
 // ============================================================ new batch
 
-/// Select cleared bags awaiting pasteurization and pour them, whole, into
-/// bottles with a measured fill volume.
+/// Staff select whole Stage B donation records for a new batch. Nothing is
+/// combined automatically; the server recomputes the total and claims every
+/// donation atomically so none can join two batches.
 class BatchCreateMobile extends StatefulWidget {
   const BatchCreateMobile({super.key, required this.auth});
   final AuthController auth;
@@ -84,9 +132,12 @@ class BatchCreateMobile extends StatefulWidget {
 
 class _BatchCreateMobileState extends State<BatchCreateMobile> {
   List<Map<String, dynamic>> _available = [];
+  List<Map<String, dynamic>> _assigned = [];
+  num? _maxMl;
   final Set<String> _selected = {};
-  final List<PlannedBottle> _bottles = [];
   final _notes = TextEditingController();
+  final _search = TextEditingController();
+  bool _showAssigned = false;
   bool _loading = true;
   bool _saving = false;
   String? _error;
@@ -94,40 +145,48 @@ class _BatchCreateMobileState extends State<BatchCreateMobile> {
   @override
   void initState() {
     super.initState();
-    widget.auth.api.get('/batches/eligible-bags').then((r) {
-      if (mounted) setState(() => _available = asMaps(r.data));
-    }).catchError((Object e) {
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() => _loading = true);
+    try {
+      final q = _search.text.trim();
+      final free = mapOf((await widget.auth.api.get('/batches/eligible-donations', query: {if (q.isNotEmpty) 'q': q})).data);
+      final taken = mapOf((await widget.auth.api.get('/batches/eligible-donations', query: {'assigned': 'true', if (q.isNotEmpty) 'q': q})).data);
+      if (!mounted) return;
+      setState(() {
+        _available = asMaps(free['items']);
+        _assigned = asMaps(taken['items']);
+        _maxMl = free['maxBatchVolumeMl'] as num?;
+        _selected.retainWhere((id) => _available.any((d) => '${d['_id']}' == id));
+      });
+    } catch (e) {
       if (mounted) setState(() => _error = errorText(e));
-    }).whenComplete(() {
+    } finally {
       if (mounted) setState(() => _loading = false);
-    });
+    }
   }
 
   @override
   void dispose() {
     _notes.dispose();
+    _search.dispose();
     super.dispose();
   }
 
-  Set<String> get _used => {for (final b in _bottles) ...b.bags.map((x) => '${x['_id']}')};
-
-  void _pour() {
-    final bags = _available.where((b) => _selected.contains('${b['_id']}')).toList();
-    if (bags.isEmpty) return;
-    final bottle = PlannedBottle(bags, 0);
-    bottle.volumeMl = bottle.poured > maxBottleMl ? maxBottleMl : bottle.poured;
-    setState(() {
-      _bottles.add(bottle);
-      _selected.clear();
-    });
-  }
+  List<Map<String, dynamic>> get _chosen => _available.where((d) => _selected.contains('${d['_id']}')).toList();
 
   Future<void> _save() async {
-    final errors = plannedBottleErrors(_bottles);
+    final chosen = _chosen;
+    final errors = batchSelectionErrors(chosen, maxMl: _maxMl);
     if (errors.isNotEmpty) return setState(() => _error = errors.join('\n'));
-    final total = _bottles.fold<num>(0, (s, b) => s + b.volumeMl);
     final ok = await showConfirmSheet(context,
-        title: 'Create batch?', message: '${_bottles.length} bottle(s), ${formatMl(total)}. The bags will move to Processing.', confirm: 'Create');
+        title: 'Create batch?',
+        message: '${chosen.length} donation(s) from ${batchSelectionDonors(chosen).length} donor(s), '
+            '${formatMl(batchSelectionTotalMl(chosen))}. Confirm the selection follows the milk bank\'s approved pooling procedure. '
+            'Membership cannot be changed once processing starts.',
+        confirm: 'Create');
     if (!ok || !mounted) return;
     setState(() {
       _saving = true;
@@ -135,12 +194,13 @@ class _BatchCreateMobileState extends State<BatchCreateMobile> {
     });
     try {
       final r = await widget.auth.api.post('/batches', body: {
-        'bottles': [for (final b in _bottles) {'volumeMl': b.volumeMl, 'inventoryIds': b.bags.map((x) => x['_id']).toList()}],
+        'donationIds': [for (final d in chosen) d['_id']],
         if (_notes.text.trim().isNotEmpty) 'notes': _notes.text.trim(),
       });
       if (mounted) milkLinkGo(context, '/app/batches/${mapOf(r.data)['_id']}');
     } catch (e) {
       if (mounted) setState(() => _error = errorText(e));
+      await _load();
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -148,72 +208,81 @@ class _BatchCreateMobileState extends State<BatchCreateMobile> {
 
   @override
   Widget build(BuildContext context) {
-    final used = _used;
-    final free = _available.where((b) => !used.contains('${b['_id']}')).toList();
-    final selectedMl = free.where((b) => _selected.contains('${b['_id']}')).fold<num>(0, (s, b) => s + ((b['currentVolumeMl'] as num?) ?? 0));
-    final total = _bottles.fold<num>(0, (s, b) => s + b.volumeMl);
+    final chosen = _chosen;
+    final problems = chosen.isEmpty ? const <String>[] : batchSelectionErrors(chosen, maxMl: _maxMl);
+    final donors = batchSelectionDonors(chosen);
     return ListView(padding: const EdgeInsets.only(bottom: 32), children: [
-      const Inset(Text('Only bags awaiting pasteurization whose donor screening is Cleared are listed. Each bag goes whole into one bottle '
-          '(at most $maxBottleMl mL per bottle, $maxBottles bottles per batch).')),
+      Inset(Text('Stage B donations of Qualified donors that are not in a batch. Each donation goes whole into one batch.'
+          '${_maxMl == null ? '' : ' Approved maximum: ${formatMl(_maxMl)} per batch.'}')),
       if (_error != null) Inset(ErrorBanner(_error!)),
       SectionCard(
-        title: 'Bottles (${_bottles.length}/$maxBottles) · ${formatMl(total)}',
+        title: 'Selected · ${chosen.length} donation(s) · ${formatMl(batchSelectionTotalMl(chosen))}',
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          if (_bottles.isEmpty) const Text('Select bags below, then pour them into a bottle.'),
-          for (var i = 0; i < _bottles.length; i++)
-            Padding(
-              key: ObjectKey(_bottles[i]),
-              padding: const EdgeInsets.only(bottom: 12),
-              child: Row(children: [
-                Expanded(
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text('Bottle ${i + 1}', style: Theme.of(context).textTheme.titleSmall),
-                    Text('${_bottles[i].bags.map((x) => x['bagCode']).join(', ')} · bags hold ${formatMl(_bottles[i].poured)}',
-                        style: Theme.of(context).textTheme.bodySmall),
-                  ]),
-                ),
-                SizedBox(
-                  width: 96,
-                  child: TextFormField(
-                    initialValue: '${_bottles[i].volumeMl}',
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(labelText: 'Fill (mL)', isDense: true),
-                    onChanged: (v) => setState(() => _bottles[i].volumeMl = num.tryParse(v.trim()) ?? 0),
-                  ),
-                ),
-                IconButton(tooltip: 'Remove bottle ${i + 1}', icon: const Icon(Icons.delete_outline), onPressed: () => setState(() => _bottles.removeAt(i))),
-              ]),
-            ),
+          if (chosen.isEmpty) const Text('Tick donations below to add them.'),
+          for (final d in chosen) Text('• ${d['donationCode']} · ${donorReferenceText(d['donor'])} · ${donationVolumeText(d)}'),
+          if (donors.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text('Donors: ${donors.map(donorReferenceText).join('; ')}', style: Theme.of(context).textTheme.bodySmall),
+          ],
+          for (final p in problems) Text(p, style: TextStyle(color: Theme.of(context).colorScheme.error)),
           TextField(controller: _notes, maxLength: 2000, maxLines: 2, decoration: const InputDecoration(labelText: 'Notes (optional)')),
           FilledButton.icon(
             style: wideButton,
-            onPressed: _bottles.isEmpty || _saving ? null : _save,
+            onPressed: chosen.isEmpty || problems.isNotEmpty || _saving ? null : _save,
             icon: const Icon(Icons.save),
             label: Text(_saving ? 'Creating…' : 'Create batch'),
           ),
         ]),
       ),
+      Inset(TextField(
+        controller: _search,
+        textInputAction: TextInputAction.search,
+        decoration: InputDecoration(
+          labelText: 'Search donation or donor reference',
+          suffixIcon: IconButton(icon: const Icon(Icons.search), onPressed: _load),
+        ),
+        onSubmitted: (_) => _load(),
+      )),
       SectionCard(
-        title: 'Available bags (${free.length})',
+        title: 'Eligible donations (${_available.length})',
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          FilledButton.icon(
-            style: wideButton,
-            onPressed: _selected.isEmpty || _bottles.length >= maxBottles ? null : _pour,
-            icon: const Icon(Icons.local_drink),
-            label: Text('Pour ${_selected.length} into a bottle (${formatMl(selectedMl)})'),
-          ),
           if (_loading) const LinearProgressIndicator(),
-          if (!_loading && free.isEmpty) const EmptyState('No more eligible bags.'),
-          for (final b in free)
+          if (!_loading && _available.isEmpty) const EmptyState('No unassigned Stage B donations.'),
+          for (final d in _available)
             CheckboxListTile(
               contentPadding: EdgeInsets.zero,
-              value: _selected.contains('${b['_id']}'),
-              onChanged: (v) => setState(() => v == true ? _selected.add('${b['_id']}') : _selected.remove('${b['_id']}')),
-              title: Text('${b['bagCode']} · ${ml(b['currentVolumeMl'])}'),
-              subtitle: Text('${mapOf(b['donation'])['donationCode'] ?? ''} · ${b['facility']} / ${b['storageUnit']} · stored ${day(b['storageDate'])}'),
+              value: _selected.contains('${d['_id']}'),
+              onChanged: d['eligible'] == false
+                  ? null
+                  : (v) => setState(() => v == true ? _selected.add('${d['_id']}') : _selected.remove('${d['_id']}')),
+              title: Text('${d['donationCode']} · ${donationVolumeText(d)}'),
+              subtitle: Text([
+                donorReferenceText(d['donor']),
+                'collected ${day(d['collectionDate'])}',
+                milkStageLabel(d['milkStage']),
+                if (d['problem'] != null) '${d['problem']}',
+              ].join(' · ')),
             ),
         ]),
       ),
+      SwitchListTile(
+        title: const Text('Show donations already in a batch'),
+        value: _showAssigned,
+        onChanged: (v) => setState(() => _showAssigned = v),
+      ),
+      if (_showAssigned)
+        SectionCard(
+          title: 'Already assigned (${_assigned.length})',
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            for (final d in _assigned)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.lock_outline),
+                title: Text('${d['donationCode']} · ${donationVolumeText(d)}'),
+                subtitle: Text('${donorReferenceText(d['donor'])} · batch ${mapOf(d['batch'])['batchNumber'] ?? '—'}'),
+              ),
+          ]),
+        ),
     ]);
   }
 }
@@ -227,9 +296,10 @@ class _BatchCreateMobileState extends State<BatchCreateMobile> {
   final lab = u.can(['laboratory.manage']);
   return switch (status) {
     'PrePasteurizationTesting' when lab => ('Pre-pasteurization test', 'pre-pasteurization', ['Passed', 'Failed'], 'result', false, false),
-    'Pasteurization' when past => ('Pasteurization', 'pasteurization', ['Completed', 'Failed'], 'status', false, false),
+    // Completing pasteurization moves the batch to its Pasteurized fridge (Stage C).
+    'Pasteurization' when past => ('Pasteurization', 'pasteurization', ['Completed', 'Failed'], 'status', true, false),
     'PostPasteurizationTesting' when lab => ('Post-pasteurization test', 'post-pasteurization', ['Passed', 'Failed'], 'result', false, false),
-    'Cooling' when past => ('Cooling', 'cooling', ['Completed', 'Failed'], 'status', true, false),
+    'Cooling' when past => ('Cooling', 'cooling', ['Completed', 'Failed'], 'status', false, false),
     'PendingApproval' when u.canDo('batches', 'approve') => ('Final approval', 'approval', ['Approved', 'Rejected'], 'decision', false, true),
     _ => null,
   };
@@ -256,7 +326,8 @@ class _BatchDetailMobileState extends State<BatchDetailMobile> {
   }
 
   Future<void> _deleteDraft() async {
-    final ok = await showConfirmSheet(context, title: 'Delete draft?', message: 'The bags return to Awaiting pasteurization.', confirm: 'Delete', destructive: true);
+    final ok = await showConfirmSheet(context,
+        title: 'Delete draft?', message: 'Its donations stay in Stage B and can be selected into another batch.', confirm: 'Delete', destructive: true);
     if (!ok || !mounted) return;
     if (await runAction(context, () => _api.delete(_base), 'Draft deleted.') && mounted) milkLinkGo(context, Modules.batches.path);
   }
@@ -270,7 +341,7 @@ class _BatchDetailMobileState extends State<BatchDetailMobile> {
         final status = '${b['status']}';
         final p = mapOf(b['processing']);
         final next = batchNextStep(status, u);
-        final inventory = asMaps(b['bottleInventory']);
+        final canDonor = u.canDo('donors', 'view');
         final draft = status == 'Draft' && u.can(['pasteurization.manage']);
 
         Widget stage(String title, dynamic rec, String key) {
@@ -296,8 +367,19 @@ class _BatchDetailMobileState extends State<BatchDetailMobile> {
             title: '${b['batchNumber']}',
             status: batchStage(status),
             icon: Icons.science_outlined,
-            message: '${b['bottleCount']} bottle(s) · ${ml(b['totalVolumeMl'])} · created ${when(b['createdAt'])}',
+            message: '${b['donationCount'] ?? asMaps(b['donations']).length} donation(s) · ${asMaps(b['donors']).length} donor(s) · '
+                '${ml(b['totalVolumeMl'])} · created ${when(b['createdAt'])}'
+                '${b['stage'] == null ? '' : '\n${milkStageLabel(b['stage'])}'}'
+                '${mapOf(b['expiration'])['expirationDate'] == null ? '' : '\nExpires ${day(mapOf(b['expiration'])['expirationDate'])} · ${shelfLifeText(b['shelfLife'])}'}',
           ),
+          // The batch's permanent QR code (random token; set when the batch was created).
+          Inset(BatchQrCard(
+            api: _api,
+            batchId: widget.id,
+            batch: b,
+            // Same rule as the website: staff who handle batches or storage.
+            canPrint: canPrintBatchLabel(widget.auth.user!),
+          )),
           if (draft) ...[
             Inset(FilledButton.icon(
                 style: wideButton,
@@ -331,26 +413,67 @@ class _BatchDetailMobileState extends State<BatchDetailMobile> {
               stage('Final approval', p['finalApproval'], 'status'),
             ]),
           ),
+          // Traceability: every donation and the mother behind it.
           SectionCard(
-            title: 'Bottles',
+            title: 'Donations (${asMaps(b['donations']).length})',
             child: Column(children: [
-              for (final bt in asMaps(b['bottles']))
+              for (final d in asMaps(b['donations']))
                 ListTile(
                   contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.local_drink_outlined),
-                  title: Text('Bottle ${bt['bottleNumber']} · ${ml(bt['volumeMl'])}'),
-                  subtitle: Text(asMaps(bt['bags']).map((x) => '${x['bagCode']} (${ml(x['volumeMl'])})').join(', ')),
-                  trailing: () {
-                    final inv = inventory.where((i) => i['bottleNumber'] == bt['bottleNumber']).toList();
-                    return inv.isEmpty ? null : StatusBadge('${inv.first['status']}');
-                  }(),
+                  leading: const Icon(Icons.water_drop_outlined),
+                  title: Text('${d['donationCode']} · ${donationVolumeText(d)}'),
+                  subtitle: Text('${donorReferenceText(d['donor'])} · collected ${day(d['collectionDate'])} · ${milkStageLabel(d['milkStage'])}'),
+                  trailing: StatusBadge(inventoryStateLabel(d['inventoryState'])),
+                  onTap: () => milkLinkGo(context, '/app/donations/${d['_id'] ?? d['id']}'),
+                ),
+            ]),
+          ),
+          SectionCard(
+            title: 'Donors (${asMaps(b['donors']).length})',
+            child: Column(children: [
+              for (final dn in asMaps(b['donors']))
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.badge_outlined),
+                  title: Text(donorReferenceText(dn)),
+                  trailing: canDonor ? const Icon(Icons.chevron_right) : null,
+                  onTap: canDonor
+                      ? () => Navigator.of(context).push(MaterialPageRoute(
+                            builder: (_) => Scaffold(
+                              appBar: AppBar(title: Text('${dn['donorCode']}')),
+                              body: ListView(padding: const EdgeInsets.all(16), children: [
+                                DonorIdCard(api: _api, donorId: '${dn['_id']}', canViewPersonal: canDonor),
+                              ]),
+                            ),
+                          ))
+                      : null,
+                ),
+            ]),
+          ),
+          SectionCard(
+            title: 'Dispensing',
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              FactList([
+                ('Available', ml(b['availableVolumeMl'])),
+                ('Reserved', ml(b['reservedVolumeMl'])),
+                ('Dispensed', ml(b['dispensedVolumeMl'])),
+                if (((b['discardedVolumeMl'] as num?) ?? 0) > 0) ('Discarded', ml(b['discardedVolumeMl'])),
+              ]),
+              for (final r in asMaps(b['dispensingRecords']))
+                ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: Text('${r['requestNumber']} · ${ml(r['quantityMl'])}'),
+                  subtitle: Text([requestLabel(r['status']), if (r['dispensedAt'] != null) 'dispensed ${day(r['dispensedAt'])}'].join(' · ')),
                 ),
             ]),
           ),
           SectionCard(
             title: 'Details',
             child: FactList([
-              ('Donations', asMaps(b['donations']).map((d) => d['donationCode']).join(', ')),
+              ('Lab verification', '${b['labStatus'] ?? 'Pending'}'),
+              ('Final approval', '${b['approvalStatus'] ?? 'Pending'}'),
+              if (b['storageUnit'] != null) ('Pasteurized fridge', '${b['facility'] ?? ''} / ${b['storageUnit']}'),
               ('Notes', b['notes']?.toString()),
             ]),
           ),
@@ -392,13 +515,17 @@ class _BatchStepSheetState extends State<BatchStepSheet> {
   final _notes = TextEditingController();
   String? _unitId;
   DateTime? _expires;
+  /// Shelf life in months from the approved storage policy. Blank uses the
+  /// configured policy (the server enforces that one of these exists).
+  final _shelfMonths = TextEditingController();
   final List<LabTestEntry> _tests = [LabTestEntry()];
   final _machine = TextEditingController();
   final _temp = TextEditingController();
   final _hold = TextEditingController();
 
   bool get _lab => widget.field == 'result';
-  bool get _pasteurizer => widget.field == 'status' && !widget.needsUnit;
+  /// Only the pasteurization step asks for the Pasteurized fridge.
+  bool get _pasteurizer => widget.field == 'status' && widget.needsUnit;
 
   String? get _stepError {
     if (_lab) return labStepError(_outcome, _tests);
@@ -409,6 +536,7 @@ class _BatchStepSheetState extends State<BatchStepSheet> {
   @override
   void dispose() {
     _notes.dispose();
+    _shelfMonths.dispose();
     _machine.dispose();
     _temp.dispose();
     _hold.dispose();
@@ -421,7 +549,10 @@ class _BatchStepSheetState extends State<BatchStepSheet> {
     if (_outcome == null) return false;
     if (_stepError != null) return false;
     if (widget.needsUnit && _positive && _unitId == null) return false;
-    if (widget.approval && _positive && _expires == null) return false;
+    if (widget.approval && _positive && _shelfMonths.text.trim().isNotEmpty) {
+      final m = int.tryParse(_shelfMonths.text.trim());
+      if (m == null || m < 1 || m > 120) return false;
+    }
     if (widget.approval && !_positive && _notes.text.trim().isEmpty) return false;
     return true;
   }
@@ -485,12 +616,26 @@ class _BatchStepSheetState extends State<BatchStepSheet> {
         Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(_stepError!, style: TextStyle(color: Theme.of(context).colorScheme.error))),
       if (widget.needsUnit && _positive)
         StorageUnitField(
-            api: widget.api, value: _unitId, purpose: 'PasteurizedStorage', label: 'Freezer for the cooled bottles', onChanged: (v) => setState(() => _unitId = v)),
+            api: widget.api,
+            value: _unitId,
+            storageType: 'Pasteurized',
+            label: 'Pasteurized fridge for the batch (Stage C)',
+            onChanged: (v) => setState(() => _unitId = v)),
       if (widget.approval && _positive)
+        TextField(
+          controller: _shelfMonths,
+          keyboardType: TextInputType.number,
+          decoration: const InputDecoration(
+            labelText: 'Shelf life (months, approved storage policy)',
+            helperText: 'Counted from pasteurization. Blank: configured policy or a date below.',
+          ),
+          onChanged: (_) => setState(() {}),
+        ),
+      if (widget.approval && _positive && _shelfMonths.text.trim().isEmpty)
         OutlinedButton.icon(
           style: wideOutlined,
           icon: const Icon(Icons.event),
-          label: Text(_expires == null ? 'Expiration date (from the official protocol)' : 'Expires ${formatDate(_expires)}'),
+          label: Text(_expires == null ? 'Or set an exact expiration date' : 'Expires ${formatDate(_expires)}'),
           onPressed: () async {
             final now = DateTime.now();
             final d = await showDatePicker(
@@ -518,7 +663,8 @@ class _BatchStepSheetState extends State<BatchStepSheet> {
                     'temperatureC': double.parse(_temp.text.trim()),
                     'holdMinutes': double.parse(_hold.text.trim()),
                   },
-                  if (widget.approval && _positive) 'expirationDate': DateTime(_expires!.year, _expires!.month, _expires!.day, 23, 59).toUtc().toIso8601String(),
+                  if (widget.approval && _positive && _shelfMonths.text.trim().isNotEmpty) 'shelfLifeMonths': int.parse(_shelfMonths.text.trim()),
+                  if (widget.approval && _positive && _shelfMonths.text.trim().isEmpty && _expires != null) 'expirationDate': DateTime(_expires!.year, _expires!.month, _expires!.day, 23, 59).toUtc().toIso8601String(),
                 })
             : null,
         child: const Text('Save'),

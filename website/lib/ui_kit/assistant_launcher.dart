@@ -22,6 +22,12 @@ class _AssistantLauncherState extends State<AssistantLauncher> {
   // Built by the Overlay below, not by this State: rebuild it explicitly.
   late final OverlayEntry _entry = OverlayEntry(builder: _layer);
 
+  // The page (router navigator) is the Overlay's bottom entry, so there is one
+  // theater for the whole app instead of a second full-screen Overlay stacked
+  // over the navigator (which left a _RenderTheater unlaid-out during focus
+  // and hit-test passes on the web).
+  late final OverlayEntry _page = OverlayEntry(builder: (_) => widget.child, opaque: true, maintainState: true);
+
   void _setOpen(bool v) {
     setState(() => _open = v);
     _entry.markNeedsBuild();
@@ -39,15 +45,15 @@ class _AssistantLauncherState extends State<AssistantLauncher> {
     // Overlay (for tooltips and text selection) and Material. The Overlay
     // always stays in the tree (an entry cannot move between overlays);
     // hidden pages get an empty layer instead.
-    return Stack(children: [
-      Positioned.fill(child: widget.child),
-      Positioned.fill(child: Overlay(initialEntries: [_entry])),
-    ]);
+    return Overlay(initialEntries: [_page, _entry]);
   }
 
   @override
   void didUpdateWidget(AssistantLauncher old) {
     super.didUpdateWidget(old);
+    // The page entry is built by the Overlay: hand it the new child now
+    // (it is a descendant, so marking it during this build is allowed).
+    if (!identical(old.child, widget.child)) _page.markNeedsBuild();
     if (old.info.location != widget.info.location || old.info.user?.role != widget.info.user?.role) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _entry.markNeedsBuild();

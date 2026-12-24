@@ -1,213 +1,270 @@
-// Phase 6: pasteurization batches from cleared raw bags to released bottles.
-// MilkLink records each stage; staff decide outcomes under the official protocol.
-// No temperatures, durations or lab criteria are set here: staff enter the tests
-// they ran and the machine readings, and the server only checks they are consistent.
-const { MilkBatch, Inventory, StorageUnit, Counter } = require('../models');
+// Milk batches: staff select whole Stage B donation records into a batch, then
+// record pasteurization (Stage C), culture results and final approval (Stage D).
+// MilkLink records each step; staff decide outcomes under the official protocol.
+// No temperatures, durations, pooling or lab criteria are set here: staff enter
+// the tests they ran and the machine readings, and the server only checks they
+// are consistent. Batches are never created automatically.
+//
+// Traceability: donor -> donation -> batch -> processing records -> dispensing
+// (Request.allocations). Every batch keeps all of its donations and donors.
+const { MilkBatch, StorageUnit, Donation, Counter } = require('../models');
 const ApiError = require('../utils/ApiError');
 const { paginate, searchRegex, sortFrom } = require('../utils/query');
 const { withTransaction } = require('../utils/transaction');
 const { applyScope, assertInScope } = require('../utils/scope');
-const { nextStatus, bottlePlanErrors, MAX_BOTTLES, MAX_BOTTLE_ML } = require('../utils/batchRules');
+const { nextStatus, batchPlanErrors, batchTotalMl, donorsOf } = require('../utils/batchRules');
+const { donorRef } = require('../utils/donorPrivacy');
 const audit = require('./auditService');
+const env = require('../config/env');
+const rules = require('../utils/workflowRules');
+const donationStages = require('./donationStageService');
 
-const BAG_POPULATE = { path: 'donation', select: 'donationCode screeningStatus' };
+/**
+ * Expiration of an approved batch. Shelf life in months comes from the
+ * configured policy or from staff (approved protocol), counted from the
+ * pasteurization date. A directly entered date is used only when no shelf
+ * life is given. MilkLink never assumes a period.
+ */
+function batchExpiration(batch, input, now = new Date()) {
+  const months = input.shelfLifeMonths || env.policies.pasteurizedShelfLifeMonths;
+  const p = batch.processing.pasteurization || {};
+  const basisDate = p.completedAt || p.date || now;
+  if (months) {
+    const expirationDate = rules.expirationFromShelfLife(basisDate, months);
+    if (expirationDate <= now) throw ApiError.conflict('With this shelf life the batch is already expired. Check the shelf life and pasteurization date.');
+    return { shelfLifeMonths: months, basisDate, expirationDate, source: 'Policy' };
+  }
+  if (input.expirationDate) return { shelfLifeMonths: null, basisDate, expirationDate: input.expirationDate, source: 'Entered' };
+  throw ApiError.badRequest('Enter the shelf life in months from the approved storage policy', [{ field: 'shelfLifeMonths', message: 'Required' }]);
+}
 
-function bagEligibility(item) {
-  if (item.unitType !== 'Bag') return 'only raw bags can be batched';
-  if (item.status !== 'AwaitingPasteurization') return `${item.bagCode} is ${item.status}, not AwaitingPasteurization`;
-  if (item.pendingTransfer) return `${item.bagCode} has a pending transfer`;
-  if (!item.donation || item.donation.screeningStatus !== 'Cleared') return `${item.bagCode}: donor screening is not Cleared`;
+const DONOR_FIELDS = 'donorCode firstName middleName lastName';
+const DONATION_FIELDS = 'donationCode donor collectionDate storageDate totalVolume volumeUnit totalVolumeMl milkStage inventoryState donationStage batch facility storageUnit';
+
+/**
+ * Why a donation cannot go into a new batch, or null when it can: Stage B
+ * (donor Qualified and screening confirmed), in stock, not in any batch.
+ * Pooling compatibility beyond this is a staff decision under the approved
+ * procedure; MilkLink does not invent criteria.
+ */
+function donationProblem(d) {
+  const code = d.donationCode;
+  if (d.inventoryState !== 'InStock') return `${code} is ${d.inventoryState}`;
+  if (d.batch) return `${code} is already assigned to a batch`;
+  if (d.milkStage === 'RawAwaitingDonorScreening') return `${code}: donor screening is not confirmed yet (Stage A)`;
+  if (d.milkStage !== 'RawForPasteurization') return `${code} is not raw milk awaiting pasteurization (Stage B)`;
+  if (d.donationStage !== 'ScheduledForPasteurization') return `${code} is not waiting for pasteurization`;
   return null;
 }
 
-/** Raw bags ready for a batch, in the user's facilities. */
-async function eligibleBags(req) {
-  const filter = applyScope({ unitType: 'Bag', status: 'AwaitingPasteurization', pendingTransfer: null }, req.user, 'facility', 'facility');
-  const items = await Inventory.find(filter).select('-movements').populate(BAG_POPULATE).sort({ storageDate: 1 }).limit(500);
-  return items.filter((i) => !bagEligibility(i));
+function donationRow(user, d) {
+  const json = typeof d.toJSON === 'function' ? d.toJSON() : d;
+  return { ...json, donor: donorRef(user, json.donor) };
+}
+
+/**
+ * Donation records for the batch-selection screen. `assigned=false` (default)
+ * lists Stage B donations free to select; `assigned=true` lists Stage B-D
+ * donations already in a batch, so staff can tell them apart.
+ */
+async function eligibleDonations(req, query = {}) {
+  const base = { inventoryState: 'InStock' };
+  if (query.assigned === 'true') Object.assign(base, { batch: { $ne: null }, milkStage: { $in: ['RawForPasteurization', 'PasteurizedAwaitingCulture', 'PasteurizedForDispensing'] } });
+  else Object.assign(base, { batch: null, milkStage: 'RawForPasteurization', donationStage: 'ScheduledForPasteurization' });
+  if (query.donor) base.donor = query.donor;
+  const rx = searchRegex(query.q);
+  if (rx) base.donationCode = rx;
+  const filter = applyScope(base, req.user, 'facility', 'facility');
+  const items = await Donation.find(filter)
+    .select(DONATION_FIELDS)
+    .populate('donor', DONOR_FIELDS)
+    .populate('batch', 'batchNumber status stage')
+    .sort({ storageDate: 1 })
+    .limit(500);
+  return {
+    maxBatchVolumeMl: env.policies.batchMaxVolumeMl,
+    items: items.map((d) => ({ ...donationRow(req.user, d), eligible: !donationProblem(d), problem: donationProblem(d) })),
+  };
 }
 
 async function list(req, query, pagination) {
   const filter = {};
   if (query.status) filter.status = query.status;
+  if (query.stage) filter.stage = query.stage;
+  if (query.donor) filter.donors = query.donor;
+  if (query.storageUnit) filter.storageUnit = query.storageUnit;
   const rx = searchRegex(query.q);
-  if (rx) filter.$or = [{ batchNumber: rx }, { 'bottles.bags.bagCode': rx }];
-  const sort = sortFrom(query.sort, { batchNumber: 'batchNumber', createdAt: 'createdAt', status: 'status', totalVolumeMl: 'totalVolumeMl' }, { createdAt: -1 });
-  return paginate(MilkBatch, filter, pagination, { sort, select: '-bottles.bags -statusHistory', populate: { path: 'createdBy', select: 'fullName' } });
-}
-
-async function get(id) {
-  const batch = await MilkBatch.findById(id)
-    .populate('createdBy statusHistory.by processing.prePasteurization.recordedBy processing.pasteurization.recordedBy processing.postPasteurization.recordedBy processing.cooling.recordedBy processing.finalApproval.approvedBy', 'fullName')
-    .populate({
-      path: 'donations',
-      select: 'donationCode donor collectionStatus screeningStatus',
-      populate: { path: 'donor', select: 'donorCode firstName middleName lastName' },
-    });
-  if (!batch) throw ApiError.notFound('Batch not found');
-  const bottles = await Inventory.find({ batch: batch._id, unitType: 'Bottle' }).select('-movements').sort({ bottleNumber: 1 });
-  return { ...batch.toJSON(), bottleInventory: bottles.map((b) => b.toJSON()) };
-}
-
-/** Creates a Draft batch. Bags move to Processing so they cannot be batched twice. */
-async function create(req, { bottles, notes }) {
-  try {
-    return await withTransaction((session) => createInSession(req, { bottles, notes }, session));
-  } catch (err) {
-    if (err && err.code === 11000) throw ApiError.conflict('One of these bags is already in another batch');
-    throw err;
+  if (rx) {
+    const donations = await Donation.find({ donationCode: rx }).select('_id').limit(200).lean();
+    filter.$or = [{ batchNumber: rx }, { donations: { $in: donations.map((d) => d._id) } }];
   }
+  const sort = sortFrom(query.sort, { batchNumber: 'batchNumber', createdAt: 'createdAt', status: 'status', totalVolumeMl: 'totalVolumeMl' }, { createdAt: -1 });
+  const page = await paginate(MilkBatch, filter, pagination, {
+    sort,
+    select: '-statusHistory',
+    populate: [
+      { path: 'createdBy', select: 'fullName' },
+      { path: 'donations', select: 'donationCode totalVolumeMl' },
+      { path: 'donors', select: 'donorCode' },
+    ],
+  });
+  const now = new Date();
+  return {
+    ...page,
+    items: page.items.map((b) => {
+      const json = typeof b.toJSON === 'function' ? b.toJSON() : b;
+      const expirationDate = json.expiration && json.expiration.expirationDate;
+      return {
+        ...json,
+        donationReferences: (json.donations || []).map((d) => d.donationCode),
+        donorReferences: (json.donors || []).map((d) => d.donorCode),
+        shelfLife: rules.shelfLife(expirationDate, env.policies.nearExpiryDays, now),
+      };
+    }),
+  };
 }
 
-/** Same as create, inside a transaction the caller owns. */
-async function createInSession(req, { bottles, notes }, session) {
-      const ids = bottles.flatMap((b) => b.inventoryIds.map(String));
-      const items = await Inventory.find({ _id: { $in: ids } }).populate(BAG_POPULATE).session(session);
-      const bags = {};
-      for (const item of items) {
-        const reason = bagEligibility(item);
-        bags[String(item._id)] = { volumeMl: item.currentVolumeMl, eligible: !reason, reason, item };
-      }
-      const errors = bottlePlanErrors(bottles, bags);
-      if (errors.length) throw ApiError.badRequest(errors.join('; '));
-      for (const item of items) assertInScope(req.user, 'facility', item.facility);
-
-      const batchNumber = await Counter.next('BT', session);
-      const donations = [...new Set(items.map((i) => String(i.donation._id)))];
-      const [batch] = await MilkBatch.create(
-        [
-          {
-            batchNumber,
-            bottles: bottles.map((b, i) => ({
-              bottleNumber: i + 1,
-              volumeMl: b.volumeMl,
-              bags: b.inventoryIds.map((id) => {
-                const { item } = bags[String(id)];
-                return { donation: item.donation._id, bagCode: item.bagCode, volumeMl: item.currentVolumeMl };
-              }),
-            })),
-            donations,
-            assignedStaff: [req.user._id],
-            notes,
-            createdBy: req.user._id,
-            statusHistory: [{ to: 'Draft', by: req.user._id }],
-          },
-        ],
-        { session }
-      );
-
-      for (const item of items) {
-        item.movements.push({ type: 'StatusChange', by: req.user._id, previousStatus: item.status, newStatus: 'Processing', remarks: `Added to batch ${batchNumber}` });
-        item.status = 'Processing';
-        item.batch = batch._id;
-        await item.save({ session });
-      }
-      await audit.log({ req, action: 'batch.created', entityType: 'MilkBatch', entityId: batch._id, details: { bottles: batch.bottleCount, totalVolumeMl: batch.totalVolumeMl }, session });
-      return batch;
+/** One batch with every donation, every donor, processing records and dispensing ledger. */
+async function get(req, id) {
+  const batch = await MilkBatch.findById(id)
+    .populate('createdBy assignedStaff statusHistory.by processing.prePasteurization.recordedBy processing.pasteurization.recordedBy processing.postPasteurization.recordedBy processing.cooling.recordedBy processing.finalApproval.approvedBy', 'fullName')
+    .populate({ path: 'donations', select: `${DONATION_FIELDS} movements`, populate: [{ path: 'donor', select: DONOR_FIELDS }, { path: 'movements.by', select: 'fullName' }] })
+    .populate('donors', DONOR_FIELDS);
+  if (!batch) throw ApiError.notFound('Batch not found');
+  const json = batch.toJSON();
+  const dates = batch.donations.map((d) => d.collectionDate).filter(Boolean).sort((a, b) => a - b);
+  const { Request } = require('../models');
+  const dispensing = await Request.find({ 'allocations.batch': batch._id })
+    .select('requestNumber status allocations dispensing.releaseDate handover.handedOverAt')
+    .lean();
+  return {
+    ...json,
+    donations: json.donations.map((d) => ({ ...d, donor: donorRef(req.user, d.donor) })),
+    donors: json.donors.map((d) => donorRef(req.user, d)),
+    collectionDateFrom: dates[0] || null,
+    collectionDateTo: dates[dates.length - 1] || null,
+    shelfLife: rules.shelfLife(json.expiration && json.expiration.expirationDate, env.policies.nearExpiryDays, new Date()),
+    // Dispensing records drawn from this batch (recipient names are not included here).
+    dispensingRecords: dispensing.map((r) => ({
+      requestNumber: r.requestNumber,
+      status: r.status,
+      quantityMl: r.allocations.filter((a) => String(a.batch) === String(batch._id)).reduce((s, a) => s + a.quantityMl, 0),
+      dispensedAt: r.dispensing && r.dispensing.releaseDate,
+      handedOverAt: r.handover && r.handover.handedOverAt,
+    })),
+  };
 }
 
 /**
- * Called when a donation's screening is Cleared: its stored bags move to
- * AwaitingPasteurization and go into Draft batches, one bag per bottle with the
- * bag's volume as the planned fill. Staff review the Draft before starting it.
- * Bags over the bottle limit, or with a pending transfer, stay for manual batching.
- * Returns { batches, skipped }.
+ * Creates a Draft batch from the donations staff selected. In one transaction:
+ * every donation is re-checked, the total is computed from the stored actual
+ * volumes (never from the client), the batch gets a permanent reference and QR
+ * token, and each donation is claimed atomically (batch: null -> this batch),
+ * so a donation can never end up in two batches.
  */
-async function autoBatchDonation(req, donation, session) {
-  const items = await Inventory.find({ donation: donation._id, unitType: 'Bag', status: 'PendingScreening', batch: null }).session(session);
-  const ready = [];
-  const skipped = [];
-  // Pasteurization freezer per facility: the first active unit with purpose AwaitingPasteurization.
-  const freezers = {};
-  const freezerFor = async (facility) => {
-    if (!(facility in freezers)) {
-      freezers[facility] = await StorageUnit.findOne({ facility, purpose: 'AwaitingPasteurization', active: true }).sort({ code: 1 }).session(session);
-    }
-    return freezers[facility];
-  };
-  for (const item of items) {
-    if (item.pendingTransfer) {
-      skipped.push(`${item.bagCode} has a pending transfer`);
-      continue;
-    }
-    const unit = await freezerFor(item.facility);
-    if (unit && unit.code !== item.storageUnit) {
-      const from = `${item.facility} / ${item.storageUnit}`;
-      const to = `${unit.facility} / ${unit.code}`;
-      item.movements.push({
-        type: 'Transfer',
-        by: req.user._id,
-        quantityMl: item.currentVolumeMl,
-        previousLocation: from,
-        newLocation: to,
-        previousStatus: item.status,
-        newStatus: 'AwaitingPasteurization',
-        receivingConfirmedBy: req.user._id,
-        receivingConfirmedAt: new Date(),
-        remarks: 'Moved automatically: donor screening cleared',
-      });
-      item.storageUnit = unit.code;
-    } else {
-      // No dedicated pasteurization freezer (the usual case since fridges are only
-      // Unpasteurized or Pasteurized): the bag stays in the fridge it was received into.
-      item.movements.push({ type: 'StatusChange', by: req.user._id, previousStatus: item.status, newStatus: 'AwaitingPasteurization', remarks: 'Donor screening cleared' });
-    }
-    item.status = 'AwaitingPasteurization';
-    await item.save({ session });
-    if (item.currentVolumeMl > MAX_BOTTLE_ML) skipped.push(`${item.bagCode} is over ${MAX_BOTTLE_ML} mL; batch it manually`);
-    else ready.push(item);
-  }
+async function create(req, { donationIds, notes }) {
+  return withTransaction(async (session) => {
+    const donations = await Donation.find({ _id: { $in: donationIds } }).select(DONATION_FIELDS).session(session);
+    const byId = Object.fromEntries(donations.map((d) => [String(d._id), { volumeMl: d.totalVolumeMl, problem: donationProblem(d) }]));
+    const { errors } = batchPlanErrors(donationIds, byId, env.policies.batchMaxVolumeMl);
+    if (errors.length) throw ApiError.badRequest(errors.join('; '));
+    for (const d of donations) assertInScope(req.user, 'facility', d.facility);
 
-  const batches = [];
-  for (let i = 0; i < ready.length; i += MAX_BOTTLES) {
-    const chunk = ready.slice(i, i + MAX_BOTTLES);
-    const bottles = chunk.map((item) => ({ volumeMl: item.currentVolumeMl, inventoryIds: [item._id] }));
-    batches.push(await createInSession(req, { bottles, notes: `Created automatically when donation ${donation.donationCode} was cleared` }, session));
-  }
-  return { batches, skipped };
+    const batchNumber = await Counter.next('BT', session);
+    const totalVolumeMl = batchTotalMl(donations);
+    const donors = donorsOf(donations);
+    const ids = donations.map((d) => d._id);
+    const now = new Date();
+    const [batch] = await MilkBatch.create(
+      [
+        {
+          batchNumber,
+          donations: ids,
+          donors,
+          totalVolumeMl,
+          assignedStaff: [req.user._id],
+          status: 'Draft',
+          stage: rules.BATCH_STAGE.Draft,
+          notes,
+          createdBy: req.user._id,
+          statusHistory: [{ to: 'Draft', by: req.user._id, at: now, note: `${ids.length} donation(s), ${totalVolumeMl} mL` }],
+        },
+      ],
+      { session }
+    );
+
+    // Atomic claim: only donations still unassigned, in stock and in Stage B.
+    const claimed = await Donation.updateMany(
+      { _id: { $in: ids }, batch: null, inventoryState: 'InStock', milkStage: 'RawForPasteurization' },
+      {
+        $set: { batch: batch._id },
+        $addToSet: { assignedPersonnel: req.user._id },
+        $push: { movements: { activity: 'AddedToBatch', at: now, by: req.user._id, fromStage: 'RawForPasteurization', toStage: 'RawForPasteurization', batch: batch._id, remarks: `Selected into batch ${batchNumber}` } },
+      },
+      { session }
+    );
+    if (claimed.modifiedCount !== ids.length) throw ApiError.conflict('One of these donations was just added to another batch. Refresh and choose again.');
+
+    await audit.log({ req, action: 'batch.created', entityType: 'MilkBatch', entityId: batch._id, details: { batchNumber, donations: ids.length, donors: donors.length, totalVolumeMl }, session });
+    for (const d of donations) {
+      await audit.log({ req, action: 'donation.assigned_to_batch', entityType: 'Donation', entityId: d._id, details: { donationCode: d.donationCode, batchNumber }, session });
+    }
+    return batch;
+  });
 }
 
-/** Returns the batch's raw bags to a status, e.g. on rejection or draft deletion. */
-async function releaseBags(batch, status, remarks, by, session) {
-  const items = await Inventory.find({ batch: batch._id, unitType: 'Bag', status: 'Processing' }).session(session);
-  for (const item of items) {
-    item.movements.push({ type: 'StatusChange', by, previousStatus: item.status, newStatus: status, remarks });
-    item.status = status;
-    await item.save({ session });
-  }
-}
-
-/** Deletes a Draft batch and returns its bags to AwaitingPasteurization. */
+/** Deletes a Draft batch (not started); its donations stay in Stage B, free to select again. */
 async function removeDraft(req, id) {
   return withTransaction(async (session) => {
     const batch = await MilkBatch.findById(id).session(session);
     if (!batch) throw ApiError.notFound('Batch not found');
-    if (batch.status !== 'Draft') throw ApiError.conflict('Only Draft batches can be deleted');
-    await releaseBags(batch, 'AwaitingPasteurization', `Batch ${batch.batchNumber} draft deleted`, req.user._id, session);
-    await Inventory.updateMany({ batch: batch._id, unitType: 'Bag' }, { $set: { batch: null } }, { session });
+    if (batch.status !== 'Draft') throw ApiError.conflict('Only Draft batches can be deleted. Batch membership is locked once processing starts.');
+    await Donation.updateMany(
+      { batch: batch._id },
+      {
+        $set: { batch: null },
+        $push: { movements: { activity: 'RemovedFromBatch', at: new Date(), by: req.user._id, fromStage: 'RawForPasteurization', toStage: 'RawForPasteurization', batch: batch._id, remarks: `Batch ${batch.batchNumber} draft deleted` } },
+      },
+      { session }
+    );
     await MilkBatch.deleteOne({ _id: batch._id }, { session });
-    await audit.log({ req, action: 'batch.draft_deleted', entityType: 'MilkBatch', entityId: batch._id, details: { batchNumber: batch.batchNumber }, session });
+    await audit.log({ req, action: 'batch.draft_deleted', entityType: 'MilkBatch', entityId: batch._id, details: { batchNumber: batch.batchNumber, donations: batch.donations.length }, session });
     return { deleted: true };
   });
 }
 
+/** Checks the fridge for the pasteurized batch: active, Pasteurized, in scope, with room. */
+async function pasteurizedFridge(req, storageUnitId, volumeMl, session) {
+  const unit = await StorageUnit.findOneAndUpdate({ _id: storageUnitId }, { $set: { lastReceivedAt: new Date() } }, { returnDocument: 'after', session });
+  if (!unit || !unit.active) throw ApiError.badRequest('Choose an active Pasteurized fridge for the batch');
+  if (unit.storageType !== 'Pasteurized') throw ApiError.badRequest(`${unit.code} is an Unpasteurized fridge. Pasteurized milk goes into a Pasteurized fridge.`);
+  assertInScope(req.user, 'facility', unit.facility);
+  if (unit.capacityMl != null) {
+    const occupied = (await require('./storageUnitService').occupiedByCode([unit.code], session))[unit.code] || 0;
+    if (volumeMl > unit.capacityMl - occupied) {
+      throw ApiError.conflict(`${unit.code} has ${Math.max(unit.capacityMl - occupied, 0)} mL free; this batch needs ${volumeMl} mL. Choose another fridge.`);
+    }
+  }
+  return unit;
+}
+
 /**
- * Advances a batch one step. On rejection, raw bags go to Quarantine (before
- * bottling) or bottles go to Quarantine (after), for staff to decide on disposal.
+ * Advances a batch one step. Each step records its processing data, moves the
+ * batch to the stage of its new status (BATCH_STAGE) and moves every donation
+ * in it to the same Stage A-D. Rejection discards the batch's milk.
  */
 async function advance(req, id, step, outcome, input = {}) {
-  let unit = null;
-  if (step === 'cooling' && outcome === 'Completed') {
-    unit = await StorageUnit.findById(input.storageUnitId);
-    if (!unit || !unit.active) throw ApiError.badRequest('Choose an active storage unit for the cooled bottles');
-    assertInScope(req.user, 'facility', unit.facility);
-  }
-
   return withTransaction(async (session) => {
     const batch = await MilkBatch.findById(id).session(session);
     if (!batch) throw ApiError.notFound('Batch not found');
     const { next, error } = nextStatus(batch.status, step, outcome);
     if (error) throw ApiError.conflict(error);
+
+    let fridge = null;
+    if (step === 'pasteurization' && outcome === 'Completed') {
+      if (!input.storageUnitId) throw ApiError.badRequest('Choose the Pasteurized fridge for the batch', [{ field: 'storageUnitId', message: 'Required' }]);
+      fridge = await pasteurizedFridge(req, input.storageUnitId, batch.totalVolumeMl, session);
+    }
 
     const now = new Date();
     const record = { date: input.date || now, notes: input.notes, recordedBy: req.user._id };
@@ -229,6 +286,10 @@ async function advance(req, id, step, outcome, input = {}) {
           completedAt: input.completedAt || (outcome === 'Completed' ? now : undefined),
           parameters: { temperatureC: input.temperatureC, holdMinutes: input.holdMinutes },
         };
+        if (fridge) {
+          batch.facility = fridge.facility;
+          batch.storageUnit = fridge.code;
+        }
         break;
       case 'post':
         p.postPasteurization = { ...record, result: outcome, tests: input.tests };
@@ -239,91 +300,59 @@ async function advance(req, id, step, outcome, input = {}) {
         if (outcome === 'Completed') batch.processingStatus = 'Completed';
         break;
       case 'approval':
-        // The status machine already blocks skipped stages; this re-checks the stored records.
+        // The status machine already blocks skipped steps; this re-checks the stored records.
         if (outcome === 'Approved') {
           const missing = [
             p.prePasteurization.result !== 'Passed' && 'pre-pasteurization test',
             p.pasteurization.status !== 'Completed' && 'pasteurization',
-            p.postPasteurization.result !== 'Passed' && 'post-pasteurization test',
+            p.postPasteurization.result !== 'Passed' && 'culture (post-pasteurization) test',
             p.cooling.status !== 'Completed' && 'cooling',
           ].filter(Boolean);
           if (missing.length) throw ApiError.conflict(`Cannot approve: ${missing.join(', ')} not completed and passed`);
         }
         p.finalApproval = { status: outcome, approvedBy: req.user._id, approvedAt: now, notes: input.notes };
+        if (outcome === 'Approved') {
+          batch.expiration = batchExpiration(batch, input, now);
+          // Stage D: the whole pooled volume becomes available for dispensing.
+          batch.availableVolumeMl = batch.totalVolumeMl;
+        }
         batch.approvalStatus = outcome;
         break;
       default:
         break;
     }
     if (outcome === 'Failed') batch.processingStatus = 'Failed';
-    batch.statusHistory.push({ from: batch.status, to: next, by: req.user._id, note: input.notes });
+    if (!batch.assignedStaff.some((s) => String(s) === String(req.user._id))) batch.assignedStaff.push(req.user._id);
+    const from = batch.status;
+    const fromStage = batch.stage;
+    batch.statusHistory.push({ from, to: next, by: req.user._id, note: input.notes });
     batch.status = next;
+    batch.stage = rules.BATCH_STAGE[next];
+    if (next === 'Rejected') batch.discardedVolumeMl = batch.totalVolumeMl;
     await batch.save({ session });
 
-    if (step === 'cooling' && outcome === 'Completed') await bottle(req, batch, unit, session);
-    if (next === 'Approved') await releaseBottles(req, batch, input.expirationDate, session);
+    // Every donation follows its batch through the stages.
+    const remarks = `Batch ${batch.batchNumber}: ${next}`;
     if (next === 'Rejected') {
-      const remarks = `Batch ${batch.batchNumber} rejected at ${step}`;
-      await releaseBags(batch, 'Quarantine', remarks, req.user._id, session);
-      const bottles = await Inventory.find({ batch: batch._id, unitType: 'Bottle', status: 'PendingApproval' }).session(session);
-      for (const b of bottles) {
-        b.movements.push({ type: 'StatusChange', by: req.user._id, previousStatus: b.status, newStatus: 'Quarantine', remarks });
-        b.status = 'Quarantine';
-        await b.save({ session });
-      }
+      // Approved handling for rejected milk: the batch's donations are discarded with the reason.
+      await donationStages.closeInventory(batch.donations, 'Discarded', req.user._id, `${remarks} at ${step}${input.notes ? `: ${input.notes}` : ''}`, session, batch._id);
+    } else if (batch.stage !== fromStage) {
+      const activity = batch.stage === 'PasteurizedAwaitingCulture' ? 'Pasteurized' : batch.stage === 'PasteurizedForDispensing' ? 'Released' : 'StageChanged';
+      const extra = fridge ? { facility: fridge.facility, storageUnit: fridge.code } : {};
+      await donationStages.setMilkStage(batch.donations, batch.stage, req.user._id, remarks, session, { activity, batch: batch._id, extra, location: fridge ? `${fridge.facility} / ${fridge.code}` : undefined });
     }
-    await audit.log({ req, action: `batch.${step}`, entityType: 'MilkBatch', entityId: batch._id, details: { outcome, status: next }, session });
+    await donationStages.setStage(batch.donations, rules.BATCH_DONATION_STAGE[next], req.user._id, remarks, session);
+
+    await audit.log({
+      req,
+      action: `batch.${step}`,
+      entityType: 'MilkBatch',
+      entityId: batch._id,
+      details: { batchNumber: batch.batchNumber, outcome, from, status: next, stage: batch.stage, ...(next === 'Approved' ? { expiration: batch.expiration } : {}) },
+      session,
+    });
     return batch;
   });
 }
 
-/** After cooling: one Inventory record per bottle, PendingApproval. Raw bags are used up. */
-async function bottle(req, batch, unit, session) {
-  const now = new Date();
-  await Inventory.create(
-    batch.bottles.map((b) => ({
-      inventoryCode: `${batch.batchNumber}-B${String(b.bottleNumber).padStart(2, '0')}`,
-      unitType: 'Bottle',
-      batch: batch._id,
-      bottleNumber: b.bottleNumber,
-      initialVolumeMl: b.volumeMl,
-      currentVolumeMl: b.volumeMl,
-      facility: unit.facility,
-      storageUnit: unit.code,
-      storageDate: now,
-      status: 'PendingApproval',
-      movements: [
-        {
-          type: 'Received',
-          at: now,
-          by: req.user._id,
-          quantityMl: b.volumeMl,
-          newLocation: `${unit.facility} / ${unit.code}`,
-          newStatus: 'PendingApproval',
-          receivingConfirmedBy: req.user._id,
-          receivingConfirmedAt: now,
-          remarks: `Bottled from batch ${batch.batchNumber}`,
-        },
-      ],
-    })),
-    { session, ordered: true }
-  );
-  const bags = await Inventory.find({ batch: batch._id, unitType: 'Bag', status: 'Processing' }).session(session);
-  for (const bag of bags) {
-    bag.movements.push({ type: 'QuantityAdjustment', by: req.user._id, quantityMl: -bag.currentVolumeMl, previousStatus: 'Processing', newStatus: 'Processing', remarks: `Pooled into batch ${batch.batchNumber}` });
-    bag.currentVolumeMl = 0;
-    await bag.save({ session });
-  }
-}
-
-async function releaseBottles(req, batch, expirationDate, session) {
-  const bottles = await Inventory.find({ batch: batch._id, unitType: 'Bottle', status: 'PendingApproval' }).session(session);
-  for (const b of bottles) {
-    b.movements.push({ type: 'StatusChange', by: req.user._id, previousStatus: b.status, newStatus: 'Released', remarks: `Batch ${batch.batchNumber} approved` });
-    b.status = 'Released';
-    b.expirationDate = expirationDate;
-    await b.save({ session });
-  }
-}
-
-module.exports = { bagEligibility, eligibleBags, list, get, create, autoBatchDonation, removeDraft, advance };
+module.exports = { batchExpiration, donationProblem, eligibleDonations, list, get, create, removeDraft, advance };

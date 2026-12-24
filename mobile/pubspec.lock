@@ -41,6 +41,22 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.13.1"
+  barcode:
+    dependency: transitive
+    description:
+      name: barcode
+      sha256: "7b6729c37e3b7f34233e2318d866e8c48ddb46c1f7ad01ff7bb2a8de1da2b9f4"
+      url: "https://pub.dev"
+    source: hosted
+    version: "2.2.9"
+  bidi:
+    dependency: transitive
+    description:
+      name: bidi
+      sha256: "77f475165e94b261745cf1032c751e2032b8ed92ccb2bf5716036db79320637d"
+      url: "https://pub.dev"
+    source: hosted
+    version: "2.0.13"
   boolean_selector:
     dependency: transitive
     description:
@@ -484,6 +500,14 @@ packages:
       relative: true
     source: path
     version: "0.1.0"
+  mobile_scanner:
+    dependency: "direct main"
+    description:
+      name: mobile_scanner
+      sha256: "6bd92deb23694c548139892cd061c5099898dbadfc95a507f69860317a71a6c6"
+      url: "https://pub.dev"
+    source: hosted
+    version: "7.5.1"
   objective_c:
     dependency: transitive
     description:
@@ -508,6 +532,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.9.1"
+  path_parsing:
+    dependency: transitive
+    description:
+      name: path_parsing
+      sha256: "883402936929eac138ee0a45da5b0f2c80f89913e6dc3bf77eb65b84b409c6ca"
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.1.0"
   path_provider:
     dependency: transitive
     description:
@@ -556,6 +588,22 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.3.0"
+  pdf:
+    dependency: "direct main"
+    description:
+      name: pdf
+      sha256: dbd5790e1fd15aec61fa92583db8957511f16f761c3f57c1908a7b9b43ef0f2d
+      url: "https://pub.dev"
+    source: hosted
+    version: "3.14.0"
+  pdf_widget_wrapper:
+    dependency: transitive
+    description:
+      name: pdf_widget_wrapper
+      sha256: b7d53104b28be5f2b6038cb9e99c055c017654253d8f7408018afeee236773da
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.0.5"
   petitparser:
     dependency: transitive
     description:
@@ -588,6 +636,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "6.5.4"
+  printing:
+    dependency: "direct main"
+    description:
+      name: printing
+      sha256: "21401f203be8ae70852f471463e1d54b9bc875d7582fb800537bf15eb4534557"
+      url: "https://pub.dev"
+    source: hosted
+    version: "5.16.0"
   pub_semver:
     dependency: transitive
     description:
@@ -596,6 +652,22 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.2.1"
+  qr:
+    dependency: transitive
+    description:
+      name: qr
+      sha256: "2c0189dca64a3ab08dda7acd7911c89af2374f08eb4eaded3e8ef4609f3b9c8b"
+      url: "https://pub.dev"
+    source: hosted
+    version: "3.0.3"
+  qr_flutter:
+    dependency: "direct main"
+    description:
+      name: qr_flutter
+      sha256: "5095f0fc6e3f71d08adef8feccc8cea4f12eec18a2e31c2e8d82cb6019f4b097"
+      url: "https://pub.dev"
+    source: hosted
+    version: "4.1.0"
   record_use:
     dependency: transitive
     description:

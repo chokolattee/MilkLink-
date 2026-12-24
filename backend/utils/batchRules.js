@@ -1,6 +1,8 @@
 // Pure batch rules (no DB imports) so they can be unit-tested.
-const MAX_BOTTLES = 46;
-const MAX_BOTTLE_ML = 250;
+//
+// A batch is made of whole donation records chosen by staff. A donation is
+// never split between batches and its volume is never divided into bags or
+// bottles: the batch total is the sum of its donations' actual collected volumes.
 
 // step -> { from, outcomes: { outcome: nextStatus } }
 const STEPS = {
@@ -23,36 +25,47 @@ function nextStatus(current, step, outcome) {
 }
 
 /**
- * Checks a bottle plan. `bags` maps inventoryId -> { volumeMl, eligible, reason }.
- * Each bag goes whole into exactly one bottle. The bottle volume is the measured
- * fill volume, which cannot exceed the bags poured into it.
+ * Checks the donations chosen for a batch. `donations` maps donationId ->
+ * { volumeMl, problem } (problem is null when the donation may be batched).
+ * `maxMl` is the approved batch limit, or null for none.
+ * Returns { errors, totalMl }.
  */
-function bottlePlanErrors(bottles, bags) {
+function batchPlanErrors(donationIds, donations, maxMl = null) {
   const errors = [];
-  if (!Array.isArray(bottles) || bottles.length === 0) errors.push('Add at least one bottle');
-  if (bottles.length > MAX_BOTTLES) errors.push(`A batch holds at most ${MAX_BOTTLES} bottles`);
-  const seen = new Set();
-  bottles.forEach((b, i) => {
-    const n = i + 1;
-    if (!(b.volumeMl > 0)) errors.push(`Bottle ${n}: volume must be greater than 0`);
-    if (b.volumeMl > MAX_BOTTLE_ML) errors.push(`Bottle ${n}: at most ${MAX_BOTTLE_ML} mL`);
-    if (!b.inventoryIds || b.inventoryIds.length === 0) errors.push(`Bottle ${n}: add at least one bag`);
-    let poured = 0;
-    for (const id of b.inventoryIds || []) {
-      const key = String(id);
-      if (seen.has(key)) errors.push(`Bottle ${n}: a bag is used more than once`);
-      seen.add(key);
-      const bag = bags[key];
-      if (!bag) {
-        errors.push(`Bottle ${n}: bag not found`);
-        continue;
-      }
-      if (!bag.eligible) errors.push(`Bottle ${n}: ${bag.reason}`);
-      poured += bag.volumeMl;
+  if (!Array.isArray(donationIds) || donationIds.length === 0) errors.push('Choose at least one donation');
+  if (new Set((donationIds || []).map(String)).size !== (donationIds || []).length) errors.push('A donation is chosen twice');
+  let totalMl = 0;
+  for (const id of donationIds || []) {
+    const d = donations[String(id)];
+    if (!d) {
+      errors.push('A chosen donation was not found');
+      continue;
     }
-    if (b.volumeMl > poured + 1e-9) errors.push(`Bottle ${n}: volume is more than its bags hold (${poured} mL)`);
-  });
-  return errors;
+    if (d.problem) errors.push(d.problem);
+    totalMl += d.volumeMl;
+  }
+  totalMl = Math.round(totalMl * 100) / 100;
+  if (maxMl && totalMl > maxMl) errors.push(`A batch holds at most ${maxMl} mL under the approved procedure; this selection is ${totalMl} mL`);
+  return { errors, totalMl };
 }
 
-module.exports = { MAX_BOTTLES, MAX_BOTTLE_ML, STEPS, nextStatus, bottlePlanErrors };
+/** Sum of the donations' actual collected volumes, in mL (never a client-sent total). */
+function batchTotalMl(donations) {
+  return Math.round((donations || []).reduce((s, d) => s + (Number(d.totalVolumeMl) || 0), 0) * 100) / 100;
+}
+
+/** Distinct donor ids of the donations, in first-seen order: every mother in the batch. */
+function donorsOf(donations) {
+  const seen = new Set();
+  const out = [];
+  for (const d of donations || []) {
+    const id = d.donor && d.donor._id ? d.donor._id : d.donor;
+    if (id && !seen.has(String(id))) {
+      seen.add(String(id));
+      out.push(id);
+    }
+  }
+  return out;
+}
+
+module.exports = { STEPS, nextStatus, batchPlanErrors, batchTotalMl, donorsOf };

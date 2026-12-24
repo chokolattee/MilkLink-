@@ -70,4 +70,20 @@ async function addScreening(req, res) {
   created(res, await donorService.addScreeningResult(req, req.params.id, req.valid.body));
 }
 
-module.exports = { submit, list, getOne, mine, review, pdf, retryPdf, addScreening };
+async function correctScreening(req, res) {
+  ok(res, await donorService.correctScreeningResult(req, req.params.id, req.params.resultId, req.valid.body));
+}
+
+async function uploadLabDocument(req, res) {
+  created(res, await donorService.uploadLabDocument(req, req.params.id, req.file));
+}
+
+async function uploadRequirement(req, res) {
+  created(res, await recipientService.uploadRequirement(req, req.params.id, req.params.type, req.file));
+}
+
+async function verifyRequirement(req, res) {
+  ok(res, await recipientService.verifyRequirement(req, req.params.id, req.params.type, req.valid.body));
+}
+
+module.exports = { submit, list, getOne, mine, review, pdf, retryPdf, addScreening, correctScreening, uploadLabDocument, uploadRequirement, verifyRequirement };

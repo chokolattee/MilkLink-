@@ -16,13 +16,35 @@ const pdfStateSchema = new Schema(
   { _id: false }
 );
 
+/** One staff correction to a manually encoded laboratory result. */
+const screeningEditSchema = new Schema(
+  {
+    by: { type: ObjectId, ref: 'User', required: true },
+    at: { type: Date, default: Date.now },
+    // Previous values of the fields that changed, kept for traceability.
+    previous: { type: Schema.Types.Mixed },
+    reason: { type: String, maxlength: 500 },
+  },
+  { _id: false }
+);
+
+/**
+ * A laboratory result encoded manually by authorized staff (no OCR). The
+ * laboratory document stays attached for reference and verification.
+ */
 const screeningResultSchema = new Schema({
   test: { type: String, required: true, trim: true, maxlength: 150 },
   result: { type: String, enum: statuses.labResults, required: true },
   date: { type: Date, required: true },
   notes: { type: String, maxlength: 1000 },
+  laboratory: { type: String, trim: true, maxlength: 150 },
+  labReference: { type: String, trim: true, maxlength: 100 },
+  document: { type: ObjectId, ref: 'File' },
   recordedBy: { type: ObjectId, ref: 'User', required: true },
   recordedAt: { type: Date, default: Date.now },
+  updatedBy: { type: ObjectId, ref: 'User' },
+  updatedAt: { type: Date },
+  edits: { type: [screeningEditSchema], default: [] },
 });
 
 const reviewNoteSchema = new Schema({

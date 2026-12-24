@@ -35,18 +35,26 @@ donations.use(authenticate());
 donations.get('/mine', requireProfile('donor'), c.myDonations);
 donations.post('/', can('donations:create'), validate(v.createDonation), c.createDonation);
 donations.get('/', can('donations:view'), validate(v.listDonations, 'query'), c.listDonations);
+// Donation QR scan: before '/:id' so it is not read as an id.
+donations.post('/qr/resolve', can('donations:view'), validate(v.qrResolve), c.resolveDonationQr);
 donations.get('/:id', id, can('donations:view'), c.getDonation);
-donations.post('/:id/receive', id, can('donations:edit'), validate(v.receive), c.receiveDonation);
-donations.patch('/:id/screening', id, can('donations:review'), validate(v.screening), c.setScreening);
+donations.get('/:id/qr', id, can('donations:view'), c.donationQr);
+// Recording the collection stores the milk; its stages then move only with the
+// donor screening decision and the batch steps (no separate receive or screening action).
 donations.post('/:id/waiver', id, can('donations:edit'), handleUpload(upload.single('file')), c.attachWaiver);
+// Correct the actual collected volume, only before processing starts (reason required).
+donations.post('/:id/volume', id, can('donations:edit'), validate(v.correctVolume), c.correctDonationVolume);
 
-// Inventory is read-only here; stock changes happen through donations, batches and dispensing.
+// Donation inventory (one record per donation, Stage A-D). Stages change only
+// through the screening decision, batches and dispensing. The one manual action
+// is discarding raw milk that cannot go on.
 const inventory = express.Router();
 inventory.use(authenticate());
 inventory.get('/', can('storage:view', 'batches:view', 'dispensing:view'), validate(v.listInventory, 'query'), c.listInventory);
-inventory.get('/collections', can('storage:view'), validate(v.listStoredCollections, 'query'), c.storedCollections);
-inventory.get('/summary', can('storage:view', 'dispensing:view'), c.inventorySummary);
+// Volume per storage stage A-D, with expired and near-expiration volume.
+inventory.get('/stages', can('storage:view', 'batches:view', 'dispensing:view'), c.inventoryStages);
 inventory.get('/:id', id, can('storage:view', 'batches:view', 'dispensing:view'), c.getInventory);
+inventory.post('/:id/discard', id, can('storage:edit'), validate(v.discard), c.discardInventory);
 
 const storageUnits = express.Router();
 storageUnits.use(authenticate());
@@ -59,16 +67,20 @@ storageUnits.patch('/:id', id, can('storage:edit'), validate(v.updateUnit), c.up
 // approve gives final release, delete removes a batch that has not started.
 const batches = express.Router();
 batches.use(authenticate());
-batches.get('/eligible-bags', can('batches:create'), c.eligibleBags);
+// Donation records for staff selection into a new batch (assigned=true lists those already batched).
+batches.get('/eligible-donations', can('batches:create'), validate(v.eligibleDonations, 'query'), c.eligibleDonations);
 batches.get('/', can('batches:view'), validate(v.listBatches, 'query'), c.listBatches);
+// Batch QR: staff scan with the mobile app; the token resolves only for batches:view.
+batches.post('/qr/resolve', can('batches:view'), validate(v.qrResolve), c.resolveBatchQr);
 batches.get('/:id', id, can('batches:view'), c.getBatch);
+batches.get('/:id/qr', id, can('batches:view'), c.batchQr);
 batches.post('/', can('batches:create'), validate(v.createBatch), c.createBatch);
 batches.delete('/:id', id, can('batches:delete'), c.deleteBatch);
 batches.post('/:id/start', id, can('batches:edit'), c.startBatch);
 batches.post('/:id/pre-pasteurization', id, can('batches:review'), validate(v.labStep), c.preLab);
 batches.post('/:id/pasteurization', id, can('batches:edit'), validate(v.pasteurizationStep), c.pasteurization);
 batches.post('/:id/post-pasteurization', id, can('batches:review'), validate(v.labStep), c.postLab);
-batches.post('/:id/cooling', id, can('batches:edit'), validate(v.coolingStep), c.cooling);
+batches.post('/:id/cooling', id, can('batches:edit'), validate(v.processStep), c.cooling);
 batches.post('/:id/approval', id, can('batches:approve'), validate(v.approval), c.approval);
 
 module.exports = { schedules, donations, inventory, storageUnits, batches };

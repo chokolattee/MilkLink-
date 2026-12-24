@@ -36,7 +36,7 @@ class _DonorsMobileState extends State<DonorsMobile> {
       searchHint: 'Donor code, name or contact number',
       emptyMessage: 'No donors match.',
       filters: const [
-        MobileFilter('eligibilityStatus', 'Eligibility', ['Pending', 'Eligible', 'Deferred', 'Ineligible']),
+        MobileFilter('eligibilityStatus', 'Screening', donorScreeningStatuses),
         MobileFilter('verificationStatus', 'Verification', ['Unverified', 'Verified']),
         MobileFilter('donorType', 'Donor type', ['Community', 'Private', 'Employee']),
       ],
@@ -90,13 +90,19 @@ class DonorRecordMobile extends StatelessWidget {
             message: '${d['donorCode']} · ${d['donorType']} donor · registered ${day(d['applicationDate'])}',
           ),
           SectionCard(
-            title: 'Eligibility',
+            title: 'Screening decision',
             child: FactList([
               ('Verification', d['verificationStatus']?.toString()),
-              ('Eligibility', statusLabel('${d['eligibilityStatus']}')),
-              ('Basis', (d['eligibilityNotes'] ?? '').toString().isEmpty ? null : '${d['eligibilityNotes']}'),
+              ('Screening status', statusLabel('${d['eligibilityStatus']}')),
+              ('Remarks', (d['eligibilityNotes'] ?? '').toString().isEmpty ? null : '${d['eligibilityNotes']}'),
+              ('Assessed by', mapOf(mapOf(d['screeningDecision'])['decidedBy'])['fullName']?.toString()),
+              ('Assessed on', mapOf(d['screeningDecision'])['decidedAt'] == null ? null : day(mapOf(d['screeningDecision'])['decidedAt'])),
+              ('Postpartum', d['postpartumEligibility'] == null ? null : postpartumSummary(d['postpartumEligibility']).text),
             ]),
           ),
+          // Government-ID-style donor card with the permanent donor QR (every donor).
+          // Personal details reveal only on an explicit, audited request.
+          Inset(DonorIdCard(api: api, donorId: id, canViewPersonal: auth.user!.canDo('donors', 'view'))),
           SectionCard(
             title: 'Personal information',
             child: FactList([
@@ -130,9 +136,9 @@ class DonorRecordMobile extends StatelessWidget {
                     for (final r in donations)
                       ListTile(
                         contentPadding: EdgeInsets.zero,
-                        title: Text('${r['donationCode']} · ${ml(r['totalVolumeMl'])}'),
-                        subtitle: Text('${day(r['collectionDate'])} · ${r['bagCount'] ?? 0} bags · screening ${r['screeningStatus'] ?? '—'}'),
-                        trailing: StatusBadge('${r['collectionStatus']}'),
+                        title: Text('${r['donationCode']} · ${donationVolumeText(r)}'),
+                        subtitle: Text('${day(r['collectionDate'])} · ${donationVolumeText(r)}'),
+                        trailing: StatusBadge(donationStageNames['${r['donationStage']}'] ?? '${r['donationStage']}'),
                         onTap: () => milkLinkGo(context, '${Modules.donations.path}/${r['_id']}'),
                       ),
                   ]),

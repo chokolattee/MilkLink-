@@ -2,11 +2,13 @@
 // may act on it, so specialized staff (laboratory, pasteurization, delivery)
 // see their own work queues.
 const {
-  Donor, Recipient, DonorApplication, RecipientApplication, Schedule, Donation, Inventory, MilkBatch, Request, User,
+  Donor, Recipient, DonorApplication, RecipientApplication, Schedule, Donation, MilkBatch, Request, User,
   Announcement, Article, Event, AuditLog,
 } = require('../models');
 const { hasPermission, isAdmin, isDonorAccount, isRecipientAccount } = require('../utils/permissions');
+const { statuses } = require('../config/contracts');
 const { applyScope } = require('../utils/scope');
+const { AWAITING_DONOR_STAGES } = require('../utils/workflowRules');
 const content = require('./contentService');
 
 const startOfDay = () => new Date(new Date().setHours(0, 0, 0, 0));
@@ -30,10 +32,10 @@ async function news(user) {
   return { announcements, events, articles };
 }
 
-// Donor portal figures. A donation counts toward the donated volume only when it
-// was not cancelled and did not fail screening. "Completed" means received at the
-// milk bank and cleared by screening; anything else still open is "pending".
-const VALID_DONATION = { collectionStatus: { $ne: 'Cancelled' }, screeningStatus: { $ne: 'Failed' } };
+// Donor portal figures. A donation counts toward the donated volume unless its
+// milk was Rejected. "Completed" means its batch was approved for dispensing;
+// anything else still open is "pending".
+const VALID_DONATION = { donationStage: { $ne: 'Rejected' } };
 
 async function donorPortal(user) {
   const donor = user.donor ? await Donor.findById(user.donor).select('donorCode eligibilityStatus verificationStatus') : null;
@@ -48,7 +50,7 @@ async function donorPortal(user) {
           count: { $sum: 1 },
           volumeMl: { $sum: '$totalVolumeMl' },
           last: { $max: '$collectionDate' },
-          completed: { $sum: { $cond: [{ $and: [{ $eq: ['$collectionStatus', 'Received'] }, { $eq: ['$screeningStatus', 'Cleared'] }] }, 1, 0] } },
+          completed: { $sum: { $cond: [{ $eq: ['$donationStage', 'Completed'] }, 1, 0] } },
         },
       },
     ]),
@@ -114,12 +116,13 @@ async function staffQueues(user) {
     add('pickupsToday', Schedule.countDocuments(applyScope({ status: { $in: OPEN_SCHEDULE }, pickupAt: { $gte: startOfDay(), $lte: endOfDay() } }, user, 'outpost', 'outpost')));
     add('myPickupsToday', Schedule.countDocuments({ assignedPersonnel: user._id, status: { $in: OPEN_SCHEDULE }, pickupAt: { $gte: startOfDay(), $lte: endOfDay() } }));
   }
-  if (can('storage.manage')) add('donationsToReceive', Donation.countDocuments({ collectionStatus: 'Recorded' }));
-  if (can('laboratory.manage', 'donors.manage')) add('screeningPending', Donation.countDocuments({ collectionStatus: 'Received', screeningStatus: 'Pending' }));
+  // Collected donations whose milk is in stage A, waiting on the donor screening decision.
+  if (can('laboratory.manage', 'donors.manage')) add('donationsAwaitingDonorScreening', Donation.countDocuments({ donationStage: { $in: AWAITING_DONOR_STAGES } }));
   if (can('laboratory.manage')) add('labTestsWaiting', MilkBatch.countDocuments({ status: { $in: ['PrePasteurizationTesting', 'PostPasteurizationTesting'] } }));
   if (can('pasteurization.manage')) {
-    add('bagsAwaitingPasteurization', Inventory.countDocuments({ unitType: 'Bag', status: 'AwaitingPasteurization', pendingTransfer: null }));
-    add('batchesInProcess', MilkBatch.countDocuments({ status: { $in: ['Draft', 'Pasteurization', 'Cooling'] } }));
+    // Stage B raw milk not yet in a batch.
+    add('milkAwaitingBatch', Donation.countDocuments({ milkStage: 'RawForPasteurization', inventoryState: 'InStock', batch: null }));
+    add('batchesInProcess', MilkBatch.countDocuments({ status: { $in: ['Draft', 'PrePasteurizationTesting', 'Pasteurization', 'PostPasteurizationTesting', 'Cooling'] } }));
   }
   if (can('requests.manage')) {
     add('requestsPending', Request.countDocuments({ status: 'Pending' }));
@@ -131,7 +134,7 @@ async function staffQueues(user) {
   if (can('recipients.manage', 'requests.manage')) add('registeredRecipients', Recipient.countDocuments({ archivedAt: null, status: 'Active' }));
   if (can('inventory.manage')) {
     const soon = new Date(Date.now() + 7 * 86400000);
-    add('bottlesExpiringIn7Days', Inventory.countDocuments({ status: 'Released', expirationDate: { $ne: null, $lte: soon } }));
+    add('batchesExpiringIn7Days', MilkBatch.countDocuments({ status: 'Approved', availableVolumeMl: { $gt: 0 }, 'expiration.expirationDate': { $ne: null, $lte: soon } }));
   }
   await Promise.all(jobs);
   return q;
@@ -153,17 +156,20 @@ async function quantitySummary() {
   return q ? { requestedMl: q.requestedMl, reservedMl: q.reservedMl, dispensedMl: q.dispensedMl } : { requestedMl: 0, reservedMl: 0, dispensedMl: 0 };
 }
 
+/**
+ * Donation inventory per Stage A-D (statuses.json milkStages): each in-stock
+ * donation counted once by its actual collected volume. Batch volume is never
+ * added on top, so nothing is counted twice.
+ */
 async function stockSummary() {
-  const rows = await Inventory.aggregate([
-    { $match: { status: { $nin: ['Disposed'] } } },
-    { $group: { _id: { status: '$status', unitType: '$unitType' }, count: { $sum: 1 }, volumeMl: { $sum: '$currentVolumeMl' } } },
+  const rows = await Donation.aggregate([
+    { $match: { inventoryState: 'InStock', milkStage: { $in: statuses.milkStages } } },
+    { $group: { _id: '$milkStage', units: { $sum: 1 }, volumeMl: { $sum: '$totalVolumeMl' } } },
   ]);
-  return rows.map((r) => ({ status: r._id.status, unitType: r._id.unitType, count: r.count, volumeMl: r.volumeMl }));
+  const byStage = Object.fromEntries(rows.map((r) => [r._id, r]));
+  return statuses.milkStages.map((stage) => ({ stage, units: byStage[stage] ? byStage[stage].units : 0, volumeMl: byStage[stage] ? byStage[stage].volumeMl : 0 }));
 }
 
-// Stock still physically held: everything except dispensed, expired or disposed units.
-// Reserved bottles stay in their fridge until they are dispensed.
-const HELD_STATUSES = ['PendingScreening', 'Quarantine', 'AwaitingPasteurization', 'Processing', 'PasteurizedStorage', 'PendingApproval', 'Released', 'Reserved'];
 const ACTIVE_BATCH = ['Draft', 'PrePasteurizationTesting', 'Pasteurization', 'PostPasteurizationTesting', 'Cooling', 'PendingApproval'];
 
 /** UI-3: the admin overview. Every value is computed from stored records. */
@@ -175,36 +181,40 @@ async function adminPortal(includeActivity = true) {
     donorTotal, eligibleDonors, donorAppsPending, recipientsActive, recipientAppsPending,
     donationTotals, pendingScreening, pendingProcessing, activeBatches, available,
     requestsByStatus, quantities, inventoryByUnit, outposts, inpatientDeliveries, upcoming, recent,
+    pendingPickupRequests,
   ] = await Promise.all([
     User.aggregate([{ $group: { _id: '$accountStatus', count: { $sum: 1 } } }]),
     User.aggregate([{ $match: { accountStatus: 'Active' } }, { $group: { _id: '$role', count: { $sum: 1 } } }]),
     Request.countDocuments({ status: OPEN_REQUEST }),
     Donor.countDocuments({ archivedAt: null }),
-    Donor.countDocuments({ archivedAt: null, eligibilityStatus: 'Eligible' }),
+    Donor.countDocuments({ archivedAt: null, eligibilityStatus: 'Qualified' }),
     DonorApplication.countDocuments({ status: { $in: ['Submitted', 'UnderReview'] } }),
     Recipient.countDocuments({ archivedAt: null, status: 'Active' }),
     RecipientApplication.countDocuments({ status: { $in: ['Submitted', 'UnderReview'] } }),
-    Donation.aggregate([
-      { $match: { collectionStatus: { $ne: 'Cancelled' } } },
-      { $group: { _id: null, count: { $sum: 1 }, volumeMl: { $sum: '$totalVolumeMl' } } },
-    ]),
-    Donation.countDocuments({ collectionStatus: 'Received', screeningStatus: 'Pending' }),
-    Inventory.countDocuments({ unitType: 'Bag', status: 'AwaitingPasteurization' }),
+    Donation.aggregate([{ $group: { _id: null, count: { $sum: 1 } } }]),
+    Donation.countDocuments({ donationStage: { $in: AWAITING_DONOR_STAGES } }),
+    Donation.countDocuments({ milkStage: 'RawForPasteurization', inventoryState: 'InStock', batch: null }),
     MilkBatch.countDocuments({ status: { $in: ACTIVE_BATCH } }),
-    // Available = released, unexpired bottles that no request has reserved.
-    Inventory.aggregate([
-      { $match: { unitType: 'Bottle', status: 'Released', reservedFor: null, $or: [{ expirationDate: null }, { expirationDate: { $gt: now } }] } },
-      { $group: { _id: null, bottles: { $sum: 1 }, volumeMl: { $sum: { $subtract: ['$currentVolumeMl', '$allocatedVolumeMl'] } } } },
+    // Available = unreserved volume of approved, unexpired Stage D batches.
+    MilkBatch.aggregate([
+      { $match: { status: 'Approved', stage: 'PasteurizedForDispensing', availableVolumeMl: { $gt: 0 }, $or: [{ 'expiration.expirationDate': null }, { 'expiration.expirationDate': { $gt: now } }] } },
+      { $group: { _id: null, batches: { $sum: 1 }, volumeMl: { $sum: '$availableVolumeMl' } } },
     ]),
     Request.aggregate([{ $group: { _id: '$status', count: { $sum: 1 } } }]),
     quantitySummary(),
-    Inventory.aggregate([
-      { $match: { status: { $in: HELD_STATUSES } } },
-      { $group: { _id: { facility: '$facility', storageUnit: '$storageUnit' }, units: { $sum: 1 }, volumeMl: { $sum: '$currentVolumeMl' } } },
-      { $sort: { '_id.facility': 1, '_id.storageUnit': 1 } },
-    ]),
+    // Held per fridge: raw donations (A-B) on their donation, pasteurized milk (C-D) on its batch.
+    Promise.all([
+      Donation.aggregate([
+        { $match: { inventoryState: 'InStock', milkStage: { $in: ['RawAwaitingDonorScreening', 'RawForPasteurization'] } } },
+        { $group: { _id: { facility: '$facility', storageUnit: '$storageUnit' }, units: { $sum: 1 }, volumeMl: { $sum: '$totalVolumeMl' } } },
+      ]),
+      MilkBatch.aggregate([
+        { $match: { stage: { $in: ['PasteurizedAwaitingCulture', 'PasteurizedForDispensing'] } } },
+        { $group: { _id: { facility: '$facility', storageUnit: '$storageUnit' }, units: { $sum: 1 }, volumeMl: { $sum: { $subtract: ['$totalVolumeMl', { $add: ['$dispensedVolumeMl', '$discardedVolumeMl'] }] } } } },
+      ]),
+    ]).then(([raw, past]) => [...raw, ...past].sort((a, b) => `${a._id.facility}/${a._id.storageUnit}`.localeCompare(`${b._id.facility}/${b._id.storageUnit}`))),
     Donation.aggregate([
-      { $match: { collectionStatus: { $ne: 'Cancelled' }, collectionOutpost: { $nin: [null, ''] } } },
+      { $match: { collectionOutpost: { $nin: [null, ''] } } },
       {
         $group: {
           _id: '$collectionOutpost',
@@ -228,9 +238,10 @@ async function adminPortal(includeActivity = true) {
     includeActivity
       ? AuditLog.find().sort({ createdAt: -1 }).limit(10).select('action entityType createdAt actor').populate('actor', 'fullName role')
       : Promise.resolve([]),
+    Schedule.countDocuments({ status: 'Requested' }),
   ]);
-  const d = donationTotals[0] || { count: 0, volumeMl: 0 };
-  const a = available[0] || { bottles: 0, volumeMl: 0 };
+  const d = donationTotals[0] || { count: 0 };
+  const a = available[0] || { batches: 0, volumeMl: 0 };
   const reqs = countMap(requestsByStatus);
   return {
     usersByStatus: countMap(byStatus),
@@ -243,11 +254,13 @@ async function adminPortal(includeActivity = true) {
       registeredRecipients: recipientsActive,
       pendingRecipientApplications: recipientAppsPending,
       donations: d.count,
-      collectedVolumeMl: d.volumeMl,
+      // The "Total Collected Volume" summary was removed; volumes are shown per
+      // donation and per storage stage instead.
+      pendingPickupRequests,
       pendingScreening,
       pendingProcessing,
       activeBatches,
-      availableBottles: a.bottles,
+      availableBatches: a.batches,
       availableVolumeMl: Math.max(0, a.volumeMl),
       pendingRequests: reqs.Pending || 0,
       reservedRequests: reqs.Reserved || 0,

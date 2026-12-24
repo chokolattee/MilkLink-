@@ -27,23 +27,29 @@ Future<AuthController> signedIn({String role = 'Staff', List<String> permissions
   return auth;
 }
 
-Map<String, dynamic> bag(num ml) => {'_id': 'b$ml', 'bagCode': 'B$ml', 'currentVolumeMl': ml};
+Map<String, dynamic> donation(num ml, {String donor = 'DN-1', bool eligible = true}) =>
+    {'_id': 'd$ml', 'donationCode': 'DO-$ml', 'totalVolumeMl': ml, 'eligible': eligible, 'donor': {'donorCode': donor}};
 
 void main() {
-  group('bottle planning', () {
-    test('valid bottle', () {
-      expect(plannedBottleErrors([PlannedBottle([bag(150), bag(100)], 250)]), isEmpty);
+  group('batch selection', () {
+    test('whole donation records total their actual volumes', () {
+      expect(batchSelectionErrors([donation(1500), donation(1200)]), isEmpty);
+      expect(batchSelectionTotalMl([donation(1500), donation(1200)]), 2700);
     });
-    test('over 250 mL or over the bags is rejected', () {
-      expect(plannedBottleErrors([PlannedBottle([bag(150), bag(120)], 260)]).join(), contains('250'));
-      expect(plannedBottleErrors([PlannedBottle([bag(100)], 120)]).join(), contains('more than its bags'));
+    test('the approved limit applies only when the server sends one', () {
+      expect(batchSelectionErrors([donation(9000), donation(9000)]), isEmpty);
+      expect(batchSelectionErrors([donation(9000)], maxMl: 5000).join(), contains('5000'));
     });
-    test('capacity is 46 bottles', () {
-      final many = List.generate(47, (_) => PlannedBottle([bag(10)], 10));
-      expect(plannedBottleErrors(many).join(), contains('46'));
+    test('empty or ineligible selections are rejected', () {
+      expect(batchSelectionErrors(const []), isNotEmpty);
+      expect(batchSelectionErrors([donation(100, eligible: false)]), isNotEmpty);
     });
-    test('empty batch is rejected', () {
-      expect(plannedBottleErrors(const []), isNotEmpty);
+    test('every mother in a pooled batch is listed once', () {
+      expect(batchSelectionDonors([donation(1, donor: 'A'), donation(2, donor: 'B'), donation(3, donor: 'A')]), ['A', 'B']);
+    });
+    test('donor references show names only when the server sent them', () {
+      expect(donorReferenceText({'donorCode': 'DN-1', 'maskedName': 'M. S.'}), 'DN-1 · M. S.');
+      expect(donorReferenceText({'donorCode': 'DN-1', 'firstName': 'Maria', 'lastName': 'Santos'}), 'DN-1 · Maria Santos');
     });
   });
 

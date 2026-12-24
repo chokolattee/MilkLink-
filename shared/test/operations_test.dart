@@ -29,13 +29,13 @@ Future<AuthController> signedIn({String role = 'Staff', List<String> permissions
 
 void main() {
   group('collection form', () {
-    test('bag volume must be a positive number', () {
-      expect(bagVolumeError(''), isNotNull);
-      expect(bagVolumeError('abc'), isNotNull);
-      expect(bagVolumeError('0'), isNotNull);
-      expect(bagVolumeError('-5'), isNotNull);
-      expect(bagVolumeError('120'), isNull);
-      expect(bagVolumeError('85.5'), isNull);
+    test('total donation volume must be a positive number', () {
+      expect(donationVolumeError(''), isNotNull);
+      expect(donationVolumeError('abc'), isNotNull);
+      expect(donationVolumeError('0'), isNotNull);
+      expect(donationVolumeError('-5'), isNotNull);
+      expect(donationVolumeError('120'), isNull);
+      expect(donationVolumeError('1.2'), isNull);
     });
     test('volumes are formatted in mL', () {
       expect(formatMl(120), '120 mL');

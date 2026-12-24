@@ -43,15 +43,15 @@ const scheduleSchema = new Schema(
     },
     status: { type: String, enum: statuses.scheduleStatuses, default: 'Requested' },
     donation: { type: ObjectId, ref: 'Donation', default: null },
-    // Donor's estimate when requesting. Not a collection record: staff record the
-    // measured bags on the Donation, which stays the only source of collected volume.
-    estimatedBags: [
-      { _id: false, volumeMl: { type: Number, min: 1, max: 5000, required: true }, label: { type: String, trim: true, maxlength: 100 } },
-    ],
+    // Donor's estimated total volume when requesting. Not a collection record:
+    // staff record the actual collected volume on the Donation, which stays the
+    // only source of inventory volume.
+    estimatedVolume: { type: Number, min: 0, default: null },
+    estimatedVolumeUnit: { type: String, enum: [...statuses.volumeUnits, null], default: null },
     estimatedVolumeMl: { type: Number, min: 0, default: 0 },
     // Which registered child (Donor.children._id) this milk is for. Chosen by the donor
     // when they have several children; set automatically when they have exactly one.
-    // Null on older records and when not known. Copied to the bags when staff record the collection.
+    // Null on older records and when not known. Copied to the donation when staff record the collection.
     child: { type: ObjectId, default: null },
     contactPerson: { type: String, maxlength: 150 },
     notes: { type: String, maxlength: 2000 },

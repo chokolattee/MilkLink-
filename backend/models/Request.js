@@ -4,7 +4,7 @@ const { statuses } = require('../config/contracts');
 
 // A recipient's milk request, processed the TCHMB way:
 //   Pending   submitted; waiting for review or for enough released milk
-//   Reserved  whole released bottles are reserved for it (reservation = approval)
+//   Reserved  volume from approved stage D batches is reserved for it (reservation = approval)
 //   Done      milk dispensed and the hand-over signed by the recipient or representative
 //   Canceled  canceled by an admin, with a reason
 // Clinical decisions stay with milk bank personnel; MilkLink records them.
@@ -27,17 +27,18 @@ const requestSchema = new Schema(
     requestedBy: { type: ObjectId, ref: 'User', default: null },
     status: { type: String, enum: statuses.requestStatuses, default: 'Pending' },
     statusHistory: { type: [statusHistorySchema], default: [] },
-    // Reserved bottles: one entry per whole bottle.
+    // Reserved volume: one entry per approved (stage D) batch drawn from. The
+    // batch traces back to its donations and donors (dispensing records).
     allocations: [
       {
         _id: false,
-        inventory: { type: ObjectId, ref: 'Inventory', required: true },
-        batch: { type: ObjectId, ref: 'MilkBatch' },
+        batch: { type: ObjectId, ref: 'MilkBatch', required: true },
         batchNumber: String,
-        bottleNumber: Number,
         storageUnit: String,
         expirationDate: Date,
         quantityMl: { type: Number, required: true, min: 0 },
+        // Volume actually dispensed from this batch (set when dispensing is recorded).
+        dispensedMl: { type: Number, min: 0, default: null },
         allocatedBy: { type: ObjectId, ref: 'User' },
         allocatedAt: { type: Date, default: Date.now },
       },

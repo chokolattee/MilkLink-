@@ -13,7 +13,8 @@ module.exports = {
     ok(res, items, meta);
   },
   async myDonor(req, res) {
-    ok(res, await donorService.getMyDonor(req.user));
+    const donor = await donorService.getMyDonor(req.user);
+    ok(res, await donorService.getDonorView(donor._id));
   },
   async updateMyDonor(req, res) {
     ok(res, await donorService.updateDonor(req, req.user.donor, req.valid.body));
@@ -35,7 +36,7 @@ module.exports = {
     ok(res, await addressBook.remove(req, req.valid.params.addressId));
   },
   async getDonor(req, res) {
-    ok(res, await donorService.getDonor(req.params.id));
+    ok(res, await donorService.getDonorView(req.params.id));
   },
   async updateDonor(req, res) {
     ok(res, await donorService.updateDonor(req, req.params.id, req.valid.body));
@@ -44,7 +45,8 @@ module.exports = {
     created(res, await donorService.addChild(req, req.params.id, req.valid.body));
   },
   async setEligibility(req, res) {
-    ok(res, await donorService.setEligibility(req, req.params.id, req.valid.body));
+    await donorService.setEligibility(req, req.params.id, req.valid.body);
+    ok(res, await donorService.getDonorView(req.params.id));
   },
   async archiveDonor(req, res) {
     ok(res, await donorService.archiveDonor(req, req.params.id));

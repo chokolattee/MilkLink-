@@ -30,19 +30,20 @@ const double minTouchTarget = 48;
 enum StatusTone { success, warning, error, info, neutral }
 
 const _success = {
-  'Active', 'Approved', 'Verified', 'Eligible', 'Cleared', 'Passed', 'Completed', 'Released', 'Received',
-  'Synced', 'Published', 'Scheduled', 'Confirmed', 'Delivered', 'Done',
+  'Active', 'Approved', 'Verified', 'Eligible', 'Qualified', 'DonorQualified', 'PasteurizedForDispensing', 'Cleared', 'Passed', 'Completed', 'Received',
+  'Synced', 'Published', 'Scheduled', 'Confirmed', 'Delivered', 'Done', 'InStock',
 };
 const _error = {
-  'Deactivated', 'Rejected', 'Ineligible', 'Archived', 'Failed', 'Quarantine', 'Expired', 'Disposed', 'Cancelled', 'Canceled',
-  'Sync failed', 'Needs review',
+  'Deactivated', 'Rejected', 'Ineligible', 'Disqualified', 'PermanentlyDeferred', 'DonorDisqualified', 'Archived', 'Failed', 'Expired', 'Discarded', 'Cancelled', 'Canceled',
+  'Sync failed', 'Needs review', 'NotAccepted',
 };
 const _info = {
   'UnderReview', 'Processing', 'PrePasteurizationTesting', 'Pasteurization', 'PostPasteurizationTesting', 'Cooling',
-  'ForPreparation', 'ReadyForRelease', 'ForPickupOrDelivery', 'InProgress', 'Syncing', 'AwaitingPasteurization',
-  'PasteurizedStorage', 'Assigned', 'Collected', 'Reserved',
+  'ForPreparation', 'ReadyForRelease', 'ForPickupOrDelivery', 'InProgress', 'Syncing',
+  'Assigned', 'Collected', 'Reserved', 'RawForPasteurization', 'PasteurizedAwaitingCulture',
+  'ScheduledForPasteurization', 'ProcessingMilkScreening',
 };
-const _neutral = {'Draft', 'Unverified', 'Inactive', 'Recorded', 'Dispensed'};
+const _neutral = {'Draft', 'Unverified', 'Inactive', 'Recorded', 'Dispensed', 'Depleted', 'Fully dispensed'};
 
 /// Status strings come from shared/contracts/statuses.json; anything pending or unknown is the warning tone.
 StatusTone statusTone(String status) {
@@ -89,10 +90,21 @@ Color toneColor(StatusTone tone) {
 
 /// Display names that differ from the stored value. Donation collection
 /// requests keep their stored statuses (Requested, Scheduled); donors and
-/// staff see them as "Pending Confirmation" and "Confirmed".
+/// staff see them as "Pending Pickup Request" and "Confirmed".
 const _statusDisplay = {
-  'Requested': 'Pending Confirmation',
+  'Requested': 'Pending Pickup Request',
   'Scheduled': 'Confirmed',
+  // Derived donation workflow stages (statuses.json donationStages).
+  'DonorQualified': 'Donor Qualified',
+  'DonorDeferred': 'Donor Deferred',
+  'DonorDisqualified': 'Donor Disqualified',
+  'PendingMilkCollection': 'Pending Milk Collection or Processing',
+  'ProcessingMilkScreening': 'Processing / Milk Screening',
+  // Milk storage stages (statuses.json milkStages).
+  'RawAwaitingDonorScreening': 'Raw Milk Awaiting Donor Screening',
+  'RawForPasteurization': 'Raw Milk for Pasteurization',
+  'PasteurizedAwaitingCulture': 'Pasteurized Milk Awaiting Culturing Results',
+  'PasteurizedForDispensing': 'Pasteurized Milk for Dispensing',
 };
 
 /// "ReadyForRelease" -> "Ready For Release"; labels already containing spaces are unchanged.

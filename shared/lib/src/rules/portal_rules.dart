@@ -1,6 +1,7 @@
 import '../api/api_client.dart';
 import '../util/common.dart';
 import 'request_timeline.dart';
+import 'workflow_rules.dart' show donationStageHelp;
 
 /// Donor and recipient portal rules shared by both apps. The backend computes
 /// dashboard totals (GET /dashboard); these helpers classify single records the
@@ -8,49 +9,72 @@ import 'request_timeline.dart';
 
 // ---------------------------------------------------------------- donations
 
-/// Counts toward the donated volume: not cancelled and not failed in screening.
-bool donationCounts(Map<String, dynamic> d) => d['collectionStatus'] != 'Cancelled' && d['screeningStatus'] != 'Failed';
+// A donation's donationStage (statuses.json donationStages) is the only
+// workflow field. These helpers group it for portal totals, filters and badges.
 
-/// Received at the milk bank and cleared by screening.
-bool donationCompleted(Map<String, dynamic> d) => d['collectionStatus'] == 'Received' && d['screeningStatus'] == 'Cleared';
+/// Display labels for every stored donation stage.
+const donationStageNames = {
+  'PendingPickupRequest': 'Pending pickup request',
+  'PendingDonorBloodScreening': 'Pending donor blood screening',
+  'DonorScreening': 'Donor screening',
+  'DonorQualified': 'Donor qualified',
+  'DonorDeferred': 'Donor deferred',
+  'DonorDisqualified': 'Donor disqualified',
+  'PendingMilkCollection': 'Pending milk collection',
+  'ProcessingMilkScreening': 'Awaiting culture results',
+  'ScheduledForPasteurization': 'Scheduled for pasteurization',
+  'Completed': 'Completed',
+  'Rejected': 'Rejected',
+};
 
-/// Still moving through collection or screening.
-bool donationInProgress(Map<String, dynamic> d) =>
-    d['collectionStatus'] == 'Recorded' || (d['collectionStatus'] == 'Received' && d['screeningStatus'] == 'Pending');
+String _stageOf(Map<String, dynamic> d) => '${d['donationStage'] ?? ''}';
+
+/// Counts toward the donated volume: every recorded donation except rejected ones.
+bool donationCounts(Map<String, dynamic> d) => _stageOf(d) != 'Rejected';
+
+/// Pasteurized and approved.
+bool donationCompleted(Map<String, dynamic> d) => _stageOf(d) == 'Completed';
+
+/// Still waiting on donor screening or moving through processing.
+bool donationInProgress(Map<String, dynamic> d) => !const ['Completed', 'Rejected', 'DonorDisqualified'].contains(_stageOf(d));
 
 /// One word for a donation's overall state, used for list filters and badges.
 String donationStage(Map<String, dynamic> d) {
-  if (d['collectionStatus'] == 'Cancelled') return 'Cancelled';
-  if (d['screeningStatus'] == 'Failed') return 'NotAccepted';
-  if (donationCompleted(d)) return 'Completed';
+  final s = _stageOf(d);
+  if (s == 'Rejected' || s == 'DonorDisqualified') return 'NotAccepted';
+  if (s == 'Completed') return 'Completed';
   return 'InProgress';
 }
 
-const donationStageLabels = {'InProgress': 'In progress', 'Completed': 'Completed', 'NotAccepted': 'Not accepted', 'Cancelled': 'Cancelled'};
+const donationStageLabels = {'InProgress': 'In progress', 'Completed': 'Completed', 'NotAccepted': 'Not accepted'};
 
 /// Sum of the volume of donations that count.
 num donatedVolumeMl(Iterable<Map<String, dynamic>> donations) =>
     donations.where(donationCounts).fold<num>(0, (s, d) => s + ((d['totalVolumeMl'] as num?) ?? 0));
 
-const _donationStepLabels = {
-  'Recorded': 'Collected and recorded',
-  'Received': 'Received at the milk bank',
-  'Cancelled': 'Collection cancelled',
-  'Screening:Cleared': 'Screening cleared',
-  'Screening:Failed': 'Screening not passed',
-  'Screening:Pending': 'Screening pending',
-};
+// Steps a collected donation passes through, in order.
+const _collectedSteps = [
+  ('ScheduledForPasteurization', 'Donor qualified; scheduled for pasteurization'),
+  ('ProcessingMilkScreening', 'Pasteurized; awaiting culture results'),
+  ('Completed', 'Approved for dispensing'),
+];
 
-/// Processing stages of one donation: collected, received, screened.
+/// Processing stages of one collected donation, from its donationStage.
 List<TimelineStep> donationTimeline(Map<String, dynamic> d) {
-  final collection = '${d['collectionStatus']}';
-  final screening = '${d['screeningStatus']}';
-  final received = collection == 'Received' || collection == 'Cancelled';
+  final s = _stageOf(d);
+  final waiting = const ['PendingDonorBloodScreening', 'DonorScreening', 'DonorDeferred', 'DonorDisqualified'].contains(s);
+  final reached = _collectedSteps.indexWhere((e) => e.$1 == s);
   return [
-    const TimelineStep('Collected', done: true),
-    TimelineStep('Received at the milk bank', done: collection == 'Received', current: !received, failed: collection == 'Cancelled'),
-    TimelineStep(screening == 'Pending' ? 'Screening' : 'Screening ${screening == 'Cleared' ? 'cleared' : 'not passed'}',
-        done: screening == 'Cleared', failed: screening == 'Failed', current: received && collection != 'Cancelled' && screening == 'Pending'),
+    const TimelineStep('Collected and stored', done: true),
+    TimelineStep(
+      waiting ? (donationStageNames[s] ?? s) : 'Donor screening verified',
+      done: !waiting && s != 'Rejected',
+      current: waiting && s != 'DonorDisqualified',
+      failed: s == 'DonorDisqualified',
+    ),
+    for (var i = 0; i < _collectedSteps.length; i++)
+      TimelineStep(_collectedSteps[i].$2, done: reached > i || s == 'Completed', current: reached == i && s != 'Completed'),
+    if (s == 'Rejected') const TimelineStep('Not used', failed: true, current: true),
   ];
 }
 
@@ -96,24 +120,21 @@ List<TimelineStep> collectionRequestTimeline(Map<String, dynamic> s) {
   return out;
 }
 
-/// Dated processing updates of a donation, oldest first, from its status history.
+/// Dated stage changes of a donation, oldest first, from its stage history.
 /// Falls back to [donationTimeline] when no history was returned.
 List<TimelineStep> donationUpdates(Map<String, dynamic> d) {
-  if (asMaps(d['statusHistory']).isEmpty) return donationTimeline(d);
-  final history = asMaps(d['statusHistory']);
+  final history = asMaps(d['stageHistory']);
+  if (history.isEmpty) return donationTimeline(d);
   final steps = [
     for (final h in history)
       TimelineStep(
-        _donationStepLabels['${h['to']}'] ?? '${h['to']}'.replaceAll('Screening:', 'Screening '),
+        donationStageNames['${h['to']}'] ?? '${h['to']}',
         done: true,
         at: parseDate(h['at']),
-        failed: h['to'] == 'Cancelled' || h['to'] == 'Screening:Failed',
+        failed: h['to'] == 'Rejected' || h['to'] == 'DonorDisqualified',
       ),
   ];
-  if (donationInProgress(d)) {
-    final next = d['collectionStatus'] == 'Recorded' ? 'Waiting to be received at the milk bank' : 'Waiting for screening';
-    steps.add(TimelineStep(next, current: true));
-  }
+  if (donationInProgress(d)) steps.add(TimelineStep(donationStageHelp[_stageOf(d)] ?? 'In progress', current: true));
   return steps;
 }
 

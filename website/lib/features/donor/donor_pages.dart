@@ -137,7 +137,10 @@ class _MySchedulePageState extends State<MySchedulePage> {
     final heading = theme.textTheme.headlineSmall?.copyWith(color: MilkLinkColors.heading, fontWeight: FontWeight.w700);
     final donor = _donor;
     // Unknown until loaded: allow choosing; the server checks eligibility on submit anyway.
-    final eligible = donor == null || (donor['eligibilityStatus'] == 'Eligible' && donor['verificationStatus'] == 'Verified');
+    // Pending (awaiting blood screening) and Qualified donors may request; the
+    // request stays pending until staff review it.
+    final eligible = donor == null || canRequestPickup(donor);
+    final postpartum = donor == null ? null : postpartumSummary(donor['postpartumEligibility']);
     final open = _all.where((r) => openScheduleStatuses.contains(r['status'])).toList();
     final pending = _all.where((r) => r['status'] == 'Requested').length;
     final completed = _all.where((r) => r['status'] == 'Completed' || r['status'] == 'Collected').length;
@@ -154,11 +157,13 @@ class _MySchedulePageState extends State<MySchedulePage> {
               const SizedBox(width: 16),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text('You can request a collection once you are eligible',
+                  Text('You cannot request a collection right now',
                       style: theme.textTheme.titleMedium?.copyWith(color: MilkLinkColors.heading, fontWeight: FontWeight.w700)),
                   const SizedBox(height: 4),
-                  Text('Your eligibility is ${statusLabel('${donor['eligibilityStatus'] ?? 'Pending'}').toLowerCase()}. '
-                      'The Human Milk Bank finishes your screening and review first.'),
+                  Text(postpartum != null && !postpartum.eligible && !postpartum.unknown
+                      ? postpartum.text
+                      : 'Your screening status is ${statusLabel('${donor['eligibilityStatus'] ?? 'Pending'}').toLowerCase()}. '
+                          '${'${mapOf(donor['screeningDecision'])['remarks'] ?? ''}'.isEmpty ? 'Contact the Human Milk Bank for details.' : 'Reason: ${mapOf(donor['screeningDecision'])['remarks']}'}'),
                   TextButton.icon(
                     style: TextButton.styleFrom(padding: EdgeInsets.zero),
                     onPressed: () => milkLinkGo(context, Modules.myApplication.path),
@@ -322,7 +327,8 @@ class _RequestTracker extends StatelessWidget {
     final r = request;
     final theme = Theme.of(context);
     final dropOff = collectionMethodOf(r) == 'DropOff';
-    final bags = asMaps(r['estimatedBags']);
+    final estimate = (r['estimatedVolumeMl'] as num?) ?? 0;
+    final stage = r['stage']?.toString();
     final collector = mapOf(r['assignedPersonnel'])['fullName'] ?? mapOf(r['manualPersonnel'])['fullName'];
     Widget line(IconData icon, String text) => Padding(
           padding: const EdgeInsets.only(bottom: 6),
@@ -348,8 +354,8 @@ class _RequestTracker extends StatelessWidget {
         line(Icons.event_outlined, when(r['pickupAt'])),
         line(Icons.place_outlined, _where(r)),
         if (collector != null) line(Icons.person_outline, 'Collector: $collector'),
-        if (bags.isNotEmpty)
-          line(Icons.water_drop_outlined, 'Your estimate: ${bags.length} bag(s), ${ml(r['estimatedVolumeMl'])} (not yet measured)'),
+        if (estimate > 0) line(Icons.water_drop_outlined, 'Your estimated total: ${ml(estimate)} (not yet measured)'),
+        if (stage != null) line(Icons.flag_outlined, '${statusLabel(stage)}: ${donationStageHelp[stage] ?? ''}'),
         const SizedBox(height: 8),
         StatusTimeline(collectionRequestTimeline(r)),
         if (onReschedule != null || onCancel != null)
@@ -378,7 +384,7 @@ class _DonationInstructions extends StatelessWidget {
     ('Express and store safely', 'Use clean, sealed milk bags. Label each bag with the date expressed and keep it frozen.'),
     ('Choose how to hand over your milk',
         'Drop it off at a collection post, or request a hospital pickup from your home. Staff confirm the schedule; pickups depend on collection team availability.'),
-    ('Hand over your milk', 'Staff record each bag and its volume. You are notified when the donation is recorded and when collection is completed.'),
+    ('Hand over your milk', 'Staff measure and record the actual total volume. You are notified when the donation is recorded and when collection is completed.'),
     ('Screening and processing', 'The milk bank receives and screens your milk. Follow each step in Donation History.'),
   ];
 
@@ -502,10 +508,9 @@ class _CollectionRequestDialogState extends State<_CollectionRequestDialog> {
   List<Map<String, dynamic>> _children = const [];
   String? _childId;
 
-  /// Expected bags: the donor's estimate only. Staff measure the real bags at collection.
-  final List<BagEntry> _bags = [BagEntry()];
-
-  num get _estimatedMl => _bags.fold<num>(0, (s, b) => s + (num.tryParse(b.volume.text.trim()) ?? 0));
+  /// Estimated total volume: the donor's estimate only. Staff record the actual total at collection.
+  final _volume = TextEditingController();
+  String _unit = 'mL';
 
   @override
   void initState() {
@@ -540,23 +545,18 @@ class _CollectionRequestDialogState extends State<_CollectionRequestDialog> {
 
   @override
   void dispose() {
-    for (final c in [_contactNumber, _contactPerson, _notes]) {
+    for (final c in [_contactNumber, _contactPerson, _notes, _volume]) {
       c.dispose();
-    }
-    for (final b in _bags) {
-      b.dispose();
     }
     super.dispose();
   }
 
   void _submit() {
     final method = _method ?? 'Pickup';
-    final bagError = _bags.isEmpty
-        ? 'Add at least one milk bag'
-        : _bags.indexed.map((e) => bagVolumeError(e.$2.volume.text) == null ? null : 'Bag ${e.$1 + 1}: ${bagVolumeError(e.$2.volume.text)}').nonNulls.firstOrNull;
+    final volumeError = totalVolumeError(_volume.text);
     final pickup = method == 'Pickup';
     final p = _pickup;
-    final err = bagError ??
+    final err = volumeError ??
         (_children.length > 1 && _childId == null ? 'Choose which child this milk is for' : null) ??
         (pickup && p == null ? 'Choose or add a pickup address' : null) ??
         collectionRequestError(
@@ -588,21 +588,20 @@ class _CollectionRequestDialogState extends State<_CollectionRequestDialog> {
       if (_notes.text.trim().isNotEmpty) 'notes': _notes.text.trim(),
       // With one child the server links it automatically.
       if (_childId != null) 'childId': _childId,
-      'estimatedBags': [
-        for (final b in _bags) {'volumeMl': num.parse(b.volume.text.trim()), if (b.label.text.trim().isNotEmpty) 'label': b.label.text.trim()},
-      ],
+      'estimatedVolume': num.parse(_volume.text.trim()),
+      'estimatedVolumeUnit': _unit,
     });
   }
 
-  /// "Donation details": one card per expected bag, with live totals.
-  Widget _bagSection(BuildContext context) {
+  /// "Donation details": the estimated total volume.
+  Widget _estimateSection(BuildContext context) {
     final theme = Theme.of(context);
     return Container(
       padding: const EdgeInsets.all(MilkLinkSpacing.md),
       decoration: BoxDecoration(color: MilkLinkColors.paleBlue.withValues(alpha: 0.35), borderRadius: BorderRadius.circular(MilkLinkRadii.lg)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Text('Donation details', style: theme.textTheme.titleMedium?.copyWith(color: MilkLinkColors.heading, fontWeight: FontWeight.w700)),
-        const Text('Your estimate of the bags you will donate. Staff measure each bag when they receive your milk.'),
+        const Text('Your estimate of the total milk you will donate. Staff record the actual total when they receive your milk.'),
         const SizedBox(height: 12),
         if (_children.length > 1) ...[
           DropdownButtonFormField<String>(
@@ -617,69 +616,29 @@ class _CollectionRequestDialogState extends State<_CollectionRequestDialog> {
           Text('For ${_children.first['name']}', style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600)),
           const SizedBox(height: 12),
         ],
-        for (var i = 0; i < _bags.length; i++)
-          Card(
-            margin: const EdgeInsets.only(bottom: 8),
-            elevation: 0,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(MilkLinkRadii.md)),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
-              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Padding(
-                  padding: const EdgeInsets.only(top: 12),
-                  child: CircleAvatar(radius: 14, backgroundColor: MilkLinkColors.primary, child: Text('${i + 1}', style: const TextStyle(color: Colors.white, fontSize: 12))),
-                ),
-                const SizedBox(width: 12),
-                SizedBox(
-                  width: 150,
-                  child: TextField(
-                    controller: _bags[i].volume,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(labelText: 'Volume (mL) *', isDense: true),
-                    onChanged: (_) => setState(() {}),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: TextField(
-                    controller: _bags[i].label,
-                    maxLength: 100,
-                    decoration: const InputDecoration(labelText: 'Label (optional, e.g. date expressed)', isDense: true, counterText: ''),
-                  ),
-                ),
-                IconButton(
-                  tooltip: 'Remove bag',
-                  onPressed: _bags.length == 1
-                      ? null
-                      : () => setState(() {
-                            _bags.removeAt(i).dispose();
-                          }),
-                  icon: const Icon(Icons.delete_outline),
-                ),
-              ]),
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          SizedBox(
+            width: 200,
+            child: TextField(
+              controller: _volume,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(labelText: 'Estimated total volume *', isDense: true),
             ),
           ),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: TextButton.icon(
-            onPressed: _bags.length >= 100 ? null : () => setState(() => _bags.add(BagEntry())),
-            icon: const Icon(Icons.add),
-            label: const Text('Add another bag'),
+          const SizedBox(width: 12),
+          SizedBox(
+            width: 120,
+            child: DropdownButtonFormField<String>(
+              initialValue: _unit,
+              decoration: const InputDecoration(labelText: 'Unit', isDense: true),
+              items: [for (final u in volumeUnits) DropdownMenuItem(value: u, child: Text(u == 'L' ? 'Liters (L)' : 'mL'))],
+              onChanged: (v) => setState(() => _unit = v ?? 'mL'),
+            ),
           ),
-        ),
-        const Divider(),
-        Wrap(spacing: 32, runSpacing: 8, children: [
-          _total('Total bags', '${_bags.length}'),
-          _total('Estimated volume', formatMl(_estimatedMl)),
         ]),
       ]),
     );
   }
-
-  Widget _total(String label, String value) => Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-        Text(value, style: Theme.of(context).textTheme.titleLarge?.copyWith(color: MilkLinkColors.primary, fontWeight: FontWeight.w700)),
-        Text(label, style: Theme.of(context).textTheme.bodySmall),
-      ]);
 
   @override
   Widget build(BuildContext context) {
@@ -741,7 +700,7 @@ class _CollectionRequestDialogState extends State<_CollectionRequestDialog> {
                   PickupAddressPicker(api: widget.api, onChanged: (a) => setState(() => _pickup = a)),
                 ],
                 const SizedBox(height: 16),
-                _bagSection(context),
+                _estimateSection(context),
                 const SizedBox(height: 16),
                 OutlinedButton.icon(
                   icon: const Icon(Icons.schedule),
@@ -935,8 +894,8 @@ class _MyDonationsPageState extends State<MyDonationsPage> {
   }
 
   Widget _detail(Map<String, dynamic> d) {
-    final bags = asMaps(d['bags']);
     final theme = Theme.of(context);
+    final stage = d['donationStage']?.toString();
     return MemberCard(
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(children: [
@@ -952,19 +911,20 @@ class _MyDonationsPageState extends State<MyDonationsPage> {
           title: 'Staff-verified collection',
           icon: Icons.verified_outlined,
           color: MilkLinkColors.success,
-          child: StatLine([('Bags received', '${d['bagCount'] ?? 0}'), ('Measured volume', ml(d['totalVolumeMl'])), ('Collected', day(d['collectionDate']))]),
+          child: StatLine([('Total donated volume', donationVolumeText(d)), ('Collected', day(d['collectionDate']))]),
         ),
-        if (asMaps(mapOf(d['schedule'])['estimatedBags']).isNotEmpty) ...[
+        if (((mapOf(d['schedule'])['estimatedVolumeMl'] as num?) ?? 0) > 0) ...[
           const SizedBox(height: 10),
           _VerifiedBox(
             title: 'Your estimate when requesting',
             icon: Icons.edit_note,
             color: MilkLinkColors.text,
-            child: StatLine([
-              ('Expected bags', '${asMaps(mapOf(d['schedule'])['estimatedBags']).length}'),
-              ('Estimated volume', ml(mapOf(d['schedule'])['estimatedVolumeMl'])),
-            ]),
+            child: StatLine([('Estimated total', ml(mapOf(d['schedule'])['estimatedVolumeMl']))]),
           ),
+        ],
+        if (stage != null) ...[
+          const SizedBox(height: 10),
+          InfoBanner('${statusLabel(stage)}: ${donationStageHelp[stage] ?? ''}', icon: Icons.flag_outlined),
         ],
         gap,
         FieldList([
@@ -978,19 +938,6 @@ class _MyDonationsPageState extends State<MyDonationsPage> {
         Text('Processing updates', style: Theme.of(context).textTheme.titleSmall),
         const SizedBox(height: 8),
         StatusTimeline(donationUpdates(d)),
-        if (bags.isNotEmpty) ...[
-          gap,
-          Text('Bags', style: Theme.of(context).textTheme.titleSmall),
-          for (final b in bags)
-            ListTile(
-              dense: true,
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.water_drop_outlined, size: 20),
-              title: Text('${b['bagCode']}'),
-              subtitle: Text([day(b['collectionDate']), if ('${b['label'] ?? ''}'.isNotEmpty) '${b['label']}'].join(' · ')),
-              trailing: Text(ml(b['volumeMl'])),
-            ),
-        ],
       ]),
     );
   }
@@ -1033,8 +980,8 @@ class _DonationCard extends StatelessWidget {
           StatusBadge(donationStageLabels[donationStage(d)] ?? ''),
         ]),
         const SizedBox(height: 12),
-        Text(ml(d['totalVolumeMl']), style: theme.textTheme.headlineSmall?.copyWith(color: MilkLinkColors.primary, fontWeight: FontWeight.w700)),
-        Text('${d['bagCount'] ?? 0} bag(s), staff-verified', style: theme.textTheme.bodySmall),
+        Text(donationVolumeText(d), style: theme.textTheme.headlineSmall?.copyWith(color: MilkLinkColors.primary, fontWeight: FontWeight.w700)),
+        Text('Total donated volume, staff-verified', style: theme.textTheme.bodySmall),
         line(Icons.event_outlined, day(d['collectionDate'])),
         line(Icons.place_outlined, _location(d)),
         const SizedBox(height: 12),

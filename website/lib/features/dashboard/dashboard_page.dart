@@ -116,12 +116,11 @@ const _queues = <String, (String, IconData, String)>{
   'pickupRequests': ('Pickup requests to confirm', Icons.event_note_outlined, '/app/schedules'),
   'pickupsToday': ('Pickups today', Icons.today_outlined, '/app/schedules'),
   'myPickupsToday': ('My pickups today', Icons.person_pin_circle_outlined, '/app/schedules'),
-  'donationsToReceive': ('Donations to receive', Icons.move_to_inbox_outlined, '/app/donations'),
-  'screeningPending': ('Awaiting screening decision', Icons.fact_check_outlined, '/app/donations'),
+  'donationsAwaitingDonorScreening': ('Donations awaiting donor screening', Icons.fact_check_outlined, '/app/donations'),
   'labTestsWaiting': ('Batches awaiting lab tests', Icons.biotech_outlined, '/app/laboratory'),
-  'bagsAwaitingPasteurization': ('Bags awaiting pasteurization', Icons.local_fire_department_outlined, '/app/batches/new'),
+  'milkAwaitingBatch': ('Raw milk awaiting a batch (stage B)', Icons.local_fire_department_outlined, '/app/batches/new'),
   'batchesInProcess': ('Batches in process', Icons.science_outlined, '/app/pasteurization'),
-  'bottlesExpiringIn7Days': ('Bottles expiring within 7 days', Icons.warning_amber, '/app/storage'),
+  'batchesExpiringIn7Days': ('Batches expiring within 7 days', Icons.warning_amber, '/app/storage'),
 };
 
 List<Widget> _queueCards(BuildContext context, Map<String, dynamic> queues) => [
@@ -170,18 +169,17 @@ Widget _activity(String title, List<Map<String, dynamic>> items, {bool showActor
     );
 
 Widget _stock(List<Map<String, dynamic>> stock) => Panel(
-      title: 'Milk stock by status',
+      title: 'Milk stock by stage',
       child: stock.isEmpty
           ? const Text('No milk in stock.')
           : _MiniTable(
-              headers: const ['Unit', 'Status', 'Count', 'Volume'],
-              numeric: const {2, 3},
+              headers: const ['Stage', 'Units', 'Volume'],
+              numeric: const {1, 2},
               rows: [
                 for (final s in stock)
                   [
-                    Text(s['unitType'] == 'Bottle' ? 'Bottles' : 'Bags'),
-                    StatusBadge('${s['status']}'),
-                    Text('${s['count']}'),
+                    Text(milkStageLabel(s['stage'])),
+                    Text('${s['units']}'),
                     Text(ml(s['volumeMl'])),
                   ],
               ],
@@ -259,7 +257,7 @@ class _AdminDashboard extends StatelessWidget {
               k('Total donors', t['donors'], Icons.volunteer_activism_outlined, Modules.donors.path),
               k('Pending donor applications', t['pendingDonorApplications'], Icons.pending_actions, '/app/applications/donor',
                   tone: StatusTone.warning),
-              k('Eligible donors', t['eligibleDonors'], Icons.verified_outlined, '${Modules.donors.path}?eligibilityStatus=Eligible',
+              k('Qualified donors', t['eligibleDonors'], Icons.verified_outlined, '${Modules.donors.path}?eligibilityStatus=Qualified',
                   tone: StatusTone.success),
               k('Registered recipients', t['registeredRecipients'], Icons.family_restroom_outlined, Modules.recipients.path),
               k('Pending recipient applications', t['pendingRecipientApplications'], Icons.pending_actions, '/app/applications/recipient',
@@ -272,13 +270,15 @@ class _AdminDashboard extends StatelessWidget {
             const SizedBox(height: 8),
             KpiGrid(cards: [
               k('Total donations', t['donations'], Icons.inventory_2_outlined, Modules.donations.path),
-              KpiCard(label: 'Total collected volume', value: ml(t['collectedVolumeMl'] ?? 0), icon: Icons.water_drop_outlined),
+              // The total collected volume summary was removed at the milk bank's request.
+              k('Pending pickup requests', t['pendingPickupRequests'], Icons.local_shipping_outlined, Modules.schedules.path,
+                  tone: StatusTone.warning),
               k('Pending screening', t['pendingScreening'], Icons.fact_check_outlined, Modules.donations.path, tone: StatusTone.warning),
-              k('Bags pending processing', t['pendingProcessing'], Icons.hourglass_top, Modules.pasteurization.path, tone: StatusTone.warning),
+              k('Donations pending processing', t['pendingProcessing'], Icons.hourglass_top, Modules.pasteurization.path, tone: StatusTone.warning),
               k('Active batches', t['activeBatches'], Icons.science_outlined, Modules.batches.path),
               KpiCard(
-                  label: 'Available milk', value: ml(t['availableVolumeMl'] ?? 0), icon: Icons.local_drink_outlined,
-                  tone: StatusTone.success, caption: '${t['availableBottles'] ?? 0} released bottles, unallocated volume'),
+                  label: 'Available milk (Stage D)', value: ml(t['availableVolumeMl'] ?? 0), icon: Icons.local_drink_outlined,
+                  tone: StatusTone.success, caption: '${t['availableBatches'] ?? 0} approved batch(es), unreserved volume'),
             ]),
             gap,
             Text('Requests and distribution', style: Theme.of(context).textTheme.titleMedium),

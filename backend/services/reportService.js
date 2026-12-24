@@ -1,10 +1,12 @@
 // Phase 10: operational reports. Every report is read-only, limited to the
 // caller's permissions and assigned outposts/facilities, and capped at MAX_ROWS.
 const { statuses } = require('../config/contracts');
-const { Donor, DonorApplication, Recipient, RecipientApplication, Donation, Inventory, MilkBatch, Request, User, AuditLog } = require('../models');
+const { Donor, DonorApplication, Recipient, RecipientApplication, Donation, MilkBatch, Request, Schedule, User, AuditLog } = require('../models');
 const ApiError = require('../utils/ApiError');
 const { applyScope } = require('../utils/scope');
 const { REPORTS, MAX_ROWS, canRunReport, resolveRange, percent } = require('../utils/reportRules');
+const env = require('../config/env');
+const workflow = require('../utils/workflowRules');
 
 const col = (key, label, type = 'text') => ({ key, label, type });
 const fullName = (p) => (p ? [p.firstName, p.middleName, p.lastName].filter(Boolean).join(' ') : '');
@@ -19,8 +21,8 @@ const STATUS_SETS = {
   'donor-screening': statuses.labResults,
   'recipient-registration': statuses.recipientStatuses,
   'recipient-application': statuses.applicationStatuses,
-  'donation-collection': statuses.collectionStatuses,
-  inventory: statuses.inventoryStatuses,
+  'donation-collection': statuses.donationStages,
+  inventory: statuses.milkStages,
   laboratory: statuses.labResults,
   pasteurization: statuses.batchStatuses,
   batch: statuses.batchStatuses,
@@ -55,6 +57,13 @@ async function resolveRefs(filters) {
 }
 
 const between = (range) => ({ $gte: range.from, $lte: range.to });
+
+const STAGE_LABELS = {
+  RawAwaitingDonorScreening: 'A. Raw milk awaiting donor screening',
+  RawForPasteurization: 'B. Raw milk for pasteurization',
+  PasteurizedAwaitingCulture: 'C. Pasteurized milk awaiting culturing results',
+  PasteurizedForDispensing: 'D. Pasteurized milk for dispensing',
+};
 
 const builders = {
   async 'donor-registration'({ range, f }) {
@@ -92,28 +101,50 @@ const builders = {
   async 'donor-eligibility'({ range, f }) {
     const q = { applicationDate: between(range) };
     if (f.status) q.eligibilityStatus = f.status;
-    const docs = await Donor.find(q).sort({ eligibilityStatus: 1, lastName: 1 }).limit(MAX_ROWS).lean();
-    const rows = docs.map((d) => ({
-      donorCode: d.donorCode,
-      name: fullName(d),
-      donorType: d.donorType,
-      eligibilityStatus: d.eligibilityStatus,
-      verificationStatus: d.verificationStatus,
-      applicationDate: d.applicationDate,
-      updatedAt: d.updatedAt,
-    }));
+    const docs = await Donor.find(q).sort({ eligibilityStatus: 1, lastName: 1 }).limit(MAX_ROWS).populate('eligibilityDecidedBy', 'fullName').lean();
+    // Donor screening progress: whether blood screening results are recorded yet.
+    const screened = new Set(
+      (await DonorApplication.distinct('donor', { donor: { $in: docs.map((d) => d._id) }, 'screeningResults.0': { $exists: true } })).map(String)
+    );
+    const now = new Date();
+    const rows = docs.map((d) => {
+      const postpartum = workflow.postpartumEligibility(d.children, env.policies.donorPostpartumEligibilityMonths, now);
+      return {
+        donorCode: d.donorCode,
+        name: fullName(d),
+        donorType: d.donorType,
+        postpartumStatus: postpartum.unknown ? 'No date recorded' : postpartum.eligible ? 'Within period' : 'Past period',
+        eligibleUntil: postpartum.eligibleUntil,
+        screeningProgress: workflow.donorStage(d.eligibilityStatus, screened.has(String(d._id))),
+        eligibilityStatus: d.eligibilityStatus,
+        remarks: d.eligibilityNotes || '',
+        decidedBy: d.eligibilityDecidedBy ? d.eligibilityDecidedBy.fullName : '',
+        decidedAt: d.eligibilityDecidedAt,
+        verificationStatus: d.verificationStatus,
+        applicationDate: d.applicationDate,
+      };
+    });
     return {
       columns: [
         col('donorCode', 'Donor code'),
         col('name', 'Name'),
         col('donorType', 'Donor type'),
-        col('eligibilityStatus', 'Eligibility'),
+        col('postpartumStatus', 'Postpartum eligibility'),
+        col('eligibleUntil', 'Eligible until', 'date'),
+        col('screeningProgress', 'Screening progress'),
+        col('eligibilityStatus', 'Screening decision'),
+        col('remarks', 'Remarks'),
+        col('decidedBy', 'Assessed by'),
+        col('decidedAt', 'Assessment date', 'date'),
         col('verificationStatus', 'Verification'),
         col('applicationDate', 'Registered', 'date'),
-        col('updatedAt', 'Last updated', 'date'),
       ],
       rows,
-      summary: [{ label: 'Donors', value: rows.length }, ...countSummary('Eligibility', countBy(rows, 'eligibilityStatus'))],
+      summary: [
+        { label: 'Donors', value: rows.length },
+        ...countSummary('Decision', countBy(rows, 'eligibilityStatus')),
+        ...countSummary('Postpartum', countBy(rows, 'postpartumStatus')),
+      ],
     };
   },
 
@@ -190,42 +221,62 @@ const builders = {
     if (f.status) q.status = f.status;
     if (refs.recipientId) q.recipient = refs.recipientId;
     const docs = await RecipientApplication.find(q)
-      .select('referenceNumber recipient submittedAt status reviewedAt')
+      .select('referenceNumber recipient submittedAt status reviewedAt isFirstTime requirements.clinicalAbstract.status requirements.prescription.status requirements.counseling.status')
       .populate('recipient', 'recipientCode child.name')
       .sort({ submittedAt: 1 })
       .limit(MAX_ROWS)
       .lean();
-    const rows = docs.map((a) => ({
-      referenceNumber: a.referenceNumber,
-      recipientCode: a.recipient && a.recipient.recipientCode,
-      childName: a.recipient && a.recipient.child && a.recipient.child.name,
-      submittedAt: a.submittedAt,
-      status: a.status,
-      reviewedAt: a.reviewedAt,
-    }));
+    // Applications from before requirements were tracked have none recorded.
+    const reqStatus = (a, k) => (a.requirements && a.requirements[k] ? a.requirements[k].status : 'Not tracked');
+    const rows = docs.map((a) => {
+      const docsComplete = a.isFirstTime === false || ['clinicalAbstract', 'prescription', 'counseling'].every((k) => reqStatus(a, k) === 'Verified');
+      return {
+        referenceNumber: a.referenceNumber,
+        recipientCode: a.recipient && a.recipient.recipientCode,
+        childName: a.recipient && a.recipient.child && a.recipient.child.name,
+        firstTime: a.isFirstTime === false ? 'Returning' : 'First-time',
+        clinicalAbstract: reqStatus(a, 'clinicalAbstract'),
+        prescription: reqStatus(a, 'prescription'),
+        counseling: reqStatus(a, 'counseling'),
+        documents: docsComplete ? 'Complete' : 'Incomplete',
+        submittedAt: a.submittedAt,
+        status: a.status,
+        reviewedAt: a.reviewedAt,
+      };
+    });
     return {
       columns: [
         col('referenceNumber', 'Reference'),
         col('recipientCode', 'Recipient code'),
         col('childName', 'Child'),
+        col('firstTime', 'Recipient type'),
+        col('clinicalAbstract', 'Clinical Abstract'),
+        col('prescription', 'Prescription'),
+        col('counseling', 'Counseling'),
+        col('documents', 'Document verification'),
         col('submittedAt', 'Submitted', 'datetime'),
         col('status', 'Status'),
         col('reviewedAt', 'Reviewed', 'datetime'),
       ],
       rows,
-      summary: [{ label: 'Applications', value: rows.length }, ...countSummary('Status', countBy(rows, 'status'))],
+      summary: [
+        { label: 'Applications', value: rows.length },
+        ...countSummary('Status', countBy(rows, 'status')),
+        ...countSummary('Documents', countBy(rows, 'documents')),
+      ],
     };
   },
 
   async 'donation-collection'({ range, f, refs, user }) {
     const q = { collectionDate: between(range) };
     if (f.outpost) q.collectionOutpost = f.outpost;
-    if (f.status) q.collectionStatus = f.status;
+    if (f.status) q.donationStage = f.status;
     if (refs.donorId) q.donor = refs.donorId;
     if (refs.staffId) q['collectionDetails.recordedBy'] = refs.staffId;
     applyScope(q, user, 'outpost', 'collectionOutpost');
     const docs = await Donation.find(q)
-      .select('-bags -statusHistory')
+      .select('-stageHistory')
+      .populate('batch', 'batchNumber')
       .populate('donor', 'donorCode firstName middleName lastName')
       .populate('collectionDetails.recordedBy', 'fullName')
       .sort({ collectionDate: 1 })
@@ -237,12 +288,18 @@ const builders = {
       donorName: fullName(d.donor),
       collectionDate: d.collectionDate,
       outpost: d.collectionOutpost,
-      bagCount: d.bagCount,
+      // Total donated volume per donation, as entered, and in mL.
+      totalVolume: `${d.totalVolume} ${d.volumeUnit}`,
       totalVolumeMl: d.totalVolumeMl,
-      collectionStatus: d.collectionStatus,
-      screeningStatus: d.screeningStatus,
+      donationStage: d.donationStage,
+      batchNumber: d.batch && d.batch.batchNumber,
       recordedBy: d.collectionDetails && d.collectionDetails.recordedBy && d.collectionDetails.recordedBy.fullName,
     }));
+    const pickupFilter = { status: 'Requested', createdAt: between(range) };
+    if (refs.donorId) pickupFilter.donor = refs.donorId;
+    if (f.outpost) pickupFilter.outpost = f.outpost;
+    applyScope(pickupFilter, user, 'outpost', 'outpost');
+    const pendingPickups = await Schedule.countDocuments(pickupFilter);
     return {
       columns: [
         col('donationCode', 'Donation'),
@@ -250,23 +307,24 @@ const builders = {
         col('donorName', 'Donor'),
         col('collectionDate', 'Collected', 'date'),
         col('outpost', 'Outpost'),
-        col('bagCount', 'Bags', 'number'),
-        col('totalVolumeMl', 'Volume (mL)', 'number'),
-        col('collectionStatus', 'Collection'),
-        col('screeningStatus', 'Screening'),
+        col('totalVolume', 'Total donated volume'),
+        col('totalVolumeMl', 'Total volume (mL)', 'number'),
+        col('donationStage', 'Donation stage'),
+        col('batchNumber', 'Batch'),
         col('recordedBy', 'Recorded by'),
       ],
       rows,
+      // The total collected volume summary was removed at the milk bank's request.
       summary: [
         { label: 'Donations', value: rows.length },
-        { label: 'Bags', value: sum(rows, 'bagCount') },
-        { label: 'Total volume (mL)', value: sum(rows, 'totalVolumeMl') },
+        { label: 'Pending pickup requests', value: pendingPickups },
+        ...countSummary('Stage', countBy(rows, 'donationStage')),
       ],
     };
   },
 
   async outpost({ range, f, user }) {
-    const match = { collectionDate: between(range), collectionStatus: { $ne: 'Cancelled' } };
+    const match = { collectionDate: between(range) };
     if (f.outpost) match.collectionOutpost = f.outpost;
     applyScope(match, user, 'outpost', 'collectionOutpost');
     const groups = await Donation.aggregate([
@@ -275,12 +333,11 @@ const builders = {
         $group: {
           _id: { $ifNull: ['$collectionOutpost', 'Unspecified'] },
           donations: { $sum: 1 },
-          bags: { $sum: '$bagCount' },
           volumeMl: { $sum: '$totalVolumeMl' },
           donors: { $addToSet: '$donor' },
         },
       },
-      { $project: { outpost: '$_id', donations: 1, bags: 1, volumeMl: 1, donors: { $size: '$donors' } } },
+      { $project: { outpost: '$_id', donations: 1, volumeMl: 1, donors: { $size: '$donors' } } },
       { $sort: { volumeMl: -1 } },
     ]);
     const rows = groups.map(({ _id, ...g }) => g);
@@ -289,66 +346,69 @@ const builders = {
         col('outpost', 'Outpost'),
         col('donations', 'Donations', 'number'),
         col('donors', 'Donors', 'number'),
-        col('bags', 'Bags', 'number'),
         col('volumeMl', 'Volume (mL)', 'number'),
       ],
       rows,
       summary: [
         { label: 'Outposts', value: rows.length },
         { label: 'Donations', value: sum(rows, 'donations') },
-        { label: 'Total volume (mL)', value: sum(rows, 'volumeMl') },
       ],
     };
   },
 
   async inventory({ range, f, refs, user }) {
-    const q = { storageDate: between(range) };
+    // Donation inventory records in stock, grouped by Stage A-D. Each donation
+    // counts once by its actual collected volume; batch volume is not added.
+    const q = { storageDate: between(range), inventoryState: 'InStock' };
     if (f.facility) q.facility = f.facility;
-    if (f.status) q.status = f.status;
+    if (f.status) q.milkStage = f.status;
     if (refs.batchId) q.batch = refs.batchId;
     applyScope(q, user, 'facility', 'facility');
-    const docs = await Inventory.find(q)
-      .select('-movements -pendingTransfer')
-      .populate('batch', 'batchNumber')
+    const docs = await Donation.find(q)
+      .select('donationCode donor batch facility storageUnit milkStage inventoryState totalVolumeMl storageDate rawExpirationDate')
+      .populate('batch', 'batchNumber expiration')
+      .populate('donor', 'donorCode')
       .sort({ storageDate: 1 })
       .limit(MAX_ROWS)
       .lean();
-    const rows = docs.map((i) => ({
-      inventoryCode: i.inventoryCode,
-      unitType: i.unitType,
-      bagCode: i.bagCode,
-      batchNumber: i.batch && i.batch.batchNumber,
-      bottleNumber: i.bottleNumber,
-      facility: i.facility,
-      storageUnit: i.storageUnit,
-      status: i.status,
-      currentVolumeMl: i.currentVolumeMl,
-      allocatedVolumeMl: i.allocatedVolumeMl,
-      storageDate: i.storageDate,
-      expirationDate: i.expirationDate,
-    }));
-    const byStatus = {};
-    for (const r of rows) byStatus[r.status] = (byStatus[r.status] || 0) + (r.currentVolumeMl || 0);
+    const now = new Date();
+    const rows = docs.map((i) => {
+      const exp = i.batch && i.batch.expiration && i.batch.expiration.expirationDate ? i.batch.expiration.expirationDate : i.rawExpirationDate;
+      const life = workflow.shelfLife(exp, env.policies.nearExpiryDays, now);
+      return {
+        donationCode: i.donationCode,
+        donorCode: i.donor && i.donor.donorCode,
+        batchNumber: i.batch && i.batch.batchNumber,
+        facility: i.facility,
+        storageUnit: i.storageUnit,
+        stage: STAGE_LABELS[i.milkStage],
+        totalVolumeMl: i.totalVolumeMl,
+        storageDate: i.storageDate,
+        expirationDate: exp || null,
+        shelfLife: life.state === 'NoDate' ? '' : life.state === 'Expired' ? 'Expired' : `${life.daysRemaining} day(s)${life.state === 'NearExpiration' ? ' (near expiration)' : ''}`,
+      };
+    });
+    const byStage = Object.fromEntries(statuses.milkStages.map((s) => [STAGE_LABELS[s], 0]));
+    for (const r of rows) if (r.stage in byStage) byStage[r.stage] += r.totalVolumeMl || 0;
     return {
       columns: [
-        col('inventoryCode', 'Inventory code'),
-        col('unitType', 'Unit'),
-        col('bagCode', 'Bag code'),
+        col('donationCode', 'Donation'),
+        col('donorCode', 'Donor reference'),
         col('batchNumber', 'Batch'),
-        col('bottleNumber', 'Bottle', 'number'),
         col('facility', 'Facility'),
-        col('storageUnit', 'Storage unit'),
-        col('status', 'Status'),
-        col('currentVolumeMl', 'Current (mL)', 'number'),
-        col('allocatedVolumeMl', 'Allocated (mL)', 'number'),
+        col('storageUnit', 'Fridge'),
+        col('stage', 'Stage'),
+        col('totalVolumeMl', 'Collected volume (mL)', 'number'),
         col('storageDate', 'Stored', 'date'),
         col('expirationDate', 'Expires', 'date'),
+        col('shelfLife', 'Remaining shelf life'),
       ],
       rows,
       summary: [
-        { label: 'Records', value: rows.length },
-        { label: 'Current volume (mL)', value: sum(rows, 'currentVolumeMl') },
-        ...Object.entries(byStatus).map(([k, v]) => ({ label: `${k} (mL)`, value: v })),
+        { label: 'Donations', value: rows.length },
+        ...Object.entries(byStage).map(([k, v]) => ({ label: `${k} (mL)`, value: v })),
+        { label: 'Expired', value: rows.filter((r) => r.shelfLife === 'Expired').length },
+        { label: 'Near expiration', value: rows.filter((r) => r.shelfLife.includes('near expiration')).length },
       ],
     };
   },
@@ -357,7 +417,7 @@ const builders = {
     const q = { createdAt: between(range) };
     if (refs.batchId) q._id = refs.batchId;
     if (f.status) q.labStatus = f.status;
-    const docs = await MilkBatch.find(q).select('-bottles -statusHistory').sort({ createdAt: 1 }).limit(MAX_ROWS).lean();
+    const docs = await MilkBatch.find(q).select('-statusHistory').sort({ createdAt: 1 }).limit(MAX_ROWS).lean();
     const step = (b, k) => (b.processing && b.processing[k]) || {};
     const rows = docs.map((b) => ({
       batchNumber: b.batchNumber,
@@ -387,11 +447,11 @@ const builders = {
     const q = { createdAt: between(range) };
     if (refs.batchId) q._id = refs.batchId;
     if (f.status) q.status = f.status;
-    const docs = await MilkBatch.find(q).select('-bottles.bags -statusHistory').sort({ createdAt: 1 }).limit(MAX_ROWS).lean();
+    const docs = await MilkBatch.find(q).select('-statusHistory').sort({ createdAt: 1 }).limit(MAX_ROWS).lean();
     const step = (b, k) => (b.processing && b.processing[k]) || {};
     const rows = docs.map((b) => ({
       batchNumber: b.batchNumber,
-      bottleCount: b.bottleCount,
+      donationCount: (b.donations || []).length,
       totalVolumeMl: b.totalVolumeMl,
       pasteurizationStatus: step(b, 'pasteurization').status,
       pasteurizationDate: step(b, 'pasteurization').date,
@@ -402,7 +462,7 @@ const builders = {
     return {
       columns: [
         col('batchNumber', 'Batch'),
-        col('bottleCount', 'Bottles', 'number'),
+        col('donationCount', 'Donations', 'number'),
         col('totalVolumeMl', 'Volume (mL)', 'number'),
         col('pasteurizationStatus', 'Pasteurization'),
         col('pasteurizationDate', 'Pasteurized', 'date'),
@@ -413,7 +473,7 @@ const builders = {
       rows,
       summary: [
         { label: 'Batches', value: rows.length },
-        { label: 'Bottles', value: sum(rows, 'bottleCount') },
+        { label: 'Donations', value: sum(rows, 'donationCount') },
         { label: 'Volume (mL)', value: sum(rows, 'totalVolumeMl') },
       ],
     };
@@ -425,8 +485,9 @@ const builders = {
     if (f.status) q.status = f.status;
     if (refs.staffId) q.$or = [{ createdBy: refs.staffId }, { assignedStaff: refs.staffId }];
     const docs = await MilkBatch.find(q)
-      .select('-bottles -statusHistory')
+      .select('-statusHistory')
       .populate('processing.finalApproval.approvedBy', 'fullName')
+      .populate('donors', 'donorCode')
       .sort({ createdAt: 1 })
       .limit(MAX_ROWS)
       .lean();
@@ -436,12 +497,16 @@ const builders = {
         batchNumber: b.batchNumber,
         createdAt: b.createdAt,
         donations: (b.donations || []).length,
-        bottleCount: b.bottleCount,
+        donorReferences: (b.donors || []).map((d) => d.donorCode).join(', '),
         totalVolumeMl: b.totalVolumeMl,
+        dispensedVolumeMl: b.dispensedVolumeMl || 0,
         status: b.status,
+        stage: b.stage ? STAGE_LABELS[b.stage] : 'Rejected',
         approvalStatus: b.approvalStatus,
         approvedBy: fa.approvedBy && fa.approvedBy.fullName,
         approvedAt: fa.approvedAt,
+        shelfLifeMonths: b.expiration && b.expiration.shelfLifeMonths,
+        expirationDate: b.expiration && b.expiration.expirationDate,
       };
     });
     return {
@@ -449,12 +514,16 @@ const builders = {
         col('batchNumber', 'Batch'),
         col('createdAt', 'Created', 'date'),
         col('donations', 'Donations', 'number'),
-        col('bottleCount', 'Bottles', 'number'),
+        col('donorReferences', 'Donor references'),
         col('totalVolumeMl', 'Volume (mL)', 'number'),
+        col('dispensedVolumeMl', 'Dispensed (mL)', 'number'),
+        col('stage', 'Processing stage'),
         col('status', 'Status'),
         col('approvalStatus', 'Approval'),
         col('approvedBy', 'Decided by'),
         col('approvedAt', 'Decided', 'date'),
+        col('shelfLifeMonths', 'Shelf life (months)', 'number'),
+        col('expirationDate', 'Expires', 'date'),
       ],
       rows,
       summary: [{ label: 'Batches', value: rows.length }, ...countSummary('Status', countBy(rows, 'status'))],

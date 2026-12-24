@@ -84,12 +84,11 @@ const staffQueues = <String, (String, IconData, String)>{
   'pickupRequests': ('Pickup requests to confirm', Icons.event_note_outlined, '/app/schedules'),
   'pickupsToday': ('Pickups today', Icons.today_outlined, '/app/schedules'),
   'myPickupsToday': ('My pickups today', Icons.person_pin_circle_outlined, '/app/schedules'),
-  'donationsToReceive': ('Donations to receive', Icons.move_to_inbox_outlined, '/app/donations'),
-  'screeningPending': ('Awaiting screening decision', Icons.fact_check_outlined, '/app/donations'),
+  'donationsAwaitingDonorScreening': ('Donations awaiting donor screening', Icons.fact_check_outlined, '/app/donations'),
   'labTestsWaiting': ('Batches awaiting lab tests', Icons.biotech_outlined, '/app/laboratory'),
-  'bagsAwaitingPasteurization': ('Bags awaiting pasteurization', Icons.local_fire_department_outlined, '/app/batches'),
+  'milkAwaitingBatch': ('Raw milk awaiting a batch (stage B)', Icons.local_fire_department_outlined, '/app/batches'),
   'batchesInProcess': ('Batches in process', Icons.science_outlined, '/app/batches'),
-  'bottlesExpiringIn7Days': ('Bottles expiring within 7 days', Icons.warning_amber, '/app/storage'),
+  'batchesExpiringIn7Days': ('Batches expiring within 7 days', Icons.warning_amber, '/app/storage'),
 };
 
 /// The queue's page when the mobile app has one, otherwise null (shown on the website only).
@@ -140,13 +139,13 @@ class StaffHome extends StatelessWidget {
             ),
           if (stock.isNotEmpty)
             SectionCard(
-              title: 'Milk stock by status',
+              title: 'Milk stock by stage',
               child: Column(children: [
                 for (final s in stock)
                   ListTile(
                     contentPadding: EdgeInsets.zero,
-                    title: Text('${s['count']} ${s['unitType'] == 'Bottle' ? 'bottles' : 'bags'} · ${ml(s['volumeMl'])}'),
-                    trailing: StatusBadge('${s['status']}'),
+                    title: Text(milkStageLabel(s['stage'])),
+                    subtitle: Text('${s['units']} unit(s) · ${ml(s['volumeMl'])}'),
                   ),
               ]),
             ),
@@ -207,7 +206,7 @@ class AdminHome extends StatelessWidget {
           Inset(Text('Donors and recipients', style: Theme.of(context).textTheme.titleMedium)),
           FigureGrid(tiles: [
             tile('Total donors', t['donors'], Icons.volunteer_activism_outlined),
-            tile('Eligible donors', t['eligibleDonors'], Icons.verified_outlined),
+            tile('Qualified donors', t['eligibleDonors'], Icons.verified_outlined),
             tile('Pending donor applications', t['pendingDonorApplications'], Icons.pending_actions, '/app/applications/donor?status=Submitted'),
             tile('Registered recipients', t['registeredRecipients'], Icons.family_restroom_outlined, Modules.recipients.path),
             tile('Pending recipient applications', t['pendingRecipientApplications'], Icons.pending_actions, '/app/applications/recipient?status=Submitted'),
@@ -216,10 +215,11 @@ class AdminHome extends StatelessWidget {
           Inset(Text('Milk operations', style: Theme.of(context).textTheme.titleMedium)),
           FigureGrid(tiles: [
             tile('Total donations', t['donations'], Icons.inventory_2_outlined, Modules.donations.path),
-            FigureTile(label: 'Collected volume', value: ml(t['collectedVolumeMl'] ?? 0), icon: Icons.water_drop_outlined),
+            // The total collected volume summary was removed at the milk bank's request.
+            tile('Pending pickup requests', t['pendingPickupRequests'], Icons.local_shipping_outlined, Modules.schedules.path),
             tile('Pending screening', t['pendingScreening'], Icons.fact_check_outlined, Modules.donations.path),
             tile('Active batches', t['activeBatches'], Icons.science_outlined, Modules.batches.path),
-            FigureTile(label: 'Available milk (${t['availableBottles'] ?? 0} bottles)', value: ml(t['availableVolumeMl'] ?? 0),
+            FigureTile(label: 'Stage D available (${t['availableBatches'] ?? 0} batches)', value: ml(t['availableVolumeMl'] ?? 0),
                 icon: Icons.local_drink_outlined, onTap: () => milkLinkGo(context, Modules.storage.path)),
           ]),
           SectionCard(

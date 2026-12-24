@@ -13,6 +13,12 @@ dependencies:
     sdk: flutter
   milklink_shared:
     path: ../shared
+  # Profile QR codes: display (qr_flutter) and staff camera scanning (mobile_scanner).
+  qr_flutter: ^4.1.0
+  mobile_scanner: ^7.0.0
+  # Batch QR labels: build a small PDF (pdf) and send it to the Android print service (printing).
+  pdf: ^3.11.0
+  printing: ^5.13.0
 
 dev_dependencies:
   flutter_test:

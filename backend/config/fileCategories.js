@@ -7,6 +7,7 @@ const categories = {
   'donor-medical-attachment': { folder: 'milklink/donors', mimes: [...IMAGE, ...PDF], maxBytes: 10 * MB, sensitive: true },
   'recipient-prescription': { folder: 'milklink/recipient-applications', mimes: [...IMAGE, ...PDF], maxBytes: 10 * MB, sensitive: true },
   'recipient-clinical-abstract': { folder: 'milklink/recipient-applications', mimes: [...IMAGE, ...PDF], maxBytes: 10 * MB, sensitive: true },
+  'recipient-counseling': { folder: 'milklink/recipient-applications', mimes: [...IMAGE, ...PDF], maxBytes: 10 * MB, sensitive: true },
   'recipient-supporting-document': { folder: 'milklink/recipients', mimes: [...IMAGE, ...PDF], maxBytes: 10 * MB, sensitive: true },
   'donation-waiver': { folder: 'milklink/donors', mimes: [...IMAGE, ...PDF], maxBytes: 10 * MB, sensitive: true, system: true },
   'profile-image': { folder: 'milklink/profiles', mimes: IMAGE, maxBytes: 3 * MB, sensitive: true },

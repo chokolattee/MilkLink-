@@ -134,12 +134,35 @@ const review = z.object({
   milkAssessment: milkAssessment.optional(),
 });
 
+// Laboratory results are encoded manually by staff; no OCR extraction.
 const screeningResult = z.object({
   test: trimmed(150),
   result: z.enum(statuses.labResults),
   date: pastDate,
   notes: z.string().trim().max(1000).optional(),
+  laboratory: z.string().trim().max(150).optional(),
+  labReference: z.string().trim().max(100).optional(),
+  // A laboratory document uploaded through POST /:id/screening/document.
+  documentId: objectId.optional(),
 });
+
+const screeningParams = z.object({ id: objectId, resultId: objectId });
+
+// Staff correction of an encoded result. A reason is required for the record.
+const screeningCorrection = z
+  .object({
+    test: trimmed(150).optional(),
+    result: z.enum(statuses.labResults).optional(),
+    date: pastDate.optional(),
+    notes: z.string().trim().max(1000).optional(),
+    laboratory: z.string().trim().max(150).optional(),
+    labReference: z.string().trim().max(100).optional(),
+    documentId: objectId.optional(),
+    reason: z.string().trim().min(1, 'Give the reason for the correction').max(500),
+  })
+  .refine((v) => ['test', 'result', 'date', 'notes', 'laboratory', 'labReference', 'documentId'].some((k) => v[k] !== undefined), {
+    message: 'Change at least one field',
+  });
 
 const listApplications = z.object({
   ...pagination,
@@ -187,9 +210,21 @@ const donorSelfUpdate = z.object({
 
 const donorStaffUpdate = donorSelfUpdate.extend({ donorType: z.enum(statuses.donorTypes).optional() });
 
-const eligibility = z.object({
-  eligibilityStatus: z.enum(statuses.eligibilityStatuses),
-  notes: z.string().trim().max(2000).optional(),
+// Donor screening decision. Remarks are required for deferral and disqualification.
+const eligibility = z
+  .object({
+    eligibilityStatus: z.enum(statuses.eligibilityStatuses),
+    notes: z.string().trim().max(2000).optional(),
+  })
+  .refine((v) => !statuses.eligibilityRemarksRequired.includes(v.eligibilityStatus) || (v.notes && v.notes.length > 0), {
+    message: 'Enter the remarks or reason for this decision',
+    path: ['notes'],
+  });
+
+const requirementParams = z.object({ id: objectId, type: z.enum(statuses.recipientRequirementDocuments) });
+const requirementDecision = z.object({
+  status: z.enum(['Verified', 'Rejected']),
+  remarks: z.string().trim().max(1000).optional(),
 });
 
 const recipientSelfUpdate = z.object({
@@ -219,6 +254,8 @@ module.exports = {
   review,
   milkAssessment,
   screeningResult,
+  screeningParams,
+  screeningCorrection,
   listApplications,
   listDonors,
   listRecipients,
@@ -226,6 +263,8 @@ module.exports = {
   profileAddress,
   donorStaffUpdate,
   eligibility,
+  requirementParams,
+  requirementDecision,
   recipientSelfUpdate,
   assessment,
   idParam,

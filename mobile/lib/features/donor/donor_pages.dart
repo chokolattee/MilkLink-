@@ -79,7 +79,7 @@ class DonorHome extends StatelessWidget {
                       ListTile(
                         contentPadding: EdgeInsets.zero,
                         leading: const Icon(Icons.water_drop_outlined),
-                        title: Text('${x['donationCode']} · ${ml(x['totalVolumeMl'])}'),
+                        title: Text('${x['donationCode']} · ${donationVolumeText(x)}'),
                         subtitle: Text('${day(x['collectionDate'])} · ${donationLocation(x)}'),
                         trailing: StatusBadge(donationStageLabels[donationStage(x)]!),
                         onTap: () => showDonationSheet(context, x),
@@ -87,12 +87,19 @@ class DonorHome extends StatelessWidget {
                   ]),
           ),
           StatusCard(
-            title: 'Eligibility',
+            title: 'Screening status',
             status: eligibility,
             icon: Icons.verified_outlined,
-            message: eligibility == 'Eligible'
-                ? 'You may donate. Request a pickup when you have milk ready.'
-                : 'Eligibility is decided by Human Milk Bank staff after screening.',
+            message: canRequestPickup(donor)
+                ? (eligibility == 'Qualified'
+                    ? 'You are qualified. Request a pickup when you have milk ready.'
+                    : 'You may request a pickup. Milk is held until your blood screening is completed.')
+                : [
+                    if ((donor['eligibilityNotes'] ?? '').toString().isNotEmpty) '${donor['eligibilityNotes']}',
+                    if (donor['postpartumEligibility'] != null && !postpartumSummary(donor['postpartumEligibility']).eligible)
+                      postpartumSummary(donor['postpartumEligibility']).text,
+                    'Screening decisions are made by Human Milk Bank staff.',
+                  ].join(' '),
             action: 'Eligibility and screening',
             onAction: () => milkLinkGo(context, Modules.screening.path),
           ),
@@ -233,9 +240,7 @@ class _MyDonationsMobileState extends State<MyDonationsMobile> {
         ],
       ],
       filters: [
-        if (widget.history) const MobileFilter('_stage', 'Overall status', ['InProgress', 'Completed', 'NotAccepted', 'Cancelled'], labels: donationStageLabels),
-        const MobileFilter('collectionStatus', 'Collection', ['Recorded', 'Received', 'Cancelled']),
-        const MobileFilter('screeningStatus', 'Screening', ['Pending', 'Cleared', 'Failed']),
+        if (widget.history) const MobileFilter('_stage', 'Overall status', ['InProgress', 'Completed', 'NotAccepted'], labels: donationStageLabels),
       ],
       sorts: const [
         MobileSort('collectionDate', 'Newest first'),
@@ -247,7 +252,7 @@ class _MyDonationsMobileState extends State<MyDonationsMobile> {
         status: donationStageLabels[donationStage(r)],
         lines: [
           (Icons.event, day(r['collectionDate'])),
-          (Icons.water_drop_outlined, '${ml(r['totalVolumeMl'])} · ${r['bagCount'] ?? 0} bags'),
+          (Icons.water_drop_outlined, donationVolumeText(r)),
           (Icons.place_outlined, donationLocation(r)),
         ],
         onTap: () => showDonationSheet(context, r),
@@ -256,9 +261,9 @@ class _MyDonationsMobileState extends State<MyDonationsMobile> {
   }
 }
 
-/// Donation detail as a bottom sheet: figures, progress and bags.
+/// Donation detail as a bottom sheet: total volume, stage and progress.
 Future<void> showDonationSheet(BuildContext context, Map<String, dynamic> d) {
-  final bags = asMaps(d['bags']);
+  final stage = d['donationStage']?.toString();
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
@@ -270,32 +275,21 @@ Future<void> showDonationSheet(BuildContext context, Map<String, dynamic> d) {
       builder: (_, controller) => ListView(controller: controller, padding: const EdgeInsets.fromLTRB(16, 0, 16, 24), children: [
         Row(children: [
           Expanded(child: Text('Donation ${d['donationCode']}', style: Theme.of(ctx).textTheme.titleLarge)),
-          StatusBadge('${d['collectionStatus']}'),
+          StatusBadge(donationStageLabels[donationStage(d)] ?? ''),
         ]),
         const SizedBox(height: 12),
         FactList([
           ('Donation ID', '${d['donationCode']}'),
           ('Collected', day(d['collectionDate'])),
-          ('Bags', '${d['bagCount'] ?? 0}'),
-          ('Total volume', ml(d['totalVolumeMl'])),
+          ('Total donated volume', donationVolumeText(d)),
           ('Collection location', donationLocation(d)),
           ('Overall status', donationStageLabels[donationStage(d)]),
+          if (stage != null) ('Stage', '${donationStageNames[stage] ?? statusLabel(stage)}. ${donationStageHelp[stage] ?? ''}'.trim()),
           ('Counts toward your total', donationCounts(d) ? 'Yes' : 'No'),
         ]),
         Text('Processing updates', style: Theme.of(ctx).textTheme.titleMedium),
         const SizedBox(height: 12),
         ProgressTimeline(donationUpdates(d)),
-        if (bags.isNotEmpty) ...[
-          Text('Bags', style: Theme.of(ctx).textTheme.titleMedium),
-          for (final b in bags)
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.water_drop_outlined),
-              title: Text('${b['bagCode']}'),
-              subtitle: Text(day(b['collectionDate'])),
-              trailing: Text(ml(b['volumeMl'])),
-            ),
-        ],
       ]),
     ),
   );
@@ -353,7 +347,7 @@ class _MyScheduleMobileState extends State<MyScheduleMobile> {
   /// Unknown until loaded: allow; the server checks eligibility on submit anyway.
   bool get _eligible {
     final d = _donor;
-    return d == null || (d['eligibilityStatus'] == 'Eligible' && d['verificationStatus'] == 'Verified');
+    return d == null || canRequestPickup(d);
   }
 
   @override
@@ -473,8 +467,13 @@ class _MyScheduleMobileState extends State<MyScheduleMobile> {
               title: 'You can request a collection once you are eligible',
               status: '${donor['eligibilityStatus'] ?? 'Pending'}',
               icon: Icons.hourglass_top,
-              message: 'Your eligibility is ${statusLabel('${donor['eligibilityStatus'] ?? 'Pending'}').toLowerCase()}. '
-                  'The Human Milk Bank finishes your screening and review first.',
+              message: [
+                'Your screening status is ${statusLabel('${donor['eligibilityStatus'] ?? 'Pending'}').toLowerCase()}.',
+                if ((donor['eligibilityNotes'] ?? '').toString().isNotEmpty) 'Reason: ${donor['eligibilityNotes']}.',
+                if (donor['postpartumEligibility'] != null && !postpartumSummary(donor['postpartumEligibility']).eligible)
+                  postpartumSummary(donor['postpartumEligibility']).text,
+                if (donor['verificationStatus'] != 'Verified') 'The Human Milk Bank finishes your application review first.',
+              ].join(' '),
               action: 'Check eligibility and screening',
               onAction: () => milkLinkGo(context, Modules.screening.path),
             ),
@@ -504,8 +503,9 @@ class _MyScheduleMobileState extends State<MyScheduleMobile> {
               (dropOff ? Icons.storefront_outlined : Icons.place_outlined,
                   dropOff ? '${r['outpost'] ?? ''} · ${r['pickupAddress'] ?? ''}' : '${r['pickupAddress'] ?? ''}'),
               if (collector != null) (Icons.person_outline, 'Collector: $collector'),
-              if (asMaps(r['estimatedBags']).isNotEmpty)
-                (Icons.water_drop_outlined, 'Your estimate: ${asMaps(r['estimatedBags']).length} bag(s), ${ml(r['estimatedVolumeMl'])} (not yet measured)'),
+              if (((r['estimatedVolumeMl'] as num?) ?? 0) > 0)
+                (Icons.water_drop_outlined, 'Your estimated total: ${ml(r['estimatedVolumeMl'])} (not yet measured)'),
+              if (r['stage'] != null) (Icons.flag_outlined, statusLabel('${r['stage']}')),
             ],
             onTap: () => _showProgress(r),
             onActions: open ? () => _actions(r) : null,
@@ -524,7 +524,7 @@ class _HowToDonateCard extends StatelessWidget {
     ('Stay eligible', 'Your application and screening must be approved first.'),
     ('Express and store safely', 'Use clean, sealed milk bags labelled with the date. Keep them frozen.'),
     ('Choose drop-off or pickup', 'Tap "Donate milk". Drop off at a collection post, or request a hospital pickup from home. Staff confirm the schedule.'),
-    ('Hand over your milk', 'Staff record each bag. You are notified when it is recorded and when collection is completed.'),
+    ('Hand over your milk', 'Staff record the total volume. You are notified when it is recorded and when collection is completed.'),
     ('Follow processing', 'Receiving and screening updates appear in Donation History.'),
   ];
 
@@ -633,11 +633,10 @@ class _CollectionRequestSheetState extends State<_CollectionRequestSheet> {
   List<Map<String, dynamic>> _children = const [];
   String? _childId;
 
-  /// Expected bags: the donor's estimate only (same rules as the website).
-  /// Staff measure the real bags at collection.
-  final List<BagEntry> _bags = [BagEntry()];
-
-  num get _estimatedMl => _bags.fold<num>(0, (s, b) => s + (num.tryParse(b.volume.text.trim()) ?? 0));
+  /// Estimated total volume: the donor's estimate only (same rules as the website).
+  /// Staff record the actual total at collection.
+  final _volume = TextEditingController();
+  String _unit = 'mL';
 
   @override
   void initState() {
@@ -667,11 +666,8 @@ class _CollectionRequestSheetState extends State<_CollectionRequestSheet> {
 
   @override
   void dispose() {
-    for (final c in [_contactNumber, _contactPerson, _notes]) {
+    for (final c in [_contactNumber, _contactPerson, _notes, _volume]) {
       c.dispose();
-    }
-    for (final b in _bags) {
-      b.dispose();
     }
     super.dispose();
   }
@@ -679,10 +675,7 @@ class _CollectionRequestSheetState extends State<_CollectionRequestSheet> {
   void _submit() {
     final pickup = _method == 'Pickup';
     final p = _pickup;
-    final bagError = _bags.isEmpty
-        ? 'Add at least one milk bag'
-        : _bags.indexed.map((e) => bagVolumeError(e.$2.volume.text) == null ? null : 'Bag ${e.$1 + 1}: ${bagVolumeError(e.$2.volume.text)}').nonNulls.firstOrNull;
-    final err = bagError ??
+    final err = totalVolumeError(_volume.text) ??
         (_children.length > 1 && _childId == null ? 'Choose which child this milk is for' : null) ??
         (pickup && p == null ? 'Choose or add a pickup address' : null) ??
         collectionRequestError(
@@ -714,85 +707,48 @@ class _CollectionRequestSheetState extends State<_CollectionRequestSheet> {
       if (_notes.text.trim().isNotEmpty) 'notes': _notes.text.trim(),
       // With one child the server links it automatically.
       if (_childId != null) 'childId': _childId,
-      'estimatedBags': [
-        for (final b in _bags) {'volumeMl': num.parse(b.volume.text.trim()), if (b.label.text.trim().isNotEmpty) 'label': b.label.text.trim()},
-      ],
+      'estimatedVolume': num.parse(_volume.text.trim()),
+      'estimatedVolumeUnit': _unit,
     });
   }
 
-  /// "Donation details": one stacked card per expected bag, with live totals.
-  Widget _bagSection(BuildContext context) {
+  /// "Donation details": the estimated total volume.
+  Widget _estimateSection(BuildContext context) {
     final theme = Theme.of(context);
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(color: MilkLinkColors.paleBlue.withValues(alpha: 0.35), borderRadius: BorderRadius.circular(12)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Text('Donation details', style: theme.textTheme.titleMedium?.copyWith(color: MilkLinkColors.heading, fontWeight: FontWeight.w700)),
-        Text('Your estimate of the bags you will donate. Staff measure each bag when they receive your milk.', style: theme.textTheme.bodySmall),
+        Text('Your estimate of the total milk you will donate. Staff record the actual total when they receive your milk.',
+            style: theme.textTheme.bodySmall),
         const SizedBox(height: 8),
         if (_children.length == 1) ...[
           Text('For ${_children.first['name']}', style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600)),
           const SizedBox(height: 8),
         ],
-        for (var i = 0; i < _bags.length; i++)
-          Card(
-            margin: const EdgeInsets.only(bottom: 8),
-            elevation: 0,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                Row(children: [
-                  CircleAvatar(radius: 13, backgroundColor: MilkLinkColors.primary, child: Text('${i + 1}', style: const TextStyle(color: Colors.white, fontSize: 12))),
-                  const SizedBox(width: 8),
-                  Expanded(child: Text('Bag ${i + 1}', style: theme.textTheme.titleSmall)),
-                  IconButton(
-                    tooltip: 'Remove bag',
-                    onPressed: _bags.length == 1 ? null : () => setState(() => _bags.removeAt(i).dispose()),
-                    icon: const Icon(Icons.delete_outline),
-                  ),
-                ]),
-                Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: TextField(
-                    controller: _bags[i].volume,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(labelText: 'Volume (mL) *', isDense: true),
-                    onChanged: (_) => setState(() {}),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: TextField(
-                    controller: _bags[i].label,
-                    maxLength: 100,
-                    decoration: const InputDecoration(labelText: 'Label (optional, e.g. date expressed)', isDense: true, counterText: ''),
-                  ),
-                ),
-              ]),
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(
+            child: TextField(
+              controller: _volume,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(labelText: 'Estimated total volume *', isDense: true),
             ),
           ),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: TextButton.icon(
-            onPressed: _bags.length >= 100 ? null : () => setState(() => _bags.add(BagEntry())),
-            icon: const Icon(Icons.add),
-            label: const Text('Add another bag'),
+          const SizedBox(width: 8),
+          SizedBox(
+            width: 110,
+            child: DropdownButtonFormField<String>(
+              initialValue: _unit,
+              decoration: const InputDecoration(labelText: 'Unit', isDense: true),
+              items: [for (final u in volumeUnits) DropdownMenuItem(value: u, child: Text(u))],
+              onChanged: (v) => setState(() => _unit = v ?? 'mL'),
+            ),
           ),
-        ),
-        const Divider(),
-        Row(children: [
-          Expanded(child: _total('Total bags', '${_bags.length}')),
-          Expanded(child: _total('Estimated volume', formatMl(_estimatedMl))),
         ]),
       ]),
     );
   }
-
-  Widget _total(String label, String value) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(value, style: Theme.of(context).textTheme.titleLarge?.copyWith(color: MilkLinkColors.primary, fontWeight: FontWeight.w700)),
-        Text(label, style: Theme.of(context).textTheme.bodySmall),
-      ]);
 
   @override
   Widget build(BuildContext context) {
@@ -873,7 +829,7 @@ class _CollectionRequestSheetState extends State<_CollectionRequestSheet> {
                   ] else
                     PickupAddressPickerMobile(api: widget.api, onChanged: (a) => setState(() => _pickup = a)),
                   const SizedBox(height: 12),
-                  _bagSection(context),
+                  _estimateSection(context),
                   const SizedBox(height: 12),
                   OutlinedButton.icon(
                     style: wideOutlined,
@@ -930,7 +886,7 @@ class ScreeningMobile extends StatelessWidget {
         final results = apps.isEmpty ? const <Map<String, dynamic>>[] : asMaps(apps.first['screeningResults']);
         return [
           StatusCard(
-            title: 'Eligibility',
+            title: 'Screening status',
             status: '${donor['eligibilityStatus'] ?? 'Pending'}',
             icon: Icons.verified_outlined,
             message: 'Decisions are made by Human Milk Bank staff. Contact them if you have questions.',
@@ -940,6 +896,9 @@ class ScreeningMobile extends StatelessWidget {
             child: FactList([
               ('Donor code', donor['donorCode']?.toString()),
               ('Verification', donor['verificationStatus']?.toString()),
+              ('Remarks', (donor['eligibilityNotes'] ?? '').toString().isEmpty ? null : '${donor['eligibilityNotes']}'),
+              ('Decided on', mapOf(donor['screeningDecision'])['decidedAt'] == null ? null : day(mapOf(donor['screeningDecision'])['decidedAt'])),
+              ('Postpartum period', donor['postpartumEligibility'] == null ? null : postpartumSummary(donor['postpartumEligibility']).text),
               ('Application', apps.isEmpty ? null : statusLabel('${apps.first['status']}')),
             ]),
           ),

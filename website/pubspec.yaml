@@ -11,6 +11,8 @@ dependencies:
     sdk: flutter
   milklink_shared:
     path: ../shared
+  # Profile QR code display.
+  qr_flutter: ^4.1.0
 
 dev_dependencies:
   flutter_test:

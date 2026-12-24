@@ -36,5 +36,8 @@ export 'src/rules/portal_rules.dart';
 export 'src/rules/personnel_rules.dart';
 export 'src/rules/child_rules.dart';
 export 'src/rules/processing_rules.dart';
+// Donor screening, donation and storage stages, expiration, recipient requirements, profile QR.
+export 'src/rules/workflow_rules.dart';
+export 'src/profile/profile_qr.dart';
 export 'src/offline/offline_queue.dart';
 export 'src/realtime/notification_center.dart';

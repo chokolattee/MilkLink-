@@ -79,14 +79,102 @@ class _ApplicationDetailMobileState extends State<ApplicationDetailMobile> {
 
   Future<void> _addScreening(String base, Future<void> Function() reload) async {
     final body = await showModalBottomSheet<Map<String, dynamic>>(
-        context: context, isScrollControlled: true, showDragHandle: true, builder: (_) => const _ScreeningSheet());
+        context: context, isScrollControlled: true, showDragHandle: true, builder: (_) => _ScreeningSheet(api: auth.api, base: base));
     if (body != null) await _run(() => auth.api.post('$base/screening', body: body), 'Screening result recorded.', reload);
+  }
+
+  /// Staff correct one encoded result. The reason, account and time are kept by the server.
+  Future<void> _correctScreening(String base, Map<String, dynamic> r, Future<void> Function() reload) async {
+    final body = await showModalBottomSheet<Map<String, dynamic>>(
+        context: context, isScrollControlled: true, showDragHandle: true, builder: (_) => _ScreeningCorrectionSheet(api: auth.api, base: base, result: r));
+    if (body != null) await _run(() => auth.api.patch('$base/screening/${r['_id']}', body: body), 'Laboratory result corrected.', reload);
   }
 
   Future<void> _eligibility(String donorId, Future<void> Function() reload) async {
     final body = await showModalBottomSheet<Map<String, dynamic>>(
         context: context, isScrollControlled: true, showDragHandle: true, builder: (_) => const _EligibilitySheet());
     if (body != null) await _run(() => auth.api.patch('/donors/$donorId/eligibility', body: body), 'Eligibility saved.', reload);
+  }
+
+  /// First-time recipient documents: Clinical Abstract, Prescription and
+  /// Counseling Documentation (same rules as the website). The applicant or
+  /// staff upload; reviewers verify. The server blocks approval and dispensing
+  /// until all three are Verified.
+  Widget _requirements(Map<String, dynamic> a, String base, Future<void> Function() reload) {
+    if (a['isFirstTime'] == false) {
+      return const Text('This child had an approved application before. The current assessment and documentation rules apply.');
+    }
+    final req = mapOf(a['requirements']);
+    final missing = missingRequirements(a);
+    final open = !['Approved', 'Rejected'].contains('${a['status']}');
+    final canUpload = open && (_owner || _canReview);
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (missing.isNotEmpty && open)
+        InfoBanner('Approval and dispensing stay blocked until these are verified: ${missing.join(', ')}.', icon: Icons.rule_outlined),
+      for (final e in recipientRequirementLabels.entries)
+        Builder(builder: (context) {
+          final r = mapOf(req[e.key]);
+          final status = '${r['status'] ?? 'Missing'}';
+          final files = asMaps(r['files']);
+          final verifiedBy = mapOf(r['verifiedBy'])['fullName'];
+          final small = Theme.of(context).textTheme.bodySmall;
+          return Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Row(children: [
+                Expanded(child: Text(e.value, style: Theme.of(context).textTheme.titleSmall)),
+                StatusBadge(status),
+              ]),
+              if (files.isNotEmpty) DocumentTiles(api: auth.api, files: files, emptyText: ''),
+              if (verifiedBy != null)
+                Text('${status == 'Rejected' ? 'Not accepted' : 'Verified'} by $verifiedBy · ${when(r['verifiedAt'])}', style: small),
+              if ('${r['remarks'] ?? ''}'.isNotEmpty) Text('Remarks: ${r['remarks']}', style: small),
+              Wrap(spacing: 8, children: [
+                if (canUpload && status != 'Verified')
+                  TextButton.icon(
+                    onPressed: _busy ? null : () => _uploadRequirement(base, e.key, reload),
+                    icon: const Icon(Icons.upload_file, size: 18),
+                    label: Text(files.isEmpty ? 'Upload' : 'Upload again'),
+                  ),
+                if (open && _canReview && files.isNotEmpty && status != 'Verified')
+                  TextButton.icon(
+                    onPressed: _busy ? null : () => _verifyRequirement(base, e.key, 'Verified', reload),
+                    icon: const Icon(Icons.verified_outlined, size: 18),
+                    label: const Text('Verify'),
+                  ),
+                if (open && _canReview && files.isNotEmpty && status != 'Rejected')
+                  TextButton.icon(
+                    onPressed: _busy ? null : () => _verifyRequirement(base, e.key, 'Rejected', reload),
+                    icon: const Icon(Icons.block, size: 18),
+                    label: const Text('Not accepted'),
+                  ),
+              ]),
+            ]),
+          );
+        }),
+    ]);
+  }
+
+  Future<void> _uploadRequirement(String base, String type, Future<void> Function() reload) async {
+    final file = await pickDocument(context);
+    if (file == null) return;
+    await _run(() => auth.api.multipart('$base/requirements/$type', fields: const {}, files: [file]), 'Document uploaded.', reload);
+  }
+
+  Future<void> _verifyRequirement(String base, String type, String status, Future<void> Function() reload) async {
+    final verify = status == 'Verified';
+    final remarks = await showReasonSheet(
+      context,
+      title: verify ? 'Verify ${recipientRequirementLabels[type]}' : 'Not accepted: ${recipientRequirementLabels[type]}',
+      message: verify ? 'Confirm the document meets the milk bank requirements.' : 'The applicant is told the document was not accepted.',
+      confirm: verify ? 'Verify' : 'Not accepted',
+      label: 'Remarks',
+      required: !verify,
+      destructive: !verify,
+    );
+    if (remarks == null) return;
+    await _run(() => auth.api.patch('$base/requirements/$type', body: {'status': status, if (remarks.isNotEmpty) 'remarks': remarks}),
+        verify ? 'Document verified.' : 'Document marked not accepted.', reload);
   }
 
   @override
@@ -163,18 +251,24 @@ class _ApplicationDetailMobileState extends State<ApplicationDetailMobile> {
                   ),
               ]),
             ),
+          if (!_donor)
+            SectionCard(
+              title: 'Required documents',
+              child: _requirements(a, base, reload),
+            ),
           if (_donor && !_owner && donor.isNotEmpty)
             SectionCard(
               title: 'Donor record',
-              // Eligibility is set automatically once approved and screening passed;
-              // the manual control stays only for overrides (Deferred / Ineligible).
-              trailing: _canReview && donor['verificationStatus'] == 'Verified' && donor['eligibilityStatus'] != 'Eligible'
-                  ? TextButton(onPressed: _busy ? null : () => _eligibility('${donor['_id']}', reload), child: const Text('Set eligibility'))
+              // Staff record the screening decision; the server checks the postpartum
+              // date and recorded blood screening before accepting Qualified.
+              trailing: _canReview && donor['verificationStatus'] == 'Verified'
+                  ? TextButton(onPressed: _busy ? null : () => _eligibility('${donor['_id']}', reload), child: const Text('Screening decision'))
                   : null,
               child: FactList([
                 ('Donor code', donor['donorCode']?.toString()),
                 ('Verification', donor['verificationStatus']?.toString()),
-                ('Eligibility', donor['eligibilityStatus'] == null ? null : statusLabel('${donor['eligibilityStatus']}')),
+                ('Screening status', donor['eligibilityStatus'] == null ? null : statusLabel('${donor['eligibilityStatus']}')),
+                ('Remarks', (donor['eligibilityNotes'] ?? '').toString().isEmpty ? null : '${donor['eligibilityNotes']}'),
               ]),
             ),
           if (_donor && !_owner)
@@ -186,13 +280,33 @@ class _ApplicationDetailMobileState extends State<ApplicationDetailMobile> {
                     style: TextStyle(fontSize: 12)),
                 if (asMaps(a['screeningResults']).isEmpty) const Text('No results recorded yet.'),
                 for (final r in asMaps(a['screeningResults']))
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text('${r['test']}'),
-                    subtitle: Text([day(r['date']), if (r['notes'] != null) '${r['notes']}', if (mapOf(r['recordedBy'])['fullName'] != null) 'by ${mapOf(r['recordedBy'])['fullName']}']
-                        .join(' · ')),
-                    trailing: StatusBadge('${r['result']}'),
-                  ),
+                  Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text('${r['test']}'),
+                      subtitle: Text([
+                        day(r['date']),
+                        if ('${r['laboratory'] ?? ''}'.isNotEmpty) '${r['laboratory']}${'${r['labReference'] ?? ''}'.isEmpty ? '' : ' (${r['labReference']})'}',
+                        if (r['notes'] != null) '${r['notes']}',
+                        if (mapOf(r['recordedBy'])['fullName'] != null) 'by ${mapOf(r['recordedBy'])['fullName']} · ${when(r['recordedAt'])}',
+                        if (r['updatedAt'] != null)
+                          'corrected by ${mapOf(r['updatedBy'])['fullName'] ?? '—'} · ${when(r['updatedAt'])}'
+                              '${asMaps(r['edits']).isEmpty ? '' : ' · reason: ${asMaps(r['edits']).last['reason'] ?? ''}'}',
+                      ].join('\n')),
+                      trailing: StatusBadge('${r['result']}'),
+                    ),
+                    if (r['document'] is Map) DocumentTiles(api: api, files: [mapOf(r['document'])], emptyText: ''),
+                    if (_canScreen && r['_id'] != null)
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton.icon(
+                          onPressed: _busy ? null : () => _correctScreening(base, r, reload),
+                          icon: const Icon(Icons.edit_outlined, size: 18),
+                          label: const Text('Correct'),
+                        ),
+                      ),
+                    const Divider(height: 1),
+                  ]),
               ]),
             ),
           if (!_owner && asMaps(a['reviewNotes']).isNotEmpty)
@@ -522,8 +636,133 @@ class _MilkAssessmentSheetState extends State<_MilkAssessmentSheet> {
   }
 }
 
+/// Correction of one manually encoded result (same rules as the website).
+/// A reason is required; the server keeps the previous values.
+class _ScreeningCorrectionSheet extends StatefulWidget {
+  const _ScreeningCorrectionSheet({required this.api, required this.base, required this.result});
+  final ApiClient api;
+  final String base;
+  final Map<String, dynamic> result;
+
+  @override
+  State<_ScreeningCorrectionSheet> createState() => _ScreeningCorrectionSheetState();
+}
+
+class _ScreeningCorrectionSheetState extends State<_ScreeningCorrectionSheet> {
+  final _form = GlobalKey<FormState>();
+  late String _result = '${widget.result['result'] ?? 'Pending'}';
+  late DateTime _date = parseDate(widget.result['date']) ?? DateTime.now();
+  late final _test = TextEditingController(text: '${widget.result['test'] ?? ''}');
+  late final _laboratory = TextEditingController(text: '${widget.result['laboratory'] ?? ''}');
+  late final _reference = TextEditingController(text: '${widget.result['labReference'] ?? ''}');
+  late final _notes = TextEditingController(text: '${widget.result['notes'] ?? ''}');
+  final _reason = TextEditingController();
+  Map<String, dynamic>? _document;
+  bool _uploading = false;
+
+  @override
+  void dispose() {
+    for (final c in [_test, _laboratory, _reference, _notes, _reason]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _upload() async {
+    final file = await pickDocument(context);
+    if (file == null) return;
+    setState(() => _uploading = true);
+    try {
+      final r = await widget.api.multipart('${widget.base}/screening/document', fields: const {}, files: [file]);
+      if (mounted) setState(() => _document = mapOf(r.data));
+    } catch (e) {
+      if (mounted) showSnack(context, errorText(e));
+    } finally {
+      if (mounted) setState(() => _uploading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final current = mapOf(widget.result['document']);
+    return Form(
+      key: _form,
+      child: _sheet(context, 'Correct laboratory result', [
+        TextFormField(
+          controller: _test,
+          maxLength: 150,
+          decoration: const InputDecoration(labelText: 'Test name *'),
+          validator: (v) => Validators.required(v, 'Test name'),
+        ),
+        SegmentedButton<String>(
+          segments: [for (final r in labResults) ButtonSegment(value: r, label: Text(statusLabel(r)))],
+          selected: {_result},
+          onSelectionChanged: (s) => setState(() => _result = s.first),
+        ),
+        const SizedBox(height: 12),
+        OutlinedButton.icon(
+          style: wideOutlined,
+          icon: const Icon(Icons.calendar_today),
+          label: Text('Result date: ${formatDate(_date)}'),
+          onPressed: () async {
+            final d = await showDatePicker(context: context, initialDate: _date, firstDate: DateTime(2020), lastDate: DateTime.now());
+            if (d != null) setState(() => _date = d);
+          },
+        ),
+        TextFormField(
+          controller: _laboratory,
+          maxLength: 150,
+          decoration: const InputDecoration(labelText: 'Laboratory *'),
+          validator: (v) => Validators.required(v, 'Laboratory'),
+        ),
+        TextFormField(controller: _reference, maxLength: 100, decoration: const InputDecoration(labelText: 'Laboratory reference (optional)')),
+        OutlinedButton.icon(
+          style: wideOutlined,
+          onPressed: _uploading ? null : _upload,
+          icon: const Icon(Icons.attach_file),
+          label: Text(_document != null
+              ? 'New document: ${_document!['originalFilename'] ?? 'attached'}'
+              : current.isEmpty
+                  ? 'Attach laboratory document'
+                  : 'Replace document (${current['originalFilename'] ?? 'attached'})'),
+        ),
+        TextFormField(controller: _notes, maxLines: 2, maxLength: 1000, decoration: const InputDecoration(labelText: 'Notes')),
+        TextFormField(
+          controller: _reason,
+          maxLength: 500,
+          decoration: const InputDecoration(labelText: 'Reason for the correction *'),
+          validator: (v) => Validators.required(v, 'Reason'),
+        ),
+        FilledButton(
+          style: wideButton,
+          onPressed: _uploading
+              ? null
+              : () {
+                  if (!_form.currentState!.validate()) return;
+                  Navigator.pop(context, <String, dynamic>{
+                    'test': _test.text.trim(),
+                    'result': _result,
+                    'date': formatDate(_date),
+                    'laboratory': _laboratory.text.trim(),
+                    'labReference': _reference.text.trim(),
+                    'notes': _notes.text.trim(),
+                    if (_document != null) 'documentId': _document!['_id'],
+                    'reason': _reason.text.trim(),
+                  });
+                },
+          child: const Text('Save correction'),
+        ),
+      ]),
+    );
+  }
+}
+
+/// Manual entry of one laboratory result (no OCR). The laboratory document is
+/// attached for reference; a review step comes before saving.
 class _ScreeningSheet extends StatefulWidget {
-  const _ScreeningSheet();
+  const _ScreeningSheet({required this.api, required this.base});
+  final ApiClient api;
+  final String base;
 
   @override
   State<_ScreeningSheet> createState() => _ScreeningSheetState();
@@ -533,21 +772,82 @@ class _ScreeningSheetState extends State<_ScreeningSheet> {
   final _form = GlobalKey<FormState>();
   final _test = TextEditingController();
   final _notes = TextEditingController();
+  final _laboratory = TextEditingController();
+  final _reference = TextEditingController();
   String _result = 'Pending';
   DateTime _date = DateTime.now();
+  Map<String, dynamic>? _document;
+  bool _uploading = false;
+  bool _reviewing = false;
 
   @override
   void dispose() {
-    _test.dispose();
-    _notes.dispose();
+    for (final c in [_test, _notes, _laboratory, _reference]) {
+      c.dispose();
+    }
     super.dispose();
   }
 
+  Future<void> _upload() async {
+    final file = await pickDocument(context);
+    if (file == null) return;
+    setState(() => _uploading = true);
+    try {
+      final r = await widget.api.multipart('${widget.base}/screening/document', fields: const {}, files: [file]);
+      if (mounted) setState(() => _document = mapOf(r.data));
+    } catch (e) {
+      if (mounted) showSnack(context, errorText(e));
+    } finally {
+      if (mounted) setState(() => _uploading = false);
+    }
+  }
+
+  Map<String, dynamic> _body() => <String, dynamic>{
+        'test': _test.text.trim(),
+        'result': _result,
+        'date': formatDate(_date),
+        'laboratory': _laboratory.text.trim(),
+        if (_reference.text.trim().isNotEmpty) 'labReference': _reference.text.trim(),
+        if (_document != null) 'documentId': _document!['_id'],
+        if (_notes.text.trim().isNotEmpty) 'notes': _notes.text.trim(),
+      };
+
   @override
   Widget build(BuildContext context) {
+    if (_reviewing) {
+      return _sheet(context, 'Review laboratory result', [
+        const InfoBanner('Check every value against the laboratory document before saving.', icon: Icons.fact_check_outlined),
+        FactList([
+          ('Test', _test.text.trim()),
+          ('Result', statusLabel(_result)),
+          ('Result date', formatDate(_date)),
+          ('Laboratory', _laboratory.text.trim()),
+          ('Reference', _reference.text.trim().isEmpty ? null : _reference.text.trim()),
+          ('Document', _document == null ? 'Not attached' : '${_document!['originalFilename'] ?? 'Attached'}'),
+          ('Notes', _notes.text.trim().isEmpty ? null : _notes.text.trim()),
+        ]),
+        OutlinedButton(style: wideOutlined, onPressed: () => setState(() => _reviewing = false), child: const Text('Back to edit')),
+        const SizedBox(height: 8),
+        FilledButton(style: wideButton, onPressed: () => Navigator.pop(context, _body()), child: const Text('Confirm and save')),
+      ]);
+    }
     return Form(
       key: _form,
-      child: _sheet(context, 'Record screening result', [
+      child: _sheet(context, 'Enter laboratory result', [
+        const InfoBanner('Encode the result exactly as written on the laboratory document. Nothing is read from the file automatically.'),
+        OutlinedButton.icon(
+          style: wideOutlined,
+          onPressed: _uploading ? null : _upload,
+          icon: const Icon(Icons.attach_file),
+          label: Text(_document == null ? 'Attach laboratory document' : 'Attached: ${_document!['originalFilename'] ?? 'document'}'),
+        ),
+        TextFormField(
+          controller: _laboratory,
+          maxLength: 150,
+          decoration: const InputDecoration(labelText: 'Laboratory *'),
+          validator: (v) => Validators.required(v, 'Laboratory'),
+        ),
+        TextFormField(controller: _reference, maxLength: 100, decoration: const InputDecoration(labelText: 'Laboratory reference (optional)')),
         TextFormField(
           controller: _test,
           maxLength: 150,
@@ -576,16 +876,13 @@ class _ScreeningSheetState extends State<_ScreeningSheet> {
         TextFormField(controller: _notes, maxLines: 3, maxLength: 1000, decoration: const InputDecoration(labelText: 'Notes (optional)')),
         FilledButton(
           style: wideButton,
-          onPressed: () {
-            if (!_form.currentState!.validate()) return;
-            Navigator.pop(context, <String, dynamic>{
-              'test': _test.text.trim(),
-              'result': _result,
-              'date': formatDate(_date),
-              if (_notes.text.trim().isNotEmpty) 'notes': _notes.text.trim(),
-            });
-          },
-          child: const Text('Save'),
+          onPressed: _uploading
+              ? null
+              : () {
+                  if (!_form.currentState!.validate()) return;
+                  setState(() => _reviewing = true);
+                },
+          child: const Text('Review'),
         ),
       ]),
     );
@@ -600,7 +897,7 @@ class _EligibilitySheet extends StatefulWidget {
 }
 
 class _EligibilitySheetState extends State<_EligibilitySheet> {
-  String _status = 'Eligible';
+  String _status = 'Qualified';
   final _notes = TextEditingController();
 
   @override
@@ -611,16 +908,26 @@ class _EligibilitySheetState extends State<_EligibilitySheet> {
 
   @override
   Widget build(BuildContext context) {
-    return _sheet(context, 'Donor eligibility decision', [
+    final required = screeningRemarksRequired.contains(_status);
+    final error = screeningDecisionError(_status, _notes.text);
+    return _sheet(context, 'Screening decision', [
       Wrap(spacing: 8, runSpacing: 8, children: [
-        for (final s in const ['Pending', 'Eligible', 'Deferred', 'Ineligible'])
-          ChoiceChip(label: Text(s), selected: _status == s, onSelected: (_) => setState(() => _status = s)),
+        for (final s in donorScreeningStatuses)
+          ChoiceChip(label: Text(statusLabel(s)), selected: _status == s, onSelected: (_) => setState(() => _status = s)),
       ]),
       const SizedBox(height: 12),
-      TextField(controller: _notes, maxLines: 3, maxLength: 2000, decoration: const InputDecoration(labelText: 'Basis for the decision')),
+      TextField(
+        controller: _notes,
+        maxLines: 3,
+        maxLength: 2000,
+        decoration: InputDecoration(labelText: required ? 'Remarks / reason (required)' : 'Remarks (optional)'),
+        onChanged: (_) => setState(() {}),
+      ),
       FilledButton(
         style: wideButton,
-        onPressed: () => Navigator.pop(context, <String, dynamic>{'eligibilityStatus': _status, if (_notes.text.trim().isNotEmpty) 'notes': _notes.text.trim()}),
+        onPressed: error != null
+            ? null
+            : () => Navigator.pop(context, <String, dynamic>{'eligibilityStatus': _status, if (_notes.text.trim().isNotEmpty) 'notes': _notes.text.trim()}),
         child: const Text('Save'),
       ),
     ]);

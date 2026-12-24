@@ -3,29 +3,29 @@ import 'package:milklink_shared/milklink_shared.dart';
 
 void main() {
   group('donations', () {
-    final cleared = {'collectionStatus': 'Received', 'screeningStatus': 'Cleared', 'totalVolumeMl': 300};
-    final pending = {'collectionStatus': 'Recorded', 'screeningStatus': 'Pending', 'totalVolumeMl': 200};
-    final failed = {'collectionStatus': 'Received', 'screeningStatus': 'Failed', 'totalVolumeMl': 500};
-    final cancelled = {'collectionStatus': 'Cancelled', 'screeningStatus': 'Pending', 'totalVolumeMl': 400};
+    final completed = {'donationStage': 'Completed', 'totalVolumeMl': 300};
+    final waiting = {'donationStage': 'DonorScreening', 'totalVolumeMl': 200};
+    final rejected = {'donationStage': 'Rejected', 'totalVolumeMl': 500};
+    final processing = {'donationStage': 'ScheduledForPasteurization', 'totalVolumeMl': 400};
 
-    test('only valid collected donations count toward the donated volume', () {
-      expect(donatedVolumeMl([cleared, pending, failed, cancelled]), 500);
+    test('rejected donations do not count toward the donated volume', () {
+      expect(donatedVolumeMl([completed, waiting, rejected, processing]), 900);
     });
 
-    test('stages', () {
-      expect(donationStage(cleared), 'Completed');
-      expect(donationStage(pending), 'InProgress');
-      expect(donationStage(failed), 'NotAccepted');
-      expect(donationStage(cancelled), 'Cancelled');
+    test('overall state comes from donationStage only', () {
+      expect(donationStage(completed), 'Completed');
+      expect(donationStage(waiting), 'InProgress');
+      expect(donationStage(processing), 'InProgress');
+      expect(donationStage(rejected), 'NotAccepted');
+      expect(donationStage({'collectionStatus': 'Received', 'screeningStatus': 'Cleared'}), 'InProgress');
     });
 
-    test('dated updates come from the status history, with the next step pending', () {
+    test('dated updates come from the stage history, with the next step pending', () {
       final steps = donationUpdates({
-        'collectionStatus': 'Received',
-        'screeningStatus': 'Pending',
-        'statusHistory': [
-          {'to': 'Recorded', 'at': '2026-05-01T00:00:00Z'},
-          {'from': 'Recorded', 'to': 'Received', 'at': '2026-05-02T00:00:00Z'},
+        'donationStage': 'ScheduledForPasteurization',
+        'stageHistory': [
+          {'to': 'DonorScreening', 'at': '2026-05-01T00:00:00Z'},
+          {'from': 'DonorScreening', 'to': 'ScheduledForPasteurization', 'at': '2026-05-02T00:00:00Z'},
         ],
       });
       expect(steps.length, 3);

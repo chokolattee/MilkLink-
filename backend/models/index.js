@@ -11,7 +11,6 @@ module.exports = {
   RecipientApplication: require('./RecipientApplication'),
   Donation: require('./Donation'),
   MilkBatch: require('./MilkBatch'),
-  Inventory: require('./Inventory'),
   Request: require('./Request'),
   Schedule: require('./Schedule'),
   StorageUnit: require('./StorageUnit'),

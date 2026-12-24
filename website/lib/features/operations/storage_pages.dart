@@ -10,31 +10,12 @@ import '../../components/paged_query.dart';
 import '../../components/portal_table.dart';
 import '../../components/records.dart';
 import '../../components/section_tabs.dart';
+import 'batch_pages.dart' show BatchQrLookupDialog;
 
-String _storageLabel(dynamic s) => storageStatusLabels['$s'] ?? '$s';
-
-String _donorName(dynamic d) {
-  final m = mapOf(d);
-  if (m.isEmpty) return '—';
-  return '${m['firstName'] ?? ''} ${m['lastName'] ?? ''}'.trim();
-}
-
-/// "12 Jan – 15 Jan" from the earliest and latest bag expression dates.
-String _dateRange(dynamic from, dynamic to) {
-  final a = day(from), b = day(to);
-  if (a.isEmpty || a == '—') return '—';
-  return a == b ? a : '$a – $b';
-}
-
-(dynamic, dynamic) _bagDates(List<Map<String, dynamic>> bags) {
-  final dates = [for (final b in bags) if (b['collectionDate'] != null) '${b['collectionDate']}']..sort();
-  return dates.isEmpty ? (null, null) : (dates.first, dates.last);
-}
-
-num _bagTotal(List<Map<String, dynamic>> bags) => bags.fold<num>(0, (s, b) => s + ((b['volumeMl'] as num?) ?? 0));
-
-/// Inventory and storage: receive collected milk into an Unpasteurized fridge,
-/// see what is stored, and manage the fridges. Pasteurization stays in Batches.
+/// Inventory by Stage A-D. Each donation is one total-volume inventory record
+/// (no bags or bottles). It enters Stage A or B when a collection is recorded
+/// and moves on only through the donor screening decision and the batch steps,
+/// so there are no manual stage actions here. Batch inventory is a separate tab.
 class StoragePage extends StatefulWidget {
   const StoragePage({super.key, required this.auth});
   final AuthController auth;
@@ -44,45 +25,84 @@ class StoragePage extends StatefulWidget {
 }
 
 class _StoragePageState extends State<StoragePage> {
-  List<Map<String, dynamic>> _summary = [];
+  /// Volume per stage A-D, from /inventory/stages.
+  Map<String, dynamic> _stages = const {};
+  int _version = 0;
 
   ApiClient get _api => widget.auth.api;
 
   @override
   void initState() {
     super.initState();
-    _loadSummary();
+    _loadStages();
   }
 
-  Future<void> _loadSummary() async {
+  Future<void> _loadStages() async {
     try {
-      final s = asMaps((await _api.get('/inventory/summary')).data);
-      if (mounted) setState(() => _summary = s);
+      final st = mapOf((await _api.get('/inventory/stages')).data);
+      if (mounted) setState(() => _stages = st);
     } catch (_) {
-      // The summary needs storage, inventory or laboratory permission; the tables still work.
+      // Optional panel; hidden when the user lacks the permission.
     }
+  }
+
+  Future<void> _changed() async {
+    setState(() => _version++);
+    await _loadStages();
+  }
+
+  Widget _stagePanel() {
+    final rows = asMaps(_stages['stages']);
+    return KpiGrid(minCardWidth: 220, cards: [
+      for (final s in rows)
+        KpiCard(
+          label: milkStageLabel(s['stage']),
+          value: ml(s['volumeMl']),
+          caption: [
+            '${s['donations'] ?? 0} donation(s)',
+            if (s['dispensable'] != null) 'Dispensable ${ml(mapOf(s['dispensable'])['volumeMl'])}',
+            if (((mapOf(s['dispensable'])['reservedMl'] as num?) ?? 0) > 0) 'Reserved ${ml(mapOf(s['dispensable'])['reservedMl'])}',
+            if (((mapOf(s['nearExpiration'])['batches'] as num?) ?? 0) > 0) 'Near expiry: ${mapOf(s['nearExpiration'])['batches']} batch(es)',
+            if (((mapOf(s['expired'])['batches'] as num?) ?? 0) > 0) 'Expired: ${mapOf(s['expired'])['batches']} batch(es) (blocked)',
+          ].join(' · '),
+          icon: dispensableStage('${s['stage']}') ? Icons.verified_outlined : Icons.hourglass_bottom,
+        ),
+    ]);
   }
 
   @override
   Widget build(BuildContext context) {
     final user = widget.auth.user!;
-    final canReceive = user.can(['storage.manage']);
+    final canDiscard = user.canDo('storage', 'edit');
+    final canPrint = canPrintBatchLabel(user);
     return PortalPage(
+      actions: [
+        if (user.can(['batches:view']))
+          OutlinedButton.icon(
+            onPressed: () async {
+              final payload = await showDialog<String>(context: context, builder: (_) => const BatchQrLookupDialog());
+              if (payload == null || !context.mounted) return;
+              try {
+                final b = await resolveBatchQr(_api, payload);
+                if (context.mounted) milkLinkGo(context, '${Modules.batches.path}/${b['id']}');
+              } on ApiException catch (e) {
+                if (context.mounted) showSnack(context, e.status == 404 ? 'No milk batch matches this code.' : e.message);
+              }
+            },
+            icon: const Icon(Icons.qr_code_scanner),
+            label: const Text('Find batch by QR code'),
+          ),
+      ],
       title: 'Inventory and Storage',
-      subtitle: 'Receive collected milk into an Unpasteurized fridge and track what each fridge holds. '
-          'Capacity is computed from stored inventory.',
+      subtitle: 'One inventory record per donation, by Stage A-D. Each stage counts every donation once by its actual collected volume; '
+          'Stage D milk is dispensed through its approved batch.',
       children: [
-        if (_summary.isNotEmpty) ...[
-          KpiGrid(minCardWidth: 200, cards: [
-            for (final s in _summary)
-              KpiCard(label: _storageLabel(s['_id']), value: '${s['count']}', caption: ml(s['volumeMl']), icon: Icons.kitchen_outlined),
-          ]),
-          gap,
-        ],
+        if (asMaps(_stages['stages']).isNotEmpty) ...[_stagePanel(), gap],
         SectionTabs(tabs: [
-          if (canReceive) ('Receive collected milk', () => _ReceiveTab(api: _api, onReceived: _loadSummary)),
-          ('Unpasteurized inventory', () => _StoredTab(api: _api)),
-          ('Pasteurized inventory', () => _PasteurizedTab(api: _api)),
+          for (final s in milkStages)
+            ('${milkStageLetters[s]}. ${statusLabel(s)}',
+                () => _StageTab(key: ValueKey('$s$_version'), auth: widget.auth, stage: s, canDiscard: canDiscard, canPrint: canPrint, onChanged: _changed)),
+          if (user.can(['batches:view'])) ('Batch inventory', () => _BatchInventoryTab(auth: widget.auth)),
           ('Fridges', () => FridgeTable(auth: widget.auth)),
         ]),
       ],
@@ -90,347 +110,256 @@ class _StoragePageState extends State<StoragePage> {
   }
 }
 
-// ============================================================ receive
+// ============================================================ stage tables
 
-/// Donations in Collected status (collectionStatus Recorded) that are not yet stored.
-class _ReceiveTab extends StatefulWidget {
-  const _ReceiveTab({required this.api, required this.onReceived});
-  final ApiClient api;
-  final Future<void> Function() onReceived;
+const _stageHelp = {
+  'RawAwaitingDonorScreening': 'Stage A: raw milk awaiting completion and confirmation of donor screening. Not eligible for pasteurization or '
+      'dispensing. It moves to Stage B when the donor is Qualified; discard it if the donor is deferred or disqualified.',
+  'RawForPasteurization': 'Stage B: raw milk from a Qualified donor, awaiting pasteurization. Staff select these donations into a batch.',
+  'PasteurizedAwaitingCulture': 'Stage C: pasteurized in its batch, awaiting laboratory culture results and verification. Not eligible for dispensing.',
+  'PasteurizedForDispensing': 'Stage D: laboratory verification and final approval complete. Dispensed through the approved batch only.',
+};
+
+/// Donation inventory records in one stage: one row per donation, with its
+/// donor reference, actual volume, storage, batch and QR code.
+class _StageTab extends StatefulWidget {
+  const _StageTab({super.key, required this.auth, required this.stage, required this.canDiscard, required this.canPrint, required this.onChanged});
+  final AuthController auth;
+  final String stage;
+  final bool canDiscard;
+  final bool canPrint;
+  final Future<void> Function() onChanged;
 
   @override
-  State<_ReceiveTab> createState() => _ReceiveTabState();
+  State<_StageTab> createState() => _StageTabState();
 }
 
-class _ReceiveTabState extends State<_ReceiveTab> {
+class _StageTabState extends State<_StageTab> {
+  ApiClient get _api => widget.auth.api;
+
   late final PagedQuery _q = PagedQuery(
-    api: widget.api,
-    path: '/donations',
-    sortKey: 'collectionDate',
-    filters: {'collectionStatus': 'Recorded'},
-  )..load();
-
-  @override
-  void dispose() {
-    _q.dispose();
-    super.dispose();
-  }
-
-  Future<void> _receive(RecordRow d) async {
-    final done = await receiveCollection(context, widget.api, Map<String, dynamic>.from(d));
-    if (done) {
-      await _q.load();
-      await widget.onReceived();
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      const InfoBanner('Collections that reached Collected status and are not yet stored. '
-          'The whole collection goes into one active Unpasteurized fridge.'),
-      gap,
-      FilterToolbar(query: _q, searchHint: 'Donation or bag code', filters: const []),
-      PortalTable(
-        query: _q,
-        emptyMessage: 'No collected milk is waiting to be stored.',
-        onRowTap: _receive,
-        columns: [
-          TableCol.field('Collection', 'donationCode', sortKey: 'donationCode'),
-          TableCol('Donor', (r) => Text(_donorName(r['donor']), overflow: TextOverflow.ellipsis), flex: 2, text: (r) => _donorName(r['donor'])),
-          TableCol('Donation type', (r) => Text('${mapOf(r['donor'])['donorType'] ?? '—'}'), text: (r) => '${mapOf(r['donor'])['donorType'] ?? ''}'),
-          TableCol('Bags', (r) => Text('${r['bagCount'] ?? 0}'), sortKey: 'bagCount', numeric: true, text: (r) => '${r['bagCount'] ?? 0}'),
-          TableCol('Total', (r) => Text(ml(r['totalVolumeMl'])), sortKey: 'totalVolumeMl', numeric: true, text: (r) => ml(r['totalVolumeMl'])),
-          TableCol('Expressed', (r) {
-            final (a, b) = _bagDates(asMaps(r['bags']));
-            return Text(_dateRange(a, b));
-          }, flex: 2, text: (r) {
-            final (a, b) = _bagDates(asMaps(r['bags']));
-            return _dateRange(a, b);
-          }),
-          TableCol('Collected', (r) => Text(day(r['collectionDate'])), sortKey: 'collectionDate', text: (r) => day(r['collectionDate'])),
-          TableCol('Collection', (r) => const Align(alignment: Alignment.centerLeft, child: StatusBadge('Collected')), text: (_) => 'Collected'),
-        ],
-        rowActions: [RowAction('Receive into storage', Icons.kitchen, _receive)],
-      ),
-    ]);
-  }
-}
-
-/// Opens the receiving dialog for one collected donation. True when it was stored.
-/// Used by the storage page and the donation detail page, so receiving has one implementation.
-Future<bool> receiveCollection(BuildContext context, ApiClient api, Map<String, dynamic> donation) async {
-  final result = await showDialog<Map<String, dynamic>>(
-    context: context,
-    barrierDismissible: false,
-    builder: (_) => ReceiveCollectionDialog(api: api, donation: donation),
-  );
-  if (result == null || !context.mounted) return false;
-  final made = asMaps(mapOf(result['autoBatch'])['batches']);
-  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-    content: Text(made.isEmpty
-        ? '${donation['donationCode']} stored.'
-        : '${donation['donationCode']} stored. Draft batch ${made.map((b) => b['batchNumber']).join(', ')} created.'),
-    action: made.isEmpty
-        ? null
-        : SnackBarAction(
-            label: 'Open batch',
-            onPressed: () => milkLinkGo(context, '${Modules.batches.path}/${made.first['_id'] ?? made.first['id']}'),
-          ),
-  ));
-  return true;
-}
-
-/// Pick an active Unpasteurized fridge with room for the whole collection, then
-/// receive. The server repeats every check; the button is locked while saving.
-class ReceiveCollectionDialog extends StatefulWidget {
-  const ReceiveCollectionDialog({super.key, required this.api, required this.donation});
-  final ApiClient api;
-  final Map<String, dynamic> donation;
-
-  @override
-  State<ReceiveCollectionDialog> createState() => _ReceiveCollectionDialogState();
-}
-
-class _ReceiveCollectionDialogState extends State<ReceiveCollectionDialog> {
-  List<Map<String, dynamic>>? _units;
-  String? _unitId;
-  final _remarks = TextEditingController();
-  String? _error;
-  bool _saving = false;
-
-  List<Map<String, dynamic>> get _bags => asMaps(widget.donation['bags']);
-  num get _total => _bagTotal(_bags);
-
-  @override
-  void initState() {
-    super.initState();
-    widget.api.get('/storage-units', query: {'storageType': 'Unpasteurized'}).then((r) {
-      if (mounted) setState(() => _units = asMaps(r.data));
-    }).catchError((Object e) {
-      if (mounted) setState(() => _error = errorText(e));
-    });
-  }
-
-  @override
-  void dispose() {
-    _remarks.dispose();
-    super.dispose();
-  }
-
-  String? _blocked(Map<String, dynamic> u) {
-    if (u['capacityMl'] == null) return 'No maximum capacity set';
-    if (((u['remainingMl'] as num?) ?? 0) < _total) return 'Not enough room';
-    return null;
-  }
-
-  Future<void> _save() async {
-    setState(() {
-      _saving = true;
-      _error = null;
-    });
-    try {
-      final r = await widget.api.post('/donations/${widget.donation['_id'] ?? widget.donation['id']}/receive', body: {
-        'storageUnitId': _unitId,
-        if (_remarks.text.trim().isNotEmpty) 'remarks': _remarks.text.trim(),
-      });
-      if (mounted) Navigator.pop(context, mapOf(r.data));
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _saving = false;
-          _error = errorText(e);
-        });
-      }
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final d = widget.donation;
-    final (from, to) = _bagDates(_bags);
-    final units = _units;
-    return AlertDialog(
-      scrollable: true,
-      title: Text('Receive ${d['donationCode']} into storage'),
-      content: SizedBox(
-        width: 640,
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          if (d['screeningStatus'] == 'Cleared')
-            const InfoBanner('Screening is already cleared: after receiving, the bags go to the pasteurization freezer '
-                'and into a Draft batch. A link to the batch appears after you save.'),
-          FieldList([
-            ('Donor', _donorName(d['donor'])),
-            ('Donation type', mapOf(d['donor'])['donorType']?.toString()),
-            ('Bags', '${_bags.length}'),
-            ('Total volume', ml(_total)),
-            ('Expressed', _dateRange(from, to)),
-          ], minColumnWidth: 180),
-          for (final b in _bags)
-            ListTile(
-              dense: true,
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.water_drop_outlined),
-              title: Text('${b['bagCode']}'),
-              subtitle: Text('Expressed ${day(b['collectionDate'])}'),
-              trailing: Text(ml(b['volumeMl'])),
-            ),
-          const Divider(),
-          Text('Unpasteurized fridge', style: Theme.of(context).textTheme.titleSmall),
-          if (_error != null) ErrorBanner(_error!),
-          if (units == null && _error == null) const LinearProgressIndicator(),
-          if (units != null && units.isEmpty)
-            const InfoBanner('No active fridge exists. An admin must first add one under Fridges '
-                '(status Active, with a capacity limit).'),
-          if (units != null)
-            for (final u in units)
-              () {
-                final blocked = _blocked(u);
-                final id = '${u['_id']}';
-                return ListTile(
-                  enabled: blocked == null && !_saving,
-                  selected: _unitId == id,
-                  leading: Icon(_unitId == id ? Icons.radio_button_checked : Icons.radio_button_unchecked),
-                  onTap: () => setState(() => _unitId = id),
-                  contentPadding: EdgeInsets.zero,
-                  title: Text('${u['name']} · ${u['code']}'),
-                  subtitle: Text([
-                    [u['facility'], u['location']].where((x) => x != null && '$x'.isNotEmpty).join(' / '),
-                    'Max ${u['capacityMl'] == null ? '—' : ml(u['capacityMl'])} · Occupied ${ml(u['occupiedMl'])} · '
-                        'Remaining ${u['remainingMl'] == null ? '—' : ml(u['remainingMl'])}',
-                    if (blocked != null) blocked,
-                  ].join('\n')),
-                  isThreeLine: true,
-                );
-              }(),
-          TextField(controller: _remarks, enabled: !_saving, maxLength: 1000, decoration: const InputDecoration(labelText: 'Remarks (optional)')),
-          const Text('Receiving is recorded under your account with the current date and time. '
-              'Expiration is set 14 days after the earliest expression date.'),
-        ]),
-      ),
-      actions: [
-        TextButton(onPressed: _saving ? null : () => Navigator.pop(context), child: const Text('Cancel')),
-        FilledButton(
-          onPressed: _unitId == null || _saving ? null : _save,
-          child: Text(_saving ? 'Receiving…' : 'Receive'),
-        ),
-      ],
-    );
-  }
-}
-
-// ============================================================ stored inventory
-
-/// Stored milk per received collection (raw-bag inventory grouped by donation).
-class _StoredTab extends StatefulWidget {
-  const _StoredTab({required this.api});
-  final ApiClient api;
-
-  @override
-  State<_StoredTab> createState() => _StoredTabState();
-}
-
-class _StoredTabState extends State<_StoredTab> {
-  late final LocalQuery _q = LocalQuery(
-    api: widget.api,
-    path: '/inventory/collections',
-    searchKeys: const ['donation.donationCode', 'donor.donorCode', 'donor.firstName', 'donor.lastName'],
-    sortKey: 'receivedAt',
-  )..load();
-
-  @override
-  void dispose() {
-    _q.dispose();
-    super.dispose();
-  }
-
-  String _units(RecordRow r) => [for (final u in asMaps(r['storageUnits'])) u['name'] == null ? '${u['code']}' : '${u['name']} · ${u['code']}'].join(', ');
-  String _statuses(RecordRow r) => [for (final s in (r['statuses'] as List? ?? const [])) _storageLabel(s)].join(', ');
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      FilterToolbar(query: _q, searchHint: 'Collection code or donor', filters: const []),
-      PortalTable(
-        query: _q,
-        emptyMessage: 'No milk has been received into storage yet.',
-        onRowTap: (r) => milkLinkGo(context, '${Modules.donations.path}/${mapOf(r['donation'])['_id']}'),
-        columns: [
-          TableCol('Inventory', (r) => Text('INV-${mapOf(r['donation'])['donationCode']}'), text: (r) => 'INV-${mapOf(r['donation'])['donationCode']}'),
-          TableCol('Donor', (r) => Text(_donorName(r['donor']), overflow: TextOverflow.ellipsis), flex: 2, text: (r) => _donorName(r['donor'])),
-          TableCol('Collection', (r) => Text('${mapOf(r['donation'])['donationCode']}'), sortKey: 'donation.donationCode', text: (r) => '${mapOf(r['donation'])['donationCode']}'),
-          TableCol('Donation type', (r) => Text('${mapOf(r['donor'])['donorType'] ?? '—'}'), text: (r) => '${mapOf(r['donor'])['donorType'] ?? ''}'),
-          TableCol('Bags', (r) => Text('${r['bagCount']}'), sortKey: 'bagCount', numeric: true, text: (r) => '${r['bagCount']}'),
-          TableCol('Volume', (r) => Text(ml(r['currentVolumeMl'])), sortKey: 'currentVolumeMl', numeric: true, text: (r) => ml(r['currentVolumeMl'])),
-          TableCol('Fridge', (r) => Text(_units(r), overflow: TextOverflow.ellipsis), flex: 2, text: _units),
-          TableCol('Expressed', (r) => Text(_dateRange(r['expressedFrom'], r['expressedTo'])), flex: 2,
-              text: (r) => _dateRange(r['expressedFrom'], r['expressedTo'])),
-          TableCol('Expires', (r) => Text(day(r['expirationDate'])), sortKey: 'expirationDate', text: (r) => day(r['expirationDate'])),
-          TableCol('Status', (r) => Text(_statuses(r), overflow: TextOverflow.ellipsis), flex: 2, text: _statuses),
-          TableCol('Received', (r) => Text(day(r['receivedAt'])), sortKey: 'receivedAt', text: (r) => day(r['receivedAt'])),
-          TableCol('Received by', (r) => Text('${mapOf(r['receivedBy'])['fullName'] ?? '—'}'), flex: 2,
-              text: (r) => '${mapOf(r['receivedBy'])['fullName'] ?? ''}'),
-        ],
-      ),
-    ]);
-  }
-}
-
-// ============================================================ pasteurized inventory
-
-/// Pasteurized bottles, each traceable to its batch (and through the batch to
-/// its source donations). Processing itself stays in Milk Batches.
-class _PasteurizedTab extends StatefulWidget {
-  const _PasteurizedTab({required this.api});
-  final ApiClient api;
-
-  @override
-  State<_PasteurizedTab> createState() => _PasteurizedTabState();
-}
-
-class _PasteurizedTabState extends State<_PasteurizedTab> {
-  late final PagedQuery _q = PagedQuery(
-    api: widget.api,
+    api: _api,
     path: '/inventory',
     sortKey: 'storageDate',
-    fixed: const {'unitType': 'Bottle'},
+    fixed: {'stage': widget.stage},
   )..load();
 
-  static const _bottleStatuses = ['PasteurizedStorage', 'PendingApproval', 'Released', 'Reserved', 'Dispensed', 'Expired', 'Disposed'];
+  bool get _raw => widget.stage == 'RawAwaitingDonorScreening' || widget.stage == 'RawForPasteurization';
 
   @override
   void dispose() {
     _q.dispose();
     super.dispose();
   }
+
+  void _openDonation(RecordRow r) => milkLinkGo(context, '${Modules.donations.path}/${r['_id']}');
+
+  void _openBatch(RecordRow r) {
+    final b = mapOf(r['batch']);
+    if (b.isNotEmpty) milkLinkGo(context, '${Modules.batches.path}/${b['_id'] ?? b['id']}');
+  }
+
+  void _showQr(RecordRow r) => showDialog<void>(
+        context: context,
+        builder: (_) => AlertDialog(
+          title: Text('${r['donationCode']}'),
+          // Fixed width: AlertDialog measures its content's intrinsic width.
+          content: SizedBox(width: 280, child: DonationQrCard(api: _api, donationId: '${r['_id']}', size: 200)),
+          actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close'))],
+        ),
+      );
+
+  Future<void> _discard(RecordRow r) async {
+    final reason = await showDecisionDialog(context,
+        title: 'Discard ${r['donationCode']}?',
+        requireReason: true,
+        reasonLabel: 'Reason',
+        destructive: true,
+        confirm: 'Discard',
+        message: '${donationVolumeText(r)} of raw milk leaves stock and the donation becomes Rejected. This cannot be undone.');
+    if (reason == null || reason.trim().isEmpty) return;
+    try {
+      await _api.post('/inventory/${r['_id']}/discard', body: {'reason': reason.trim()});
+      if (mounted) showSnack(context, '${r['donationCode']} discarded.');
+      await widget.onChanged();
+    } catch (e) {
+      if (mounted) showSnack(context, errorText(e));
+    }
+  }
+
+  String _fridge(RecordRow r) => [r['facility'], r['storageUnit']].where((x) => x != null && '$x'.isNotEmpty).join(' / ');
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      InfoBanner(_stageHelp[widget.stage] ?? ''),
+      gap,
+      FilterToolbar(
+        query: _q,
+        searchHint: 'Donation, donor or batch reference',
+        filters: const [
+          FilterOption('assigned', 'Batch', ['false', 'true'], labels: {'false': 'Not in a batch', 'true': 'Assigned to a batch'}),
+        ],
+      ),
+      PortalTable(
+        query: _q,
+        emptyMessage: 'No donations in this stage.',
+        onRowTap: _openDonation,
+        columns: [
+          TableCol.field('Donation', 'donationCode', sortKey: 'donationCode'),
+          TableCol('Donor', (r) => Text(donorReferenceText(r['donor']), overflow: TextOverflow.ellipsis), flex: 2, text: (r) => donorReferenceText(r['donor'])),
+          TableCol('Collected volume', (r) => Text(donationVolumeText(r)), sortKey: 'totalVolumeMl', numeric: true, text: donationVolumeText),
+          TableCol('Collected', (r) => Text(day(r['collectionDate'])), sortKey: 'collectionDate', text: (r) => day(r['collectionDate'])),
+          TableCol('Stored', (r) => Text(day(r['storageDate'])), sortKey: 'storageDate', text: (r) => day(r['storageDate'])),
+          TableCol('Fridge', (r) => Text(_fridge(r), overflow: TextOverflow.ellipsis), sortKey: 'storageUnit', flex: 2, text: _fridge),
+          TableCol('Batch', (r) => Text('${mapOf(r['batch'])['batchNumber'] ?? 'Not assigned'}'), text: (r) => '${mapOf(r['batch'])['batchNumber'] ?? ''}'),
+          if (_raw)
+            TableCol('Shelf life', (r) {
+              final s = mapOf(r['shelfLife']);
+              final bad = s['state'] == 'Expired' || s['state'] == 'NearExpiration';
+              return Text(shelfLifeText(s), style: bad ? const TextStyle(color: MilkLinkColors.error, fontWeight: FontWeight.w600) : null);
+            }, flex: 2, text: (r) => shelfLifeText(r['shelfLife'])),
+        ],
+        rowActions: [
+          RowAction('Open donation', Icons.open_in_new, _openDonation),
+          RowAction('Donation QR code', Icons.qr_code_2, _showQr),
+          RowAction('Open batch', Icons.science_outlined, _openBatch, visible: (r) => mapOf(r['batch']).isNotEmpty),
+          if (widget.canPrint && !_raw)
+            RowAction('Print batch label', Icons.print_outlined, (r) {
+              final b = mapOf(r['batch']);
+              final id = b['_id'] ?? b['id'];
+              if (id != null) printBatchLabel(context, _api, '$id');
+            }, visible: (r) => mapOf(r['batch']).isNotEmpty),
+          if (widget.canDiscard && _raw)
+            RowAction('Discard', Icons.delete_outline, _discard,
+                visible: (r) => r['inventoryState'] == 'InStock' && mapOf(r['batch']).isEmpty, destructive: true),
+        ],
+      ),
+    ]);
+  }
+}
+
+/// Batch inventory: every batch with its donations, donors, total volume,
+/// stage, laboratory and approval status, and expiration.
+class _BatchInventoryTab extends StatefulWidget {
+  const _BatchInventoryTab({required this.auth});
+  final AuthController auth;
+
+  @override
+  State<_BatchInventoryTab> createState() => _BatchInventoryTabState();
+}
+
+class _BatchInventoryTabState extends State<_BatchInventoryTab> {
+  late final PagedQuery _q = PagedQuery(api: widget.auth.api, path: '/batches', sortKey: 'createdAt')..load();
+
+  @override
+  void dispose() {
+    _q.dispose();
+    super.dispose();
+  }
+
+  String _list(dynamic v) => ((v as List?) ?? const []).join(', ');
 
   @override
   Widget build(BuildContext context) {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       FilterToolbar(
         query: _q,
-        searchHint: 'Bottle code',
-        filters: [FilterOption('status', 'Status', _bottleStatuses, labels: {for (final s in _bottleStatuses) s: _storageLabel(s)})],
+        searchHint: 'Batch number or donation reference',
+        filters: const [FilterOption('stage', 'Stage', milkStages, labels: milkStageLabels)],
       ),
       PortalTable(
         query: _q,
-        emptyMessage: 'No pasteurized bottles yet. Bottles appear here after a batch is cooled.',
-        onRowTap: (r) {
-          final b = mapOf(r['batch']);
-          if (b.isNotEmpty) milkLinkGo(context, '${Modules.batches.path}/${b['_id'] ?? b['id']}');
-        },
+        emptyMessage: 'No batches yet.',
+        onRowTap: (r) => milkLinkGo(context, '${Modules.batches.path}/${r['_id']}'),
         columns: [
-          TableCol.field('Bottle', 'inventoryCode', sortKey: 'inventoryCode'),
-          TableCol('Batch', (r) => Text('${mapOf(r['batch'])['batchNumber'] ?? '—'}'), text: (r) => '${mapOf(r['batch'])['batchNumber'] ?? ''}'),
-          TableCol('Fridge', (r) => Text('${r['facility'] ?? ''} / ${r['storageUnit'] ?? '—'}', overflow: TextOverflow.ellipsis),
-              sortKey: 'storageUnit', flex: 2, text: (r) => '${r['facility'] ?? ''} / ${r['storageUnit'] ?? ''}'),
-          TableCol('Volume', (r) => Text(ml(r['currentVolumeMl'])), sortKey: 'currentVolumeMl', numeric: true, text: (r) => ml(r['currentVolumeMl'])),
-          TableCol('Stored', (r) => Text(day(r['storageDate'])), sortKey: 'storageDate', text: (r) => day(r['storageDate'])),
-          TableCol('Expires', (r) => Text(day(r['expirationDate'])), sortKey: 'expirationDate', text: (r) => day(r['expirationDate'])),
-          TableCol('Status', (r) => Align(alignment: Alignment.centerLeft, child: StatusBadge(_storageLabel(r['status']))), sortKey: 'status',
-              text: (r) => _storageLabel(r['status'])),
+          TableCol.field('Batch', 'batchNumber', sortKey: 'batchNumber'),
+          TableCol('Donations', (r) => Text('${r['donationCount'] ?? ''}'), numeric: true, text: (r) => '${r['donationCount'] ?? ''}'),
+          TableCol('Donation refs', (r) => Text(_list(r['donationReferences']), overflow: TextOverflow.ellipsis), flex: 2, text: (r) => _list(r['donationReferences'])),
+          TableCol('Donor refs', (r) => Text(_list(r['donorReferences']), overflow: TextOverflow.ellipsis), flex: 2, text: (r) => _list(r['donorReferences'])),
+          TableCol('Total volume', (r) => Text(ml(r['totalVolumeMl'])), sortKey: 'totalVolumeMl', numeric: true, text: (r) => ml(r['totalVolumeMl'])),
+          TableCol('Available', (r) => Text(ml(r['availableVolumeMl'])), numeric: true, text: (r) => ml(r['availableVolumeMl'])),
+          TableCol('Stage', (r) => Text(r['stage'] == null ? 'Rejected' : milkStageLabel(r['stage']), overflow: TextOverflow.ellipsis), flex: 2,
+              text: (r) => milkStageLabel(r['stage'])),
+          TableCol('Lab', (r) => Text('${r['labStatus'] ?? 'Pending'}'), text: (r) => '${r['labStatus'] ?? ''}'),
+          TableCol('Approval', (r) => Text('${r['approvalStatus'] ?? 'Pending'}'), text: (r) => '${r['approvalStatus'] ?? ''}'),
+          TableCol('Expires', (r) => Text(day(mapOf(r['expiration'])['expirationDate'])), text: (r) => day(mapOf(r['expiration'])['expirationDate'])),
+        ],
+        rowActions: [
+          RowAction('Open batch', Icons.open_in_new, (r) => milkLinkGo(context, '${Modules.batches.path}/${r['_id']}')),
+          if (canPrintBatchLabel(widget.auth.user!))
+            RowAction('Print batch label', Icons.print_outlined, (r) => printBatchLabel(context, widget.auth.api, '${r['_id']}', batch: r)),
         ],
       ),
+    ]);
+  }
+}
+
+// ============================================================ fridge picker
+
+/// Active fridges of one storage type with room for [neededMl], as a radio list.
+/// Used when recording a collection (Unpasteurized) and completing
+/// pasteurization (Pasteurized). The server repeats every check.
+class FridgePicker extends StatefulWidget {
+  const FridgePicker({super.key, required this.api, required this.storageType, required this.neededMl, required this.selected, required this.onSelected, this.enabled = true});
+  final ApiClient api;
+  final String storageType;
+  final num neededMl;
+  final String? selected;
+  final ValueChanged<String?> onSelected;
+  final bool enabled;
+
+  @override
+  State<FridgePicker> createState() => _FridgePickerState();
+}
+
+class _FridgePickerState extends State<FridgePicker> {
+  List<Map<String, dynamic>>? _units;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.api.get('/storage-units', query: {'storageType': widget.storageType}).then((r) {
+      if (mounted) setState(() => _units = asMaps(r.data));
+    }).catchError((Object e) {
+      if (mounted) setState(() => _error = errorText(e));
+    });
+  }
+
+  String? _blocked(Map<String, dynamic> u) {
+    if (u['capacityMl'] == null) return 'No maximum capacity set';
+    if (((u['remainingMl'] as num?) ?? 0) < widget.neededMl) return 'Not enough room';
+    return null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final units = _units;
+    return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (_error != null) ErrorBanner(_error!),
+      if (units == null && _error == null) const LinearProgressIndicator(),
+      if (units != null && units.isEmpty)
+        InfoBanner('No active ${widget.storageType} fridge exists. An admin must first add one under Inventory and Storage > Fridges.'),
+      if (units != null)
+        for (final u in units)
+          () {
+            final blocked = _blocked(u);
+            final id = '${u['_id']}';
+            return ListTile(
+              enabled: blocked == null && widget.enabled,
+              selected: widget.selected == id,
+              leading: Icon(widget.selected == id ? Icons.radio_button_checked : Icons.radio_button_unchecked),
+              onTap: () => widget.onSelected(id),
+              contentPadding: EdgeInsets.zero,
+              title: Text('${u['name']} · ${u['code']}'),
+              subtitle: Text([
+                'Max ${u['capacityMl'] == null ? '—' : ml(u['capacityMl'])} · Occupied ${ml(u['occupiedMl'])} · '
+                    'Remaining ${u['remainingMl'] == null ? '—' : ml(u['remainingMl'])}',
+                if (blocked != null) blocked,
+              ].join('\n')),
+            );
+          }(),
     ]);
   }
 }
@@ -514,7 +443,7 @@ class _FridgeTableState extends State<FridgeTable> {
     final on = unit['active'] == true;
     final ok = await confirmDialog(context,
         title: on ? 'Deactivate ${unit['name']}?' : 'Activate ${unit['name']}?',
-        message: on ? 'Milk can no longer be received into this fridge. Stored milk stays recorded.' : 'Milk can be received into this fridge again.',
+        message: on ? 'Milk can no longer be stored in this fridge. Stored milk stays recorded.' : 'Milk can be stored in this fridge again.',
         confirm: on ? 'Deactivate' : 'Activate');
     if (ok) await _save(unit, {'active': !on}, on ? 'Fridge deactivated.' : 'Fridge activated.');
   }
@@ -527,7 +456,7 @@ class _FridgeTableState extends State<FridgeTable> {
         content: SizedBox(
           width: 520,
           child: FieldList([
-            ('Storage type', u['storageType']?.toString()),
+            ('Storage type', storageTypeLabels['${u['storageType']}'] ?? u['storageType']?.toString()),
             ('Capacity limit', u['capacityMl'] == null ? 'Not set' : ml(u['capacityMl'])),
             ('Occupied', ml(u['occupiedMl'])),
             ('Remaining', u['remainingMl'] == null ? '—' : ml(u['remainingMl'])),
@@ -551,7 +480,7 @@ class _FridgeTableState extends State<FridgeTable> {
         ),
       gap,
       FilterToolbar(query: _q, searchHint: 'Code, name or location', filters: const [
-        FilterOption('storageType', 'Storage type', ['Unpasteurized', 'Pasteurized']),
+        FilterOption('storageType', 'Storage type', ['Unpasteurized', 'Pasteurized'], labels: storageTypeLabels),
         FilterOption('active', 'Status', ['true', 'false'], labels: {'true': 'Active', 'false': 'Inactive'}),
       ]),
       PortalTable(
@@ -570,6 +499,11 @@ class _FridgeTableState extends State<FridgeTable> {
         ],
         rowActions: [
           RowAction('View', Icons.visibility_outlined, _view),
+          // Only pasteurized fridges hold batches.
+          if (canPrintBatchLabel(widget.auth.user!))
+            RowAction('Print batch labels', Icons.print_outlined,
+                (r) => showDialog<void>(context: context, builder: (_) => _FridgeBatchLabels(api: widget.auth.api, unit: r)),
+                visible: (r) => r['storageType'] == 'Pasteurized'),
           if (_admin) ...[
             RowAction('Edit', Icons.edit_outlined, _edit),
             RowAction('Deactivate', Icons.block, _toggle, visible: (r) => r['active'] == true, destructive: true),
@@ -578,6 +512,70 @@ class _FridgeTableState extends State<FridgeTable> {
         ],
       ),
     ]);
+  }
+}
+
+/// The pasteurized batches kept in one fridge, each with a print button for its
+/// QR label (the same label as the batch details page).
+class _FridgeBatchLabels extends StatefulWidget {
+  const _FridgeBatchLabels({required this.api, required this.unit});
+  final ApiClient api;
+  final RecordRow unit;
+
+  @override
+  State<_FridgeBatchLabels> createState() => _FridgeBatchLabelsState();
+}
+
+class _FridgeBatchLabelsState extends State<_FridgeBatchLabels> {
+  List<Map<String, dynamic>>? _batches;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final res = await widget.api.get('/batches', query: {'storageUnit': '${widget.unit['code']}', 'limit': '100'});
+      final list = asMaps(res.data).where((b) => b['stage'] == 'PasteurizedAwaitingCulture' || b['stage'] == 'PasteurizedForDispensing').toList();
+      if (mounted) setState(() => _batches = list);
+    } catch (e) {
+      if (mounted) setState(() => _error = errorText(e));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final list = _batches;
+    return AlertDialog(
+      title: Text('Batch labels · ${widget.unit['name']}'),
+      content: SizedBox(
+        width: 480,
+        child: _error != null
+            ? Text(_error!)
+            : list == null
+                ? const Center(heightFactor: 2, child: CircularProgressIndicator())
+                : list.isEmpty
+                    ? const Text('No pasteurized batch is stored in this fridge.')
+                    : ListView(shrinkWrap: true, children: [
+                        for (final b in list)
+                          ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            leading: const Icon(Icons.science_outlined),
+                            title: Text('${b['batchNumber'] ?? '—'}'),
+                            subtitle: Text('${b['donationCount'] ?? 0} donation(s) · ${ml(b['totalVolumeMl'])} · ${milkStageLabel(b['stage'])}'),
+                            trailing: IconButton(
+                              tooltip: 'Print batch label',
+                              icon: const Icon(Icons.print_outlined),
+                              onPressed: () => printBatchLabel(context, widget.api, '${b['_id'] ?? b['id']}'),
+                            ),
+                          ),
+                      ]),
+      ),
+      actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close'))],
+    );
   }
 }
 
@@ -595,6 +593,7 @@ class _UnitDialogState extends State<_UnitDialog> {
   late final _name = TextEditingController(text: widget.unit?['name']?.toString());
   late final _capacity = TextEditingController(text: widget.unit?['capacityMl']?.toString());
   late bool _active = widget.unit?['active'] != false;
+  String? _storageType;
   bool _saving = false;
   String? _error;
 
@@ -615,8 +614,8 @@ class _UnitDialogState extends State<_UnitDialog> {
       await widget.onSave({
         'name': _name.text.trim(),
         'capacityMl': int.parse(_capacity.text.trim()),
-        // Only the three form fields. The server fills in code, facility and the
-        // internal storage type (Unpasteurized) on create, and keeps them on edit.
+        // The storage type is chosen once, on create; it decides which milk the fridge holds.
+        if (widget.unit == null) 'storageType': _storageType,
         'active': _active,
       });
       if (mounted) Navigator.pop(context, true);
@@ -651,6 +650,20 @@ class _UnitDialogState extends State<_UnitDialog> {
                   decoration: const InputDecoration(labelText: 'Fridge name'),
                   validator: (v) => Validators.required(v, 'Fridge name'),
                 ),
+                if (editing)
+                  InputDecorator(
+                    decoration: const InputDecoration(labelText: 'Storage type', enabled: false),
+                    child: Text(storageTypeLabels['${widget.unit!['storageType']}'] ?? '${widget.unit!['storageType']}'),
+                  )
+                else
+                  DropdownButtonFormField<String>(
+                    initialValue: _storageType,
+                    decoration: const InputDecoration(labelText: 'Storage type'),
+                    items: [for (final e in storageTypeLabels.entries) DropdownMenuItem(value: e.key, child: Text(e.value))],
+                    onChanged: _saving ? null : (v) => setState(() => _storageType = v),
+                    validator: (v) => v == null ? 'Choose the storage type' : null,
+                  ),
+                gap,
                 TextFormField(
                   controller: _capacity,
                   enabled: !_saving,

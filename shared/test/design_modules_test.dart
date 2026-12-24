@@ -19,8 +19,8 @@ AppUser user(String role, [List<String> permissions = const []]) => AppUser.from
 void main() {
   group('status tones', () {
     test('success, error, info and pending meanings', () {
-      expect(statusTone('Released'), StatusTone.success);
-      expect(statusTone('Quarantine'), StatusTone.error);
+      expect(statusTone('InStock'), StatusTone.success);
+      expect(statusTone('Discarded'), StatusTone.error);
       expect(statusTone('Reserved'), StatusTone.info);
       expect(statusTone('Canceled'), StatusTone.error);
       expect(statusTone('Submitted'), StatusTone.warning);

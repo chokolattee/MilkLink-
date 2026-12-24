@@ -55,6 +55,22 @@ module.exports = {
     timeoutMs: Math.max(3000, Number(process.env.GEMINI_TIMEOUT_MS) || 20000),
     maxOutputTokens: Math.min(2048, Math.max(128, Number(process.env.GEMINI_MAX_OUTPUT_TOKENS) || 700)),
   },
+  // Milk bank policies. Values must come from the milk bank's approved protocol.
+  policies: {
+    // A mother may be screened as a donor only until her youngest child reaches this age.
+    donorPostpartumEligibilityMonths: Math.max(1, Number(process.env.DONOR_POSTPARTUM_ELIGIBILITY_MONTHS) || 12),
+    // Shelf life of pasteurized milk in months. No default on purpose: when blank,
+    // staff enter the period from the approved protocol at final approval.
+    pasteurizedShelfLifeMonths: Number(process.env.PASTEURIZED_SHELF_LIFE_MONTHS) > 0 ? Number(process.env.PASTEURIZED_SHELF_LIFE_MONTHS) : null,
+    // Released batches expiring within this many days are flagged "near expiration".
+    nearExpiryDays: Math.max(1, Number(process.env.MILK_NEAR_EXPIRY_DAYS) || 3),
+    // Largest pooled volume one batch may hold (pasteurizer capacity under the
+    // approved procedure). No default on purpose: when blank, no limit is applied.
+    batchMaxVolumeMl: Number(process.env.BATCH_MAX_VOLUME_ML) > 0 ? Number(process.env.BATCH_MAX_VOLUME_ML) : null,
+    // Shelf life of stored raw milk in days, counted from the collection date.
+    // When blank, no raw-milk expiration date is set.
+    rawShelfLifeDays: Number(process.env.RAW_MILK_SHELF_LIFE_DAYS) > 0 ? Number(process.env.RAW_MILK_SHELF_LIFE_DAYS) : null,
+  },
   jobs: {
     enabled: process.env.JOBS_ENABLED !== 'false',
     intervalMinutes: Math.max(1, Number(process.env.JOBS_INTERVAL_MINUTES) || 15),

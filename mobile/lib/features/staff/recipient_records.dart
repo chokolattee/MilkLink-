@@ -120,6 +120,8 @@ class _RecipientRecordMobileState extends State<RecipientRecordMobile> {
             icon: Icons.child_care_outlined,
             message: '${rec['recipientCode']} · registered ${day(rec['registrationDate'])}',
           ),
+          // Permanent profile QR code (recipients with an account only).
+          if (rec['user'] != null) Inset(ProfileQrCard(api: _api, recipientId: widget.id, size: 180)),
           SectionCard(
             title: 'Assessment',
             trailing: canManage && rec['status'] == 'Active' && !archived

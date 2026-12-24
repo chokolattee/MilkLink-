@@ -1,7 +1,9 @@
 // Milk requests, processed the TCHMB way: submission -> admin review ->
-// reservation of whole released bottles -> dispensing -> signed hand-over.
-// MilkLink checks records and stock; authorized admins make every decision.
-const { Request, Recipient, RecipientApplication, Inventory, File, Counter } = require('../models');
+// reservation of volume from approved Stage D batches -> dispensing -> signed
+// hand-over. MilkLink checks records and stock; authorized admins make every decision.
+const { Request, Recipient, RecipientApplication, MilkBatch, File, Counter } = require('../models');
+const inventory = require('./inventoryService');
+const donationStages = require('./donationStageService');
 const ApiError = require('../utils/ApiError');
 const { paginate, searchRegex, sortFrom } = require('../utils/query');
 const { withTransaction } = require('../utils/transaction');
@@ -26,24 +28,11 @@ const DOC_CATEGORY = {
 
 // ---------- helpers ----------
 
-/** Released, unexpired, whole bottles nobody has reserved. */
-function availableFilter(now = new Date()) {
-  return {
-    unitType: 'Bottle',
-    status: 'Released',
-    reservedFor: null,
-    allocatedVolumeMl: { $lte: 0 },
-    currentVolumeMl: { $gt: 0 },
-    $or: [{ expirationDate: null }, { expirationDate: { $gt: now } }],
-  };
-}
+/** Stage D (approved) batches, unexpired, with unreserved volume. */
+const availableFilter = (now = new Date()) => inventory.dispensableBatchFilter(now);
 
 async function availableMl(session) {
-  const [row] = await Inventory.aggregate([
-    { $match: availableFilter() },
-    { $group: { _id: null, ml: { $sum: '$currentVolumeMl' } } },
-  ]).session(session || null);
-  return row ? row.ml : 0;
+  return inventory.dispensableMl(session);
 }
 
 function ageDays(dob, now = new Date()) {
@@ -264,7 +253,14 @@ async function list(req, query, pagination) {
     },
     { requestDate: -1 }
   );
-  return paginate(Request, filter, pagination, { sort, select: '-statusHistory -allocations -patientSnapshot.diagnosis' });
+  // Allocations keep only batch and batchNumber in the list, so staff can print
+  // batch QR labels from it; volumes stay on the request page.
+  return paginate(Request, filter, pagination, {
+    sort,
+    select:
+      '-statusHistory -patientSnapshot.diagnosis -allocations.storageUnit ' +
+      '-allocations.expirationDate -allocations.quantityMl -allocations.allocatedBy -allocations.allocatedAt',
+  });
 }
 
 async function mine(user) {
@@ -334,29 +330,27 @@ async function attachDocument(req, id, kind, file) {
 
 // ---------- availability and reservation ----------
 
-/** Released, unexpired, unreserved bottles, with fridge and batch, earliest expiry first. */
+/** Approved Stage D batches with unreserved volume, fridge and expiry, earliest expiry first. */
 async function availability(req, id) {
   const { request } = await load(req, id);
-  const bottles = await Inventory.find(availableFilter())
-    .select('inventoryCode batch bottleNumber currentVolumeMl expirationDate facility storageUnit')
-    .populate('batch', 'batchNumber')
-    .sort({ expirationDate: 1, bottleNumber: 1 })
-    .limit(1000);
-  const totalMl = bottles.reduce((s, b) => s + b.currentVolumeMl, 0);
+  const batches = await MilkBatch.find(availableFilter())
+    .select('batchNumber availableVolumeMl totalVolumeMl donationCount expiration facility storageUnit')
+    .sort({ 'expiration.expirationDate': 1, batchNumber: 1 })
+    .limit(500);
+  const totalMl = batches.reduce((s, b) => s + b.availableVolumeMl, 0);
   return {
     requestedQuantityMl: request.requestedQuantityMl,
     dailyVolumeMl: request.dailyVolumeMl,
     durationDays: request.durationDays,
     availableMl: totalMl,
     shortMl: Math.max(0, request.requestedQuantityMl - totalMl),
-    bottles: bottles.map((b) => ({
-      id: String(b._id),
-      inventoryCode: b.inventoryCode,
-      batchId: b.batch ? String(b.batch._id) : null,
-      batchNumber: b.batch ? b.batch.batchNumber : null,
-      bottleNumber: b.bottleNumber,
-      volumeMl: b.currentVolumeMl,
-      expirationDate: b.expirationDate,
+    batches: batches.map((b) => ({
+      batchId: String(b._id),
+      batchNumber: b.batchNumber,
+      availableMl: b.availableVolumeMl,
+      totalVolumeMl: b.totalVolumeMl,
+      donationCount: b.donationCount,
+      expirationDate: b.expiration && b.expiration.expirationDate,
       facility: b.facility,
       storageUnit: b.storageUnit,
     })),
@@ -364,89 +358,116 @@ async function availability(req, id) {
 }
 
 /**
- * Reserves whole bottles for a Pending request. All-or-nothing: every bottle is
- * claimed with a conditional update inside one transaction, so two admins can
- * never reserve the same bottle and a short selection reserves nothing.
+ * Reserves volume from approved Stage D batches for a Pending request.
+ * All-or-nothing: each batch's volume is claimed with a conditional $inc
+ * (availableVolumeMl >= quantity) inside one transaction, so two admins can
+ * never reserve the same milk and a short selection reserves nothing.
  */
-async function reserve(req, id, { inventoryIds, remarks }) {
+async function reserve(req, id, { allocations, remarks }) {
   assertAdmin(req.user);
-  if (new Set(inventoryIds.map(String)).size !== inventoryIds.length) throw ApiError.badRequest('A bottle is selected twice');
+  if (new Set(allocations.map((a) => String(a.batchId))).size !== allocations.length) throw ApiError.badRequest('A batch is selected twice');
   const request = await withTransaction(async (session) => {
     const { request: r } = await load(req, id, session);
     assertAction(r, 'reserve');
-    const docs = await Inventory.find({ _id: { $in: inventoryIds } }).populate('batch', 'batchNumber').session(session);
+    // Lazy require: recipientService already depends on this module.
+    await require('./recipientService').assertRequirementsComplete(r.recipient, session);
+    const docs = await MilkBatch.find({ _id: { $in: allocations.map((a) => a.batchId) } }).session(session);
     const byId = Object.fromEntries(docs.map((d) => [String(d._id), d]));
     const now = new Date();
-    const checked = inventoryIds.map((iid) => {
-      const d = byId[String(iid)];
-      const problem = rules.bottleProblem(d, now);
-      return { code: d ? d.inventoryCode : String(iid), volumeMl: d ? d.currentVolumeMl : 0, ok: !problem, reason: problem };
+    const checked = allocations.map((a) => {
+      const b = byId[String(a.batchId)];
+      const problem = rules.batchProblem(b, a.quantityMl, now);
+      return { code: b ? b.batchNumber : String(a.batchId), volumeMl: a.quantityMl, ok: !problem, reason: problem };
     });
     const { errors, selectedMl } = rules.reservationCheck(checked, r.requestedQuantityMl);
     if (errors.length) throw ApiError.conflict(errors.join('; '));
 
-    for (const iid of inventoryIds) {
-      const d = byId[String(iid)];
-      const res = await Inventory.updateOne(
-        { _id: d._id, status: 'Released', reservedFor: null, allocatedVolumeMl: { $lte: 0 } },
-        {
-          $set: { status: 'Reserved', reservedFor: r._id },
-          $push: { movements: { type: 'Allocation', by: req.user._id, quantityMl: d.currentVolumeMl, previousStatus: 'Released', newStatus: 'Reserved', relatedRequest: r._id, remarks: `Reserved for ${r.requestNumber}` } },
-        },
+    for (const a of allocations) {
+      const b = byId[String(a.batchId)];
+      const res = await MilkBatch.updateOne(
+        { ...availableFilter(now), _id: b._id, availableVolumeMl: { $gte: a.quantityMl } },
+        { $inc: { availableVolumeMl: -a.quantityMl, reservedVolumeMl: a.quantityMl } },
         { session }
       );
-      if (res.modifiedCount !== 1) throw ApiError.conflict(`${d.inventoryCode} was just reserved by someone else. Refresh and choose again.`);
+      if (res.modifiedCount !== 1) throw ApiError.conflict(`${b.batchNumber} no longer has ${a.quantityMl} mL free. Refresh and choose again.`);
       r.allocations.push({
-        inventory: d._id,
-        batch: d.batch ? d.batch._id : null,
-        batchNumber: d.batch ? d.batch.batchNumber : null,
-        bottleNumber: d.bottleNumber,
-        storageUnit: d.storageUnit,
-        expirationDate: d.expirationDate,
-        quantityMl: d.currentVolumeMl,
+        batch: b._id,
+        batchNumber: b.batchNumber,
+        storageUnit: b.storageUnit,
+        expirationDate: b.expiration && b.expiration.expirationDate,
+        quantityMl: a.quantityMl,
         allocatedBy: req.user._id,
         allocatedAt: now,
       });
+      await audit.log({ req, action: 'batch.volume_reserved', entityType: 'MilkBatch', entityId: b._id, details: { batchNumber: b.batchNumber, requestNumber: r.requestNumber, quantityMl: a.quantityMl }, session });
     }
     r.reservation = { reservedBy: req.user._id, reservedAt: now, reservedQuantityMl: selectedMl };
     setStatus(r, 'Reserved', req.user._id, remarks);
     await r.save({ session });
     await syncRecipient(r, session);
-    await audit.log({ req, action: 'request.reserved', entityType: 'Request', entityId: r._id, details: { bottles: inventoryIds.length, quantityMl: selectedMl }, session });
+    await audit.log({ req, action: 'request.reserved', entityType: 'Request', entityId: r._id, details: { batches: allocations.length, quantityMl: selectedMl }, session });
     return r;
   });
   await notifyRecipient(request, 'Milk reserved', `Milk for request ${request.requestNumber} is reserved. The milk bank will tell you when to receive it.`);
-  await notifyAdmins(request, 'Milk reserved', `${request.requestNumber}: ${request.reservation.reservedQuantityMl} mL reserved in ${request.allocations.length} bottle(s).`, 'reserved');
+  await notifyAdmins(request, 'Milk reserved', `${request.requestNumber}: ${request.reservation.reservedQuantityMl} mL reserved from ${request.allocations.length} batch(es).`, 'reserved');
   return request;
+}
+
+/** Returns reserved volume to the batches it came from (cancel, or release of a smaller dispensed quantity). */
+async function releaseReserved(allocations, session) {
+  for (const a of allocations) {
+    if (!(a.quantityMl > 0)) continue;
+    await MilkBatch.updateOne({ _id: a.batch, reservedVolumeMl: { $gte: a.quantityMl } }, { $inc: { reservedVolumeMl: -a.quantityMl, availableVolumeMl: a.quantityMl } }, { session });
+  }
 }
 
 // ---------- dispensing and hand-over ----------
 
 /**
- * Records the release of the reserved bottles. Every bottle must still be
- * Reserved for this request; they all become Dispensed in one transaction.
+ * Records the release of reserved milk. Every reserved batch must still be
+ * approved and unexpired; reserved volume moves to dispensed in one
+ * transaction, and a batch with nothing left marks its donations Depleted.
  */
 async function dispense(req, id, input) {
   assertAdmin(req.user);
   return withTransaction(async (session) => {
     const { request } = await load(req, id, session);
     assertAction(request, 'dispense');
+    await require('./recipientService').assertRequirementsComplete(request.recipient, session);
     if (request.dispensing && request.dispensing.releaseDate) throw ApiError.conflict('This request was already dispensed');
     const reserved = reservedMl(request);
     if (!request.allocations.length) throw ApiError.conflict('No milk is reserved for this request');
     if (input.dispensedQuantityMl > reserved) throw ApiError.conflict(`Released quantity cannot exceed the reserved ${reserved} mL`);
 
     const releasedAt = input.releasedAt || new Date();
-    const ids = request.allocations.map((a) => a.inventory);
-    const res = await Inventory.updateMany(
-      { _id: { $in: ids }, status: 'Reserved', reservedFor: request._id },
-      {
-        $set: { status: 'Dispensed' },
-        $push: { movements: { type: 'Dispense', by: req.user._id, previousStatus: 'Reserved', newStatus: 'Dispensed', relatedRequest: request._id, remarks: `Dispensed for ${request.requestNumber} (${input.method})` } },
-      },
-      { session }
-    );
-    if (res.modifiedCount !== ids.length) throw ApiError.conflict('Some reserved bottles are no longer reserved for this request. Cancel and reserve again.');
+    const ids = request.allocations.map((a) => a.batch);
+    // Expired or no-longer-approved milk is never dispensed, even if reserved earlier.
+    const now = new Date();
+    const batches = await MilkBatch.find({ _id: { $in: ids } }).select('batchNumber status stage expiration donations').session(session);
+    const bad = batches.filter((b) => b.status !== 'Approved' || b.stage !== 'PasteurizedForDispensing' || (b.expiration && b.expiration.expirationDate && b.expiration.expirationDate <= now));
+    if (bad.length || batches.length !== new Set(ids.map(String)).size) {
+      throw ApiError.conflict(`${bad.map((b) => b.batchNumber).join(', ') || 'A reserved batch'} is expired or no longer approved. Cancel this reservation and reserve unexpired milk.`);
+    }
+    // Dispensed volume is taken from the allocations in order; any reserved
+    // volume not dispensed goes back to its batch as available.
+    let left = input.dispensedQuantityMl;
+    for (const a of request.allocations) {
+      const take = Math.min(a.quantityMl, Math.max(0, left));
+      left = Math.round((left - take) * 100) / 100;
+      const res = await MilkBatch.updateOne(
+        { _id: a.batch, reservedVolumeMl: { $gte: a.quantityMl } },
+        { $inc: { reservedVolumeMl: -a.quantityMl, dispensedVolumeMl: take, availableVolumeMl: Math.round((a.quantityMl - take) * 100) / 100 } },
+        { session }
+      );
+      if (res.modifiedCount !== 1) throw ApiError.conflict(`The reservation on ${a.batchNumber} no longer matches. Cancel and reserve again.`);
+      a.dispensedMl = take;
+      await audit.log({ req, action: 'batch.volume_dispensed', entityType: 'MilkBatch', entityId: a.batch, details: { batchNumber: a.batchNumber, requestNumber: request.requestNumber, quantityMl: take }, session });
+    }
+    // A batch with nothing left: its donations are Depleted (fully dispensed).
+    const emptied = await MilkBatch.find({ _id: { $in: ids }, availableVolumeMl: 0, reservedVolumeMl: 0 }).select('_id batchNumber donations').session(session);
+    for (const b of emptied) {
+      await donationStages.closeInventory(b.donations, 'Depleted', req.user._id, `Batch ${b.batchNumber} fully dispensed`, session, b._id);
+    }
 
     request.dispensing = {
       dispensedQuantityMl: input.dispensedQuantityMl,
@@ -504,7 +525,7 @@ async function handover(req, id, input, signatureFile) {
       dispensedQuantityMl: request.dispensing.dispensedQuantityMl,
       quantityReceivedMl: input.quantityReceivedMl,
       method: request.dispensing.method,
-      bottles: request.allocations,
+      batches: request.allocations.map((a) => ({ batchNumber: a.batchNumber, storageUnit: a.storageUnit, quantityMl: a.dispensedMl != null ? a.dispensedMl : a.quantityMl, expirationDate: a.expirationDate })),
       dispensedAt: request.dispensing.releaseDate,
       releasedBy: request.dispensing.dispensedBy && request.dispensing.dispensedBy.fullName,
       receivedByName: input.receivedByName,
@@ -556,22 +577,14 @@ async function handover(req, id, input, signatureFile) {
 
 // ---------- cancellation ----------
 
-/** Admin cancels with a reason. Bottles still Reserved go back to Released; dispensed bottles stay dispensed. */
+/** Admin cancels with a reason. Reserved, undispensed volume goes back to its Stage D batch; dispensed volume stays dispensed. */
 async function cancel(req, id, reason) {
   assertAdmin(req.user);
   const request = await withTransaction(async (session) => {
     const { request: r } = await load(req, id, session);
     assertAction(r, 'cancel');
-    if (r.allocations.length) {
-      await Inventory.updateMany(
-        { _id: { $in: r.allocations.map((a) => a.inventory) }, status: 'Reserved', reservedFor: r._id },
-        {
-          $set: { status: 'Released', reservedFor: null },
-          $push: { movements: { type: 'Allocation', by: req.user._id, previousStatus: 'Reserved', newStatus: 'Released', relatedRequest: r._id, remarks: `Reservation released: ${r.requestNumber} canceled` } },
-        },
-        { session }
-      );
-    }
+    const dispensed = Boolean(r.dispensing && r.dispensing.releaseDate);
+    if (r.allocations.length && !dispensed) await releaseReserved(r.allocations, session);
     const now = new Date();
     r.cancellation = { reason, canceledBy: req.user._id, canceledAt: now };
     setStatus(r, 'Canceled', req.user._id, reason);

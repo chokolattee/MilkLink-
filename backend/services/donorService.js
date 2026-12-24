@@ -1,6 +1,6 @@
 // Donor applications and donor records.
 const mongoose = require('mongoose');
-const { Donor, DonorApplication, Counter, User } = require('../models');
+const { Donor, DonorApplication, Counter, User, File } = require('../models');
 const ApiError = require('../utils/ApiError');
 const { donorApplication: contract } = require('../config/contracts');
 const { paginate, searchRegex, sortFrom } = require('../utils/query');
@@ -10,6 +10,13 @@ const fileService = require('./fileService');
 const audit = require('./auditService');
 const notifications = require('./notificationService');
 const common = require('./applicationCommon');
+const env = require('../config/env');
+const rules = require('../utils/workflowRules');
+
+/** Postpartum eligibility of a donor, from the recorded child dates of birth. */
+function postpartumOf(children, now = new Date()) {
+  return rules.postpartumEligibility(children, env.policies.donorPostpartumEligibilityMonths, now);
+}
 
 const STAFF_PERMS = ['donors.manage'];
 const OPEN_STATUSES = ['Submitted', 'UnderReview', 'ForCorrection'];
@@ -33,6 +40,12 @@ async function assertNoOpenApplication(personal) {
 
 async function submitApplication({ input, files, submissionKey }) {
   const answers = validateAnswers(contract, input.answers);
+  // Same postpartum rule as screening and staff assessment. Only a recorded date
+  // past the period blocks registration; a missing date is left for staff to assess.
+  const postpartum = postpartumOf(input.children);
+  if (!postpartum.unknown && !postpartum.eligible) {
+    throw ApiError.badRequest(`Not eligible for donor screening: ${postpartum.reason}`, [{ field: 'children', message: postpartum.reason }]);
+  }
   const signature = files.signature && files.signature[0];
   if (!signature) throw ApiError.badRequest('Signature is required', [{ field: 'signature', message: 'Draw your signature' }]);
   const labDocuments = files.labDocuments || [];
@@ -114,7 +127,8 @@ async function loadApplication(id) {
   const app = await DonorApplication.findById(id)
     .populate('donor', 'user donorCode firstName lastName eligibilityStatus verificationStatus')
     .populate('labDocuments', 'originalFilename category mimeType bytes createdAt')
-    .populate('reviewNotes.by screeningResults.recordedBy reviewedBy', 'fullName');
+    .populate('screeningResults.document', 'originalFilename category mimeType bytes createdAt')
+    .populate('reviewNotes.by screeningResults.recordedBy screeningResults.updatedBy screeningResults.edits.by reviewedBy', 'fullName');
   if (!app) throw ApiError.notFound('Application not found');
   return app;
 }
@@ -168,13 +182,92 @@ async function reviewApplication(req, id, { status, note }) {
   return app;
 }
 
+/**
+ * Staff upload a laboratory document for this application. Results are then
+ * encoded manually (no OCR) and reference the document by id.
+ */
+async function uploadLabDocument(req, id, file) {
+  if (!file) throw ApiError.badRequest('Attach the laboratory document in the "file" field');
+  const app = await DonorApplication.findById(id).select('_id');
+  if (!app) throw ApiError.notFound('Application not found');
+  fileService.assertAllowed(file, 'donor-lab-document', 'file');
+  const doc = await fileService.createFile(file, 'donor-lab-document', {
+    uploadedBy: req.user._id,
+    related: { model: 'DonorApplication', id: app._id },
+    protectedRecord: true,
+  });
+  await audit.log({ req, action: 'donor_application.lab_document_uploaded', entityType: 'DonorApplication', entityId: app._id, details: { file: doc._id } });
+  return { _id: doc._id, originalFilename: doc.originalFilename, mimeType: doc.mimeType, bytes: doc.bytes, createdAt: doc.createdAt };
+}
+
+/** The document must be a laboratory file of this same application. */
+async function labDocumentOf(app, documentId) {
+  if (!documentId) return undefined;
+  const doc = await File.findOne({ _id: documentId, 'related.model': 'DonorApplication', 'related.id': app._id, deletedAt: null }).select('_id');
+  if (!doc) throw ApiError.badRequest('The laboratory document does not belong to this application', [{ field: 'documentId', message: 'Not found' }]);
+  return doc._id;
+}
+
 async function addScreeningResult(req, id, input) {
   const app = await loadApplication(id);
-  app.screeningResults.push({ ...input, recordedBy: req.user._id });
+  const { documentId, ...fields } = input;
+  const document = await labDocumentOf(app, documentId);
+  app.screeningResults.push({ ...fields, document, recordedBy: req.user._id, recordedAt: new Date() });
   await app.save();
-  await audit.log({ req, action: 'donor_application.screening_recorded', entityType: 'DonorApplication', entityId: app._id, details: { test: input.test, result: input.result } });
+  await audit.log({
+    req,
+    action: 'donor_application.screening_recorded',
+    entityType: 'DonorApplication',
+    entityId: app._id,
+    details: { test: input.test, result: input.result, entry: 'Manual', document: document || null },
+  });
   if (await promoteIfEligible(req, app)) return loadApplication(id);
+  // First blood screening result: waiting donations move to DonorScreening.
+  await require('./donationService').syncDonorDonations(req, app.donor._id || app.donor);
   return app;
+}
+
+const CORRECTABLE = ['test', 'result', 'date', 'notes', 'laboratory', 'labReference'];
+
+/**
+ * Staff correct a manually encoded result. The previous values, the staff
+ * account and the time are kept on the result and in the audit log.
+ */
+async function correctScreeningResult(req, id, resultId, input) {
+  const app = await loadApplication(id);
+  const entry = app.screeningResults.id(resultId);
+  if (!entry) throw ApiError.notFound('Screening result not found');
+  const previous = {};
+  for (const k of CORRECTABLE) {
+    if (input[k] === undefined) continue;
+    const before = entry[k] instanceof Date ? entry[k].toISOString() : entry[k];
+    const after = input[k] instanceof Date ? input[k].toISOString() : input[k];
+    if (String(before ?? '') === String(after ?? '')) continue;
+    previous[k] = before ?? null;
+    entry[k] = input[k];
+  }
+  if (input.documentId !== undefined) {
+    const document = await labDocumentOf(app, input.documentId);
+    if (String(entry.document && (entry.document._id || entry.document)) !== String(document)) {
+      previous.document = entry.document ? entry.document._id || entry.document : null;
+      entry.document = document;
+    }
+  }
+  if (!Object.keys(previous).length) throw ApiError.badRequest('Nothing changed');
+  const now = new Date();
+  entry.updatedBy = req.user._id;
+  entry.updatedAt = now;
+  entry.edits.push({ by: req.user._id, at: now, previous, reason: input.reason });
+  await app.save();
+  await audit.log({
+    req,
+    action: 'donor_application.screening_corrected',
+    entityType: 'DonorApplication',
+    entityId: app._id,
+    details: { resultId, changed: Object.keys(previous), previous, reason: input.reason },
+  });
+  if (await promoteIfEligible(req, app)) return loadApplication(id);
+  return loadApplication(id);
 }
 
 /**
@@ -194,18 +287,26 @@ function screeningPassed(results) {
 }
 
 /**
- * Moves a donor from Pending to Eligible once the application is Approved
- * (donor Verified) and screening has passed. Never overrides a staff decision
- * of Deferred or Ineligible. Returns true when the donor was promoted.
+ * Moves a donor from Pending to Qualified once the application is Approved
+ * (donor Verified), screening has passed and the recorded child date of birth
+ * is still within the postpartum period. Never overrides a staff decision
+ * (Deferred or Disqualified) and never decides without a recorded date.
+ * Returns true when the donor was promoted.
  */
 async function promoteIfEligible(req, app, donorDoc) {
   if (app.status !== 'Approved' || !screeningPassed(app.screeningResults)) return false;
   const donor = donorDoc || (await Donor.findById(app.donor._id || app.donor));
   if (!donor || donor.archivedAt) return false;
   if (donor.verificationStatus !== 'Verified' || donor.eligibilityStatus !== 'Pending') return false;
-  donor.eligibilityStatus = 'Eligible';
+  if (!postpartumOf(donor.children).eligible) return false; // staff assess it manually
+  const now = new Date();
+  donor.eligibilityStatus = 'Qualified';
+  donor.eligibilityDecidedBy = req && req.user ? req.user._id : null;
+  donor.eligibilityDecidedAt = now;
+  donor.eligibilityHistory.push({ from: 'Pending', to: 'Qualified', by: donor.eligibilityDecidedBy, at: now, note: 'Screening passed and application approved' });
   await donor.save();
-  await audit.log({ req, action: 'donor.eligibility_decided', entityType: 'Donor', entityId: donor._id, details: { from: 'Pending', to: 'Eligible', automatic: true, application: app._id } });
+  await audit.log({ req, action: 'donor.eligibility_decided', entityType: 'Donor', entityId: donor._id, details: { from: 'Pending', to: 'Qualified', automatic: true, application: app._id } });
+  await require('./donationService').syncDonorDonations(req, donor._id);
   if (donor.user) {
     await notifications.notify(donor.user, {
       type: 'donor.eligibility',
@@ -235,9 +336,53 @@ async function listDonors(query, pagination) {
 }
 
 async function getDonor(id) {
-  const donor = await Donor.findById(id).populate('latestApplication', 'referenceNumber status submittedAt pdf.status');
+  const donor = await Donor.findById(id)
+    .populate('latestApplication', 'referenceNumber status submittedAt pdf.status')
+    .populate('eligibilityDecidedBy eligibilityHistory.by', 'fullName');
   if (!donor) throw ApiError.notFound('Donor not found');
   return donor;
+}
+
+/** Latest blood screening entries recorded on the donor's applications. */
+async function bloodScreeningOf(donorId) {
+  const app = await DonorApplication.findOne({ donor: donorId, 'screeningResults.0': { $exists: true } })
+    .sort({ submittedAt: -1 })
+    .select('screeningResults.test screeningResults.result screeningResults.date');
+  const results = app ? app.screeningResults : [];
+  return {
+    recorded: results.length > 0,
+    count: results.length,
+    lastTestedAt: results.length ? new Date(Math.max(...results.map((r) => new Date(r.date).getTime()))) : null,
+  };
+}
+
+/**
+ * Donor record as shown to staff and to the donor: the stored record plus the
+ * postpartum eligibility check, blood screening progress and the screening
+ * decision (status, remarks, assigned personnel, assessment date).
+ */
+async function donorView(donor) {
+  const json = donor.toJSON();
+  const decidedBy = donor.eligibilityDecidedBy;
+  return {
+    ...json,
+    postpartumEligibility: postpartumOf(donor.children),
+    bloodScreening: await bloodScreeningOf(donor._id),
+    screeningDecision: {
+      status: donor.eligibilityStatus,
+      remarks: donor.eligibilityNotes || '',
+      decidedBy: decidedBy ? { _id: decidedBy._id || decidedBy, fullName: decidedBy.fullName || null } : null,
+      decidedAt: donor.eligibilityDecidedAt,
+    },
+    stage: rules.donorStage(donor.eligibilityStatus, false),
+  };
+}
+
+async function getDonorView(id) {
+  const donor = await getDonor(id);
+  const view = await donorView(donor);
+  view.stage = rules.donorStage(donor.eligibilityStatus, view.bloodScreening.recorded);
+  return view;
 }
 
 async function getMyDonor(user) {
@@ -267,14 +412,36 @@ async function addChild(req, id, child) {
   return donor;
 }
 
+/**
+ * Records the donor screening decision. Deferral and disqualification need
+ * remarks. Qualified needs recorded blood screening and a recorded child date
+ * of birth within the postpartum period; the decision itself stays with staff.
+ */
 async function setEligibility(req, id, { eligibilityStatus, notes }) {
   const donor = await getDonor(id);
   if (donor.verificationStatus !== 'Verified') throw ApiError.conflict('Approve the donor application before deciding eligibility');
+  const problem = rules.eligibilityDecisionError(eligibilityStatus, notes);
+  if (problem) throw ApiError.badRequest(problem, [{ field: 'notes', message: problem }]);
+  if (eligibilityStatus === 'Qualified') {
+    const postpartum = postpartumOf(donor.children);
+    if (postpartum.unknown) throw ApiError.conflict(`Cannot qualify this donor: ${postpartum.reason} Record the child's date of birth first.`);
+    if (!postpartum.eligible) throw ApiError.conflict(`Cannot qualify this donor: ${postpartum.reason}`);
+    if (!(await bloodScreeningOf(donor._id)).recorded) {
+      throw ApiError.conflict('Record the donor blood screening results before qualifying this donor');
+    }
+  }
   const from = donor.eligibilityStatus;
+  const now = new Date();
   donor.eligibilityStatus = eligibilityStatus;
-  if (notes !== undefined) donor.eligibilityNotes = notes;
+  donor.eligibilityNotes = notes || '';
+  donor.eligibilityDecidedBy = req.user._id;
+  donor.eligibilityDecidedAt = now;
+  donor.eligibilityHistory.push({ from, to: eligibilityStatus, by: req.user._id, at: now, note: notes });
   await donor.save();
-  await audit.log({ req, action: 'donor.eligibility_decided', entityType: 'Donor', entityId: donor._id, details: { from, to: eligibilityStatus } });
+  await audit.log({ req, action: 'donor.eligibility_decided', entityType: 'Donor', entityId: donor._id, details: { from, to: eligibilityStatus, remarks: notes || null } });
+  // The decision drives the donor's waiting donations: Qualified moves their milk
+  // from stage A to B and batches it; any other decision keeps it in stage A.
+  await require('./donationService').syncDonorDonations(req, donor._id);
   if (donor.user) {
     await notifications.notify(donor.user, {
       type: 'donor.eligibility',
@@ -309,11 +476,17 @@ async function myApplications(user) {
 
 module.exports = {
   STAFF_PERMS,
+  postpartumOf,
+  bloodScreeningOf,
+  donorView,
+  getDonorView,
   submitApplication,
   getApplicationForUser,
   listApplications,
   reviewApplication,
   addScreeningResult,
+  correctScreeningResult,
+  uploadLabDocument,
   listDonors,
   getDonor,
   getMyDonor,

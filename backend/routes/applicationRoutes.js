@@ -46,8 +46,13 @@ const donorApplications = build('donor', {
     { name: 'labDocuments', maxCount: 5 },
   ],
   // Screening results: application reviewers, or laboratory staff who record donation screening.
-  extra: (router) =>
-    router.post('/:id/screening', id, authenticate(), requirePermission('donor-applications:review', 'donations:review'), validate(v.screeningResult), c.addScreening),
+  // Results are encoded manually (no OCR); the lab document is uploaded separately and referenced.
+  extra: (router) => {
+    const lab = [authenticate(), requirePermission('donor-applications:review', 'donations:review')];
+    router.post('/:id/screening/document', id, ...lab, handleUpload(upload.single('file')), c.uploadLabDocument);
+    router.post('/:id/screening', id, ...lab, validate(v.screeningResult), c.addScreening);
+    router.patch('/:id/screening/:resultId', validate(v.screeningParams, 'params'), ...lab, validate(v.screeningCorrection), c.correctScreening);
+  },
 });
 
 const recipientApplications = build('recipient', {
@@ -56,8 +61,23 @@ const recipientApplications = build('recipient', {
     { name: 'signature', maxCount: 1 },
     { name: 'prescription', maxCount: 3 },
     { name: 'clinicalAbstract', maxCount: 3 },
+    { name: 'counseling', maxCount: 3 },
     { name: 'supportingDocuments', maxCount: 5 },
   ],
+  // First-time requirements: the applicant (own application) or reviewers upload;
+  // only reviewers verify. The service checks ownership for applicants.
+  extra: (router) => {
+    const requirement = validate(v.requirementParams, 'params');
+    router.post('/:id/requirements/:type', requirement, authenticate(), handleUpload(upload.single('file')), c.uploadRequirement);
+    router.patch(
+      '/:id/requirements/:type',
+      requirement,
+      authenticate(),
+      requirePermission('recipient-applications:review'),
+      validate(v.requirementDecision),
+      c.verifyRequirement
+    );
+  },
 });
 
 module.exports = { donorApplications, recipientApplications };

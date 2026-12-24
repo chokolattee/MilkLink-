@@ -19,10 +19,10 @@ const createSchedule = z.object({
   addressId: z.string().regex(/^(profile|[0-9a-f]{24})$/, 'Invalid address id').optional(),
   contactNumber: z.string().trim().max(20).optional(),
   outpost: z.string().trim().max(100).optional(),
-  estimatedBags: z
-    .array(z.object({ volumeMl: z.coerce.number().positive('Volume must be greater than 0').max(5000), label: z.string().trim().max(100).optional() }))
-    .max(100)
-    .optional(),
+  // Donor's estimate of the total volume only. Bag quantities, codes or
+  // allocations are never accepted (zod strips unknown keys).
+  estimatedVolume: z.coerce.number().positive('Volume must be greater than 0').max(100000).optional(),
+  estimatedVolumeUnit: z.enum(statuses.volumeUnits).default('mL'),
   contactPerson: z.string().trim().max(150).optional(),
   notes: z.string().trim().max(2000).optional(),
 });
@@ -70,13 +70,8 @@ const reason = z.object({ reason: trimmed(500) });
 
 // ---------- Donations ----------
 
-const bag = z.object({
-  volumeMl: z.coerce.number({ message: 'Enter the measured volume' }).positive('Volume must be greater than 0').max(5000),
-  collectionDate: pastDate.optional(),
-  childId: objectId.optional(),
-  label: z.string().trim().max(200).optional(),
-});
-
+// The total donated volume and its unit, and the Unpasteurized fridge the raw
+// milk is stored in. Per-bag volumes are not accepted (zod strips unknown keys).
 const createDonation = z.object({
   donorId: objectId,
   scheduleId: objectId.optional(),
@@ -86,55 +81,68 @@ const createDonation = z.object({
   location: z.string().trim().max(200).optional(),
   bloodSampleStatus: z.enum(['NotRequired', 'Pending', 'Collected', 'Submitted']).default('Pending'),
   notes: z.string().trim().max(2000).optional(),
-  bags: z.array(bag).min(1, 'Record at least one bag').max(100),
+  totalVolume: z.coerce.number({ message: 'Enter the total donated volume' }).positive('Volume must be greater than 0').max(100000),
+  volumeUnit: z.enum(statuses.volumeUnits, { message: 'Choose mL or L' }),
+  storageUnitId: objectId,
+});
+
+// Staff correction of the actual collected volume before processing starts.
+const correctVolume = z.object({
+  totalVolume: z.coerce.number({ message: 'Enter the actual collected volume' }).positive('Volume must be greater than 0').max(100000),
+  volumeUnit: z.enum(statuses.volumeUnits, { message: 'Choose mL or L' }),
+  reason: trimmed(500),
 });
 
 const listDonations = z.object({
   ...pagination,
   donor: objectId.optional(),
-  collectionStatus: z.enum(statuses.collectionStatuses).optional(),
-  screeningStatus: z.enum(statuses.screeningStatuses).optional(),
+  donationStage: z.enum(statuses.donationStages).optional(),
+  milkStage: z.enum(statuses.milkStages).optional(),
   outpost: z.string().max(100).optional(),
   from: z.coerce.date().optional(),
   to: z.coerce.date().optional(),
   q: z.string().max(60).optional(),
 });
 
-const receive = z.object({ storageUnitId: objectId, remarks: z.string().trim().max(1000).optional() });
-
-const screening = z.object({
-  screeningStatus: z.enum(['Cleared', 'Failed']),
-  notes: trimmed(1000),
-});
-
 // ---------- Inventory ----------
 
+// Donation inventory: search by donation reference, donor reference or batch
+// reference (q), filter by stage, donor, batch and assignment.
 const listInventory = z.object({
   ...pagination,
-  status: z.enum(statuses.inventoryStatuses).optional(),
+  stage: z.enum(statuses.milkStages).optional(),
+  state: z.enum(statuses.inventoryStates).optional(),
   facility: z.string().max(100).optional(),
   storageUnit: z.string().max(30).optional(),
-  donation: objectId.optional(),
-  unitType: z.enum(['Bag', 'Bottle']).optional(),
+  donor: objectId.optional(),
   batch: objectId.optional(),
-  expiringBefore: z.coerce.date().optional(),
+  assigned: z.enum(['true', 'false']).optional(),
   q: z.string().max(60).optional(),
 });
 
-// ---------- Batches (Phase 6) ----------
+const eligibleDonations = z.object({
+  assigned: z.enum(['true', 'false']).optional(),
+  donor: objectId.optional(),
+  q: z.string().max(60).optional(),
+});
 
-const listBatches = z.object({ ...pagination, status: z.enum(statuses.batchStatuses).optional(), q: z.string().max(60).optional() });
+const discard = z.object({ reason: trimmed(500) });
 
+// ---------- Batches ----------
+
+const listBatches = z.object({
+  ...pagination,
+  status: z.enum(statuses.batchStatuses).optional(),
+  stage: z.enum(statuses.milkStages).optional(),
+  donor: objectId.optional(),
+  storageUnit: z.string().max(30).optional(),
+  q: z.string().max(60).optional(),
+});
+
+// Whole donation records (Stage B, unassigned) selected by staff. The server
+// computes the batch total from the stored volumes; no total is accepted.
 const createBatch = z.object({
-  bottles: z
-    .array(
-      z.object({
-        volumeMl: z.coerce.number().positive('Bottle volume must be greater than 0').max(250, 'A bottle holds at most 250 mL'),
-        inventoryIds: z.array(objectId).min(1, 'Add at least one bag').max(50),
-      })
-    )
-    .min(1, 'Add at least one bottle')
-    .max(46, 'A batch holds at most 46 bottles'),
+  donationIds: z.array(objectId).min(1, 'Choose at least one donation').max(200),
   notes: z.string().trim().max(2000).optional(),
 });
 
@@ -158,8 +166,10 @@ const labStep = z
     path: ['result'],
   });
 const processStep = z.object({ status: z.enum(['Completed', 'Failed']), ...stepRecord });
+// Completing pasteurization moves the batch to a Pasteurized fridge, which is required.
 const pasteurizationStep = processStep
   .extend({
+    storageUnitId: objectId.optional(),
     machine: z.string().trim().max(120).optional(),
     startedAt: pastDate.optional(),
     completedAt: pastDate.optional(),
@@ -169,59 +179,56 @@ const pasteurizationStep = processStep
   .refine((v) => v.status !== 'Completed' || (v.machine && v.machine.length > 0), { message: 'Enter the pasteurizer used', path: ['machine'] })
   .refine((v) => v.status !== 'Completed' || v.temperatureC != null, { message: 'Enter the recorded temperature', path: ['temperatureC'] })
   .refine((v) => v.status !== 'Completed' || v.holdMinutes != null, { message: 'Enter the recorded holding time', path: ['holdMinutes'] })
-  .refine((v) => !v.startedAt || !v.completedAt || v.completedAt >= v.startedAt, { message: 'Completion cannot be before the start', path: ['completedAt'] });
-const coolingStep = processStep.extend({ storageUnitId: objectId.optional() }).refine(
-  (v) => v.status !== 'Completed' || v.storageUnitId,
-  { message: 'Choose the storage unit for the cooled bottles', path: ['storageUnitId'] }
-);
+  .refine((v) => !v.startedAt || !v.completedAt || v.completedAt >= v.startedAt, { message: 'Completion cannot be before the start', path: ['completedAt'] })
+  .refine((v) => v.status !== 'Completed' || v.storageUnitId, { message: 'Choose the Pasteurized fridge for the batch', path: ['storageUnitId'] });
+// Expiration on approval: the shelf life in months from the approved storage
+// policy (PASTEURIZED_SHELF_LIFE_MONTHS when configured, otherwise entered by
+// staff), counted from the pasteurization date. A directly entered date is
+// still accepted. The service checks one of them is available.
 const approval = z
-  .object({ decision: z.enum(['Approved', 'Rejected']), notes: z.string().trim().max(2000).optional(), expirationDate: z.coerce.date().optional() })
-  .refine((v) => v.decision !== 'Approved' || (v.expirationDate && v.expirationDate.getTime() > Date.now()), {
+  .object({
+    decision: z.enum(['Approved', 'Rejected']),
+    notes: z.string().trim().max(2000).optional(),
+    shelfLifeMonths: z.coerce.number().positive('Enter the shelf life in months').max(120).optional(),
+    expirationDate: z.coerce.date().optional(),
+  })
+  .refine((v) => v.decision !== 'Approved' || !v.expirationDate || v.expirationDate.getTime() > Date.now(), {
     message: 'Enter a future expiration date from the official protocol',
     path: ['expirationDate'],
   })
   .refine((v) => v.decision !== 'Rejected' || (v.notes && v.notes.length > 0), { message: 'Give a reason for rejection', path: ['notes'] });
 
-const listStoredCollections = z.object({
-  storageUnit: z.string().max(30).optional(),
-  q: z.string().max(60).optional(),
-});
-
-
 // ---------- Storage units ----------
 
 const unitBody = {
-  code: z.string().trim().toUpperCase().regex(/^[A-Z0-9-]{2,30}$/, '2-30 letters, numbers or dashes'),
   name: trimmed(100),
-  facility: trimmed(100),
-  // No `type` (Freezer/Refrigerator): the form does not ask for it. The model
-  // keeps the field with a default so existing records stay valid.
-  purpose: z.enum(['PendingScreening', 'Quarantine', 'AwaitingPasteurization', 'Processing', 'PasteurizedStorage', 'General']).default('General'),
-  storageType: z.enum(['Unpasteurized', 'Pasteurized'], { message: 'Choose Unpasteurized or Pasteurized' }),
-  location: z.string().trim().max(150).optional(),
+  storageType: z.enum(statuses.storageTypes, { message: 'Choose Unpasteurized or Pasteurized' }),
   capacityMl: z.coerce.number({ message: 'Enter the maximum capacity in mL' }).int('Use whole mL').positive('Capacity must be greater than 0').max(10000000),
-  notes: z.string().trim().max(500).optional(),
   // Occupied and remaining capacity are computed from inventory; they are never accepted.
 };
-// The fridge form asks only for name, capacity limit and active state. Code and
-// facility are filled in by the server; the storage type is set internally
-// (Unpasteurized, so the fridge can take collected milk) and never changes.
-// Any other key sent by an old client is stripped by zod.
+// The fridge form asks for name, storage type, capacity limit and active state.
+// Code and facility are filled in by the server. Unknown keys are stripped by zod.
 const createUnit = z.object({
   name: unitBody.name,
+  storageType: unitBody.storageType,
   capacityMl: unitBody.capacityMl,
   active: z.boolean().default(true),
 });
-// Edit accepts the same three form fields. Code, facility, storage type and
-// purpose are never changed by an edit, so stored inventory keeps pointing at
-// the same fridge. Unknown keys are stripped by zod.
+// Edit accepts name, capacity and active state. Code, facility and storage type
+// are never changed by an edit, so stored milk keeps pointing at the same kind
+// of fridge. Unknown keys are stripped by zod.
 const updateUnit = z.object({
   name: unitBody.name.optional(),
   capacityMl: unitBody.capacityMl.optional(),
   active: z.boolean().optional(),
 });
 
+// Scanned batch or donation QR payload ("milklink:batch:<token>",
+// "milklink:donation:<token>"); parsed by batchQrService.
+const qrResolve = z.object({ payload: z.string().trim().min(1, 'Scan a QR code').max(200) });
+
 module.exports = {
+  qrResolve,
   createSchedule,
   listSchedules,
   donorLookup,
@@ -230,11 +237,11 @@ module.exports = {
   reschedule,
   reason,
   createDonation,
+  correctVolume,
   listDonations,
-  receive,
-  screening,
   listInventory,
-  listStoredCollections,
+  eligibleDonations,
+  discard,
   createUnit,
   updateUnit,
   listBatches,
@@ -242,6 +249,5 @@ module.exports = {
   labStep,
   processStep,
   pasteurizationStep,
-  coolingStep,
   approval,
 };

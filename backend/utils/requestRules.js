@@ -1,7 +1,7 @@
 // Pure rules for milk requests (no DB imports) so they can be unit-tested.
 //
 // TCHMB flow: Pending -> Reserved -> Done, or Canceled from Pending/Reserved.
-// Reserving whole released bottles is the approval; there is no separate
+// Reserving volume from approved (stage D) batches is the approval; there is no separate
 // Approved status. Dispensing is recorded on a Reserved request; the request
 // becomes Done only when the hand-over signature is stored.
 
@@ -72,33 +72,28 @@ function reviewNotes({ request, assessment, availableMl, hasPrescription, hasCli
 }
 
 /**
- * Checks bottles picked for a reservation.
- * bottles: [{ code, volumeMl, ok, reason }]. Returns { errors, selectedMl, shortMl }.
+ * Checks the batch volumes picked for a reservation.
+ * picks: [{ code, volumeMl, ok, reason }]. Returns { errors, selectedMl, shortMl }.
+ * The selection may not exceed the requested volume, and must cover it.
  */
-function reservationCheck(bottles, requestedMl) {
+function reservationCheck(picks, requestedMl) {
   const errors = [];
-  if (!bottles.length) errors.push('Choose at least one bottle');
+  if (!picks.length) errors.push('Choose at least one approved batch');
   let selectedMl = 0;
-  for (const b of bottles) {
-    if (!b.ok) errors.push(`${b.code}: ${b.reason}`);
-    else selectedMl += b.volumeMl;
+  for (const p of picks) {
+    if (!p.ok) errors.push(`${p.code}: ${p.reason}`);
+    else selectedMl += p.volumeMl;
   }
+  selectedMl = Math.round(selectedMl * 100) / 100;
   const shortMl = Math.max(0, requestedMl - selectedMl);
   if (!errors.length && shortMl > 0) errors.push(`Selected ${selectedMl} mL is ${shortMl} mL short of the requested ${requestedMl} mL`);
+  if (!errors.length && selectedMl > requestedMl) errors.push(`Selected ${selectedMl} mL is more than the requested ${requestedMl} mL`);
   return { errors, selectedMl, shortMl };
 }
 
-/** Why a bottle cannot be reserved, or null when it can. */
-function bottleProblem(bottle, now = new Date()) {
-  if (!bottle) return 'not found';
-  if (bottle.unitType !== 'Bottle') return 'only pasteurized bottles can be reserved';
-  if (bottle.status === 'Reserved') return 'already reserved';
-  if (bottle.status === 'Dispensed') return 'already dispensed';
-  if (bottle.status !== 'Released') return 'not released';
-  if (bottle.expirationDate && new Date(bottle.expirationDate) <= now) return 'expired';
-  if (!(bottle.currentVolumeMl > 0)) return 'empty';
-  if (bottle.allocatedVolumeMl > 0) return 'part of it is allocated elsewhere';
-  return null;
+/** Why a batch volume cannot be reserved, or null when it can (stage D only). */
+function batchProblem(batch, quantityMl, now = new Date()) {
+  return require('./workflowRules').dispenseProblem(batch, quantityMl, now);
 }
 
-module.exports = { CLOSED, ACTION_FROM, actionError, totalVolume, assessmentTotals, assessmentCurrent, reviewNotes, reservationCheck, bottleProblem };
+module.exports = { CLOSED, ACTION_FROM, actionError, totalVolume, assessmentTotals, assessmentCurrent, reviewNotes, reservationCheck, batchProblem };

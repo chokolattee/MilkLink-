@@ -21,8 +21,38 @@ const OPEN_STATUSES = ['Submitted', 'UnderReview', 'ForCorrection'];
 const DOCUMENT_FIELDS = {
   prescription: 'recipient-prescription',
   clinicalAbstract: 'recipient-clinical-abstract',
+  counseling: 'recipient-counseling',
   supportingDocuments: 'recipient-supporting-document',
 };
+
+// First-time recipient requirements and the file category of each.
+const REQUIREMENTS = {
+  clinicalAbstract: { label: 'Clinical Abstract', category: 'recipient-clinical-abstract' },
+  prescription: { label: 'Prescription', category: 'recipient-prescription' },
+  counseling: { label: 'Counseling Documentation', category: 'recipient-counseling' },
+};
+
+/** Labels of first-time requirements not yet Verified; empty when complete or not first-time. */
+function missingRequirements(app) {
+  if (!app || app.isFirstTime === false) return [];
+  const req = app.requirements || {};
+  return Object.entries(REQUIREMENTS)
+    .filter(([key]) => !req[key] || req[key].status !== 'Verified')
+    .map(([, r]) => r.label);
+}
+
+/**
+ * True when this child already had an approved application (a returning
+ * recipient). Matched on the child's name and date of birth, as duplicates are.
+ */
+async function hadApprovedApplication(child, session) {
+  const previous = await Recipient.find({ 'child.name': child.name, 'child.dateOfBirth': child.dateOfBirth })
+    .collation({ locale: 'en', strength: 2 })
+    .select('_id')
+    .session(session || null);
+  if (!previous.length) return false;
+  return Boolean(await RecipientApplication.exists({ recipient: { $in: previous.map((r) => r._id) }, status: 'Approved' }).session(session || null));
+}
 
 // ---------- Submission (public) ----------
 
@@ -73,6 +103,13 @@ async function submitApplication({ input, files, submissionKey }) {
       const ids = (role) => created.filter((f) => f.role === role).map((f) => f.doc._id);
       const supporting = { prescription: ids('prescription'), clinicalAbstract: ids('clinicalAbstract'), others: ids('supportingDocuments') };
       const now = new Date();
+      const returning = await hadApprovedApplication(input.child, session);
+      const requirement = (files) => (files.length ? { files, status: 'Submitted', submittedAt: now } : { files: [], status: 'Missing' });
+      const requirements = {
+        clinicalAbstract: requirement(supporting.clinicalAbstract),
+        prescription: requirement(supporting.prescription),
+        counseling: requirement(ids('counseling')),
+      };
 
       const [recipient] = await Recipient.create(
         [
@@ -82,7 +119,7 @@ async function submitApplication({ input, files, submissionKey }) {
             child: input.child,
             registrationDate: now,
             application: appId,
-            supportingDocuments: [...supporting.prescription, ...supporting.clinicalAbstract, ...supporting.others],
+            supportingDocuments: [...supporting.prescription, ...supporting.clinicalAbstract, ...ids('counseling'), ...supporting.others],
           },
         ],
         { session }
@@ -108,6 +145,8 @@ async function submitApplication({ input, files, submissionKey }) {
             reasonOther: rq.reasonsOther || null,
             whenNeeded: rq.whenNeeded,
             supportingDocuments: supporting,
+            isFirstTime: !returning,
+            requirements,
             consent: { ...input.consent, signature: created.find((f) => f.role === 'signature').doc._id, version: contract.consentVersion, acceptedAt: now },
             submittedAt: now,
             statusHistory: [{ to: 'Submitted', at: now }],
@@ -130,7 +169,8 @@ async function loadApplication(id) {
     .populate('supportingDocuments.prescription', fileFields)
     .populate('supportingDocuments.clinicalAbstract', fileFields)
     .populate('supportingDocuments.others', fileFields)
-    .populate('reviewNotes.by reviewedBy', 'fullName')
+    .populate('requirements.clinicalAbstract.files requirements.prescription.files requirements.counseling.files', fileFields)
+    .populate('reviewNotes.by reviewedBy requirements.clinicalAbstract.verifiedBy requirements.prescription.verifiedBy requirements.counseling.verifiedBy', 'fullName')
     .populate('generatedRequest', 'requestNumber status requestedQuantityMl');
   if (!app) throw ApiError.notFound('Application not found');
   return app;
@@ -152,7 +192,7 @@ async function listApplications(query, pagination) {
   if (rx) filter.$or = [{ referenceNumber: rx }, { 'guardian.lastName': rx }, { 'child.name': rx }];
   return paginate(RecipientApplication, filter, pagination, {
     sort: sortFrom(query.sort, { referenceNumber: 'referenceNumber', submittedAt: 'submittedAt', status: 'status', childName: 'child.name' }, { submittedAt: -1 }),
-    select: 'referenceNumber recipient guardian.firstName guardian.lastName child.name whenNeeded status submittedAt pdf.status reviewedAt',
+    select: 'referenceNumber recipient guardian.firstName guardian.lastName child.name whenNeeded status submittedAt pdf.status reviewedAt isFirstTime requirements.clinicalAbstract.status requirements.prescription.status requirements.counseling.status',
   });
 }
 
@@ -174,6 +214,10 @@ async function reviewApplication(req, id, { status, note, milkAssessment }) {
     }
     const totals = requestRules.assessmentTotals(milkAssessment);
     if (!totals.dailyVolumeMl || !totals.totalMl) throw ApiError.badRequest('The assessment does not give a daily volume and number of days');
+    const missing = missingRequirements(app);
+    if (missing.length) {
+      throw ApiError.conflict(`First-time recipient requirements are not yet verified: ${missing.join(', ')}. Verify every required document before approving.`);
+    }
   }
   const from = app.status;
   let generated = null;
@@ -312,6 +356,86 @@ async function archiveRecipient(req, id) {
   return r;
 }
 
+/**
+ * Adds a required document to a first-time application, uploaded by the
+ * applicant (own application) or by permitted staff. The file is stored
+ * privately and linked to this application only.
+ */
+async function uploadRequirement(req, id, type, file) {
+  if (!REQUIREMENTS[type]) throw ApiError.badRequest('Unknown requirement');
+  if (!file) throw ApiError.badRequest('Attach the document in the "file" field');
+  const app = await getApplicationForUser(req, id);
+  const isOwner = req.user && app.recipient && app.recipient.user && String(app.recipient.user) === String(req.user._id);
+  if (!isOwner && !hasPermission(req.user, 'recipient-applications:review')) throw ApiError.forbidden();
+  if (['Approved', 'Rejected'].includes(app.status)) throw ApiError.conflict(`This application is already ${app.status}`);
+  if (app.requirements && app.requirements[type] && app.requirements[type].status === 'Verified') {
+    throw ApiError.conflict(`${REQUIREMENTS[type].label} is already verified`);
+  }
+  fileService.assertAllowed(file, REQUIREMENTS[type].category, 'file');
+  const doc = await fileService.createFile(file, REQUIREMENTS[type].category, {
+    uploadedBy: req.user._id,
+    related: { model: 'RecipientApplication', id: app._id },
+    protectedRecord: true,
+  });
+  const now = new Date();
+  await RecipientApplication.updateOne(
+    { _id: app._id },
+    {
+      $push: { [`requirements.${type}.files`]: doc._id },
+      $set: { [`requirements.${type}.status`]: 'Submitted', [`requirements.${type}.submittedAt`]: now, [`requirements.${type}.verifiedBy`]: null, [`requirements.${type}.verifiedAt`]: null },
+    }
+  );
+  await audit.log({ req, action: 'recipient_application.requirement_uploaded', entityType: 'RecipientApplication', entityId: app._id, details: { requirement: type, file: doc._id } });
+  return loadApplication(id);
+}
+
+/** Staff verify or reject one submitted requirement. Rejection needs remarks. */
+async function verifyRequirement(req, id, type, { status, remarks }) {
+  if (!REQUIREMENTS[type]) throw ApiError.badRequest('Unknown requirement');
+  const app = await loadApplication(id);
+  if (['Approved', 'Rejected'].includes(app.status)) throw ApiError.conflict(`This application is already ${app.status}`);
+  const current = app.requirements && app.requirements[type];
+  if (!current || !current.files || !current.files.length) throw ApiError.conflict(`No ${REQUIREMENTS[type].label} has been submitted yet`);
+  if (status === 'Rejected' && !(remarks && remarks.trim())) throw ApiError.badRequest('Give the reason the document was not accepted', [{ field: 'remarks', message: 'Required' }]);
+  const from = current.status;
+  await RecipientApplication.updateOne(
+    { _id: app._id },
+    {
+      $set: {
+        [`requirements.${type}.status`]: status,
+        [`requirements.${type}.verifiedBy`]: req.user._id,
+        [`requirements.${type}.verifiedAt`]: new Date(),
+        [`requirements.${type}.remarks`]: remarks || '',
+      },
+    }
+  );
+  await audit.log({ req, action: 'recipient_application.requirement_verified', entityType: 'RecipientApplication', entityId: app._id, details: { requirement: type, from, to: status } });
+  const updated = await loadApplication(id);
+  if (status === 'Rejected' && updated.recipient && updated.recipient.user) {
+    await notifications.notify(updated.recipient.user, {
+      type: 'application.requirement',
+      title: 'Document needs attention',
+      body: `Your ${REQUIREMENTS[type].label} for application ${updated.referenceNumber} was not accepted. Open MilkLink for details.`,
+      link: { entityType: 'RecipientApplication', entityId: updated._id },
+    });
+  }
+  return updated;
+}
+
+/** Milk may not be reserved or dispensed while the recipient's first-time requirements are incomplete. */
+async function assertRequirementsComplete(recipientId, session) {
+  const recipient = await Recipient.findById(recipientId).select('application').session(session || null);
+  if (!recipient || !recipient.application) return;
+  // lean(): applications approved before requirements were tracked have no
+  // `requirements` stored and were approved under the earlier rules.
+  const app = await RecipientApplication.findById(recipient.application).select('isFirstTime requirements status').lean().session(session || null);
+  if (!app || !app.requirements) return;
+  const missing = missingRequirements(app);
+  if (missing.length) {
+    throw ApiError.conflict(`First-time recipient requirements are incomplete: ${missing.join(', ')}. Milk cannot be reserved or dispensed yet.`);
+  }
+}
+
 async function myApplications(user) {
   if (!user.recipient) return [];
   return RecipientApplication.find({ recipient: user.recipient }).sort({ submittedAt: -1 });
@@ -330,4 +454,9 @@ module.exports = {
   setAssessment,
   archiveRecipient,
   myApplications,
+  REQUIREMENTS,
+  missingRequirements,
+  uploadRequirement,
+  verifyRequirement,
+  assertRequirementsComplete,
 };

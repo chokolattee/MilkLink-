@@ -4,7 +4,7 @@ import '../util/common.dart';
 
 // ---------------------------------------------------------------- Requests
 
-/// TCHMB request workflow: Pending, then Reserved (bottles allocated), then
+/// TCHMB request workflow: Pending, then Reserved (Stage D batch volume allocated), then
 /// Done (handover signed). Canceled can happen from Pending or Reserved.
 const requestStatusLabels = {
   'Pending': 'Pending',
@@ -62,27 +62,22 @@ String milkRequirementText(Map<String, dynamic> a) {
   return '${a['volume']} ${a['volumeUnit'] ?? 'mL'} $freq for ${a['durationDays'] ?? '?'} days';
 }
 
-/// Bottle numbers in text such as "1-5, 8, 10-12". Null when the text is not
-/// a valid list. Used to pick bottle ranges when reserving milk.
-Set<int>? parseBottleRanges(String text) {
-  final out = <int>{};
-  for (final part in text.split(',').map((p) => p.trim()).where((p) => p.isNotEmpty)) {
-    final m = RegExp(r'^(\d+)\s*(?:-\s*(\d+))?$').firstMatch(part);
-    if (m == null) return null;
-    final a = int.parse(m.group(1)!);
-    final b = m.group(2) == null ? a : int.parse(m.group(2)!);
-    if (b < a || b - a > 1000) return null;
-    for (var i = a; i <= b; i++) {
-      out.add(i);
-    }
+/// Client-side copy of backend requestRules.reservationCheck for volumes picked
+/// from approved (Stage D) batches. picks: batchId -> mL; available: batchId -> mL left.
+/// The backend re-checks every value inside its transaction.
+List<String> reservationErrors(Map<String, num> picks, Map<String, num> available, num requestedMl) {
+  final errors = <String>[];
+  final chosen = picks.entries.where((e) => e.value > 0).toList();
+  if (chosen.isEmpty) errors.add('Choose at least one approved batch');
+  num total = 0;
+  for (final e in chosen) {
+    final left = available[e.key] ?? 0;
+    if (e.value > left) errors.add('Only $left mL left in one of the chosen batches');
+    total += e.value;
   }
-  return out.isEmpty ? null : out;
-}
-
-/// Numeric bottle number, also from codes such as "B-007". Null when none.
-int? bottleNumberOf(dynamic v) {
-  final m = RegExp(r'(\d+)\s*$').firstMatch('${v ?? ''}');
-  return m == null ? null : int.parse(m.group(1)!);
+  if (errors.isEmpty && total < requestedMl) errors.add('Selected $total mL is ${requestedMl - total} mL short of the requested $requestedMl mL');
+  if (errors.isEmpty && total > requestedMl) errors.add('Selected $total mL is more than the requested $requestedMl mL');
+  return errors;
 }
 
 /// Mirrors the backend validator for a new request.
@@ -164,55 +159,51 @@ const bloodSampleStatuses = {
   'NotRequired': 'Not required',
 };
 
-/// One bag row in the collection form. Each bag is measured individually.
-class BagEntry {
-  final volume = TextEditingController();
-  final label = TextEditingController();
-  String? childId;
+// ----------------------------------------------------------------- Storage
 
-  void dispose() {
-    volume.dispose();
-    label.dispose();
-  }
+/// Display names of the four inventory stages (statuses.json milkStages), the
+/// only inventory classification. Each donation record is in exactly one.
+const milkStageLabels = {
+  'RawAwaitingDonorScreening': 'A · Raw milk awaiting donor screening',
+  'RawForPasteurization': 'B · Raw milk for pasteurization',
+  'PasteurizedAwaitingCulture': 'C · Pasteurized, awaiting culturing results',
+  'PasteurizedForDispensing': 'D · Pasteurized, for dispensing',
+};
 
-  Map<String, dynamic> toJson() => {
-        'volumeMl': num.parse(volume.text.trim()),
-        if (childId != null) 'childId': childId,
-        if (label.text.trim().isNotEmpty) 'label': label.text.trim(),
-      };
-}
+String milkStageLabel(dynamic s) => milkStageLabels['$s'] ?? (s == null ? '—' : '$s');
 
-/// Bag volume must be a number greater than 0.
-String? bagVolumeError(String? v) {
+/// Whether a donation record is still held (statuses.json inventoryStates).
+const inventoryStateLabels = {
+  'InStock': 'In stock',
+  'Discarded': 'Discarded',
+  'Depleted': 'Fully dispensed',
+};
+
+String inventoryStateLabel(dynamic s) => inventoryStateLabels['$s'] ?? '$s';
+
+/// Fridge types (statuses.json storageTypes): raw donations (A, B) or pasteurized batches (C, D).
+const storageTypeLabels = {'Unpasteurized': 'Unpasteurized (raw donations)', 'Pasteurized': 'Pasteurized (batches)'};
+
+/// Donation volume must be a number greater than 0.
+String? donationVolumeError(String? v) {
   final n = num.tryParse((v ?? '').trim());
-  if (n == null) return 'Enter the measured volume';
+  if (n == null) return 'Enter the total volume';
   if (n <= 0) return 'Must be greater than 0';
-  if (n > 5000) return 'Check the volume';
   return null;
 }
 
-// ----------------------------------------------------------------- Storage
-
-const storageStatusLabels = {
-  'PendingScreening': 'Pending screening',
-  'Quarantine': 'Quarantine',
-  'AwaitingPasteurization': 'Awaiting pasteurization',
-  'Processing': 'Processing',
-  'PendingApproval': 'Pending approval',
-  // Stored as 'Released': approved bottles that requests may allocate.
-  'Released': 'Ready for dispensing',
-  'Reserved': 'Reserved',
-  'Dispensed': 'Dispensed',
-  'Expired': 'Expired',
-  'Disposed': 'Disposed',
-};
-
-const storageUnitPurposes = ['PendingScreening', 'Quarantine', 'AwaitingPasteurization', 'Processing', 'PasteurizedStorage', 'General'];
+/// Donor reference line for inventory and batch screens: the donor code, plus
+/// the name only when the server sent it (donors:view), else initials.
+String donorReferenceText(dynamic donor) {
+  if (donor is! Map) return '—';
+  final code = '${donor['donorCode'] ?? '—'}';
+  final name = [donor['firstName'], donor['lastName']].where((x) => x != null && '$x'.isNotEmpty).join(' ');
+  if (name.isNotEmpty) return '$code · $name';
+  final masked = donor['maskedName'];
+  return masked == null ? code : '$code · $masked';
+}
 
 // ----------------------------------------------------------------- Batches
-
-const maxBottles = 46;
-const maxBottleMl = 250;
 
 const batchStatusLabels = {
   'Draft': 'Draft',
@@ -225,28 +216,28 @@ const batchStatusLabels = {
   'Rejected': 'Rejected',
 };
 
-/// A bottle being planned: whole bags poured in, measured fill volume.
-class PlannedBottle {
-  PlannedBottle(this.bags, this.volumeMl);
-  final List<Map<String, dynamic>> bags;
-  num volumeMl;
+/// Total of the selected whole donation records, in mL. Display only: the
+/// server computes the batch total from the stored volumes.
+num batchSelectionTotalMl(List<Map<String, dynamic>> donations) =>
+    donations.fold<num>(0, (s, d) => s + ((d['totalVolumeMl'] as num?) ?? 0));
 
-  num get poured => bags.fold<num>(0, (s, b) => s + ((b['currentVolumeMl'] as num?) ?? 0));
+/// Client-side copy of backend utils/batchRules.js batchPlanErrors for the
+/// selected donation records. [maxMl] is the approved limit sent by the
+/// server (null = none). The backend re-checks everything.
+List<String> batchSelectionErrors(List<Map<String, dynamic>> donations, {num? maxMl}) {
+  final total = batchSelectionTotalMl(donations);
+  return [
+    if (donations.isEmpty) 'Choose at least one donation',
+    for (final d in donations)
+      if (d['eligible'] == false) '${d['problem'] ?? '${d['donationCode']} cannot be batched'}',
+    if (maxMl != null && total > maxMl) 'A batch holds at most $maxMl mL under the approved procedure; this selection is $total mL',
+  ];
 }
 
-/// Client-side copy of backend utils/batchRules.js bottlePlanErrors. The backend re-checks.
-List<String> plannedBottleErrors(List<PlannedBottle> bottles) {
-  final errors = <String>[];
-  if (bottles.isEmpty) errors.add('Add at least one bottle');
-  if (bottles.length > maxBottles) errors.add('A batch holds at most $maxBottles bottles');
-  for (var i = 0; i < bottles.length; i++) {
-    final b = bottles[i];
-    if (b.volumeMl <= 0) errors.add('Bottle ${i + 1}: volume must be greater than 0');
-    if (b.volumeMl > maxBottleMl) errors.add('Bottle ${i + 1}: at most $maxBottleMl mL');
-    if (b.volumeMl > b.poured) errors.add('Bottle ${i + 1}: volume is more than its bags hold');
-  }
-  return errors;
-}
+/// Distinct donor codes of the selected donations: every mother in the batch.
+List<String> batchSelectionDonors(List<Map<String, dynamic>> donations) => [
+      ...{for (final d in donations) if (d['donor'] is Map && d['donor']['donorCode'] != null) '${d['donor']['donorCode']}'}
+    ];
 
 // ----------------------------------------------------------------- Reports
 

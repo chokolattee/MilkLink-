@@ -73,16 +73,16 @@ describe('assessment and review notes', () => {
   });
 });
 
-describe('bottle eligibility for reservation', () => {
-  const ok = { unitType: 'Bottle', status: 'Released', currentVolumeMl: 120, allocatedVolumeMl: 0, expirationDate: new Date(Date.now() + 30 * day) };
-  test('only released, unexpired, unreserved pasteurized bottles', () => {
-    expect(rules.bottleProblem(ok)).toBeNull();
-    expect(rules.bottleProblem({ ...ok, status: 'Reserved' })).toMatch(/already reserved/);
-    expect(rules.bottleProblem({ ...ok, status: 'Dispensed' })).toMatch(/dispensed/);
-    expect(rules.bottleProblem({ ...ok, status: 'PendingApproval' })).toMatch(/not released/);
-    expect(rules.bottleProblem({ ...ok, unitType: 'Bag' })).toMatch(/pasteurized/);
-    expect(rules.bottleProblem({ ...ok, expirationDate: new Date(Date.now() - day) })).toMatch(/expired/);
-    expect(rules.bottleProblem(null)).toMatch(/not found/);
+describe('batch volume eligibility for reservation', () => {
+  const ok = { status: 'Approved', stage: 'PasteurizedForDispensing', availableVolumeMl: 800, expiration: { expirationDate: new Date(Date.now() + 30 * day) } };
+  test('only approved Stage D batches, unexpired, with enough unreserved volume', () => {
+    expect(rules.batchProblem(ok, 500)).toBeNull();
+    expect(rules.batchProblem(ok, 900)).toMatch(/only 800 mL left/);
+    expect(rules.batchProblem({ ...ok, availableVolumeMl: 0 }, 100)).toMatch(/no volume left/);
+    expect(rules.batchProblem({ ...ok, status: 'PendingApproval', stage: 'PasteurizedAwaitingCulture' }, 100)).toMatch(/not approved/);
+    expect(rules.batchProblem({ ...ok, stage: 'RawForPasteurization' }, 100)).toMatch(/not approved/);
+    expect(rules.batchProblem({ ...ok, expiration: { expirationDate: new Date(Date.now() - day) } }, 100)).toMatch(/expired/);
+    expect(rules.batchProblem(null, 100)).toMatch(/not found/);
   });
 });
 
@@ -92,12 +92,13 @@ describe('reservation check', () => {
     expect(r.shortMl).toBe(200);
     expect(r.errors.join()).toMatch(/200 mL short/);
   });
-  test('enough selected volume passes', () => {
-    const r = rules.reservationCheck([{ code: 'B1', volumeMl: 300, ok: true }, { code: 'B2', volumeMl: 250, ok: true }], 500);
+  test('exactly the requested volume passes; more is refused', () => {
+    const r = rules.reservationCheck([{ code: 'B1', volumeMl: 300, ok: true }, { code: 'B2', volumeMl: 200, ok: true }], 500);
     expect(r.errors).toEqual([]);
-    expect(r.selectedMl).toBe(550);
+    expect(r.selectedMl).toBe(500);
+    expect(rules.reservationCheck([{ code: 'B1', volumeMl: 550, ok: true }], 500).errors.join()).toMatch(/more than/);
   });
-  test('an unavailable bottle is reported', () => {
+  test('an unavailable batch is reported', () => {
     expect(rules.reservationCheck([{ code: 'B1', volumeMl: 600, ok: false, reason: 'expired' }], 500).errors.join()).toMatch(/B1: expired/);
   });
 });
@@ -115,7 +116,9 @@ describe('request validators', () => {
     expect(v.handover.safeParse({ quantityReceivedMl: '500' }).success).toBe(false);
     expect(v.handover.safeParse({ receivedByName: 'Ana Cruz', relationship: 'Mother', quantityReceivedMl: '500' }).success).toBe(true);
   });
-  test('reservation takes whole bottles by id', () => {
-    expect(v.reserve.safeParse({ inventoryIds: [] }).success).toBe(false);
+  test('reservation takes volume per approved batch', () => {
+    expect(v.reserve.safeParse({ allocations: [] }).success).toBe(false);
+    expect(v.reserve.safeParse({ allocations: [{ batchId: '507f1f77bcf86cd799439011', quantityMl: 0 }] }).success).toBe(false);
+    expect(v.reserve.safeParse({ allocations: [{ batchId: '507f1f77bcf86cd799439011', quantityMl: 250 }] }).success).toBe(true);
   });
 });

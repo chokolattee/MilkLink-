@@ -1,4 +1,6 @@
-﻿import 'package:flutter/material.dart';
+﻿import 'dart:async';
+
+import 'package:flutter/material.dart';
 import 'package:milklink_shared/milklink_shared.dart';
 import 'package:milklink_website/ui_kit/ui_kit.dart';
 
@@ -331,6 +333,53 @@ class AccountSettingsPage extends StatefulWidget {
 }
 
 class _AccountSettingsPageState extends State<AccountSettingsPage> {
+  /// The open QR dialog's context, so leaving this page also closes it and
+  /// the QR code returns to hidden.
+  BuildContext? _qrDialog;
+
+  /// How long the QR code stays on screen before it hides itself.
+  static const _qrTimeout = Duration(seconds: 60);
+
+  Future<void> _showQr() async {
+    final timer = Timer(_qrTimeout, () {
+      final dialog = _qrDialog;
+      if (dialog != null && dialog.mounted) Navigator.of(dialog).pop();
+    });
+    await showDialog<void>(
+      context: context,
+      builder: (dialog) {
+        _qrDialog = dialog;
+        return AlertDialog(
+          title: const Text('My QR Code'),
+          // Fixed width: AlertDialog measures its content's intrinsic width.
+          content: SizedBox(
+            width: 320,
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              ProfileQrCard(api: widget.auth.api, size: 180),
+              const SizedBox(height: 8),
+              Text('Hides automatically after ${_qrTimeout.inSeconds} seconds.', style: Theme.of(dialog).textTheme.bodySmall),
+            ]),
+          ),
+          actions: [FilledButton(onPressed: () => Navigator.pop(dialog), child: const Text('Hide QR Code'))],
+        );
+      },
+    );
+    timer.cancel();
+    _qrDialog = null;
+  }
+
+  @override
+  void dispose() {
+    final dialog = _qrDialog;
+    // Pop after this frame: the navigator is locked while the page is torn down.
+    if (dialog != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (dialog.mounted) Navigator.of(dialog).pop();
+      });
+    }
+    super.dispose();
+  }
+
   String? _busy; // which section is saving
   String? _error;
   String? _success;
@@ -424,10 +473,15 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
       1 => sectionCard('Edit profile', 'Your picture, sign-in name, contact details and home address.', [
           EditProfileForm(auth: widget.auth, onDirtyChanged: (d) => setState(() => _profileDirty = d), onSaved: _formSaved),
           const SizedBox(height: 24),
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(color: MilkLinkColors.paleBlue.withValues(alpha: 0.5), borderRadius: BorderRadius.circular(MilkLinkRadii.lg)),
-            child: SwitchListTile(
+          // Material (not a decorated Container) so the tile's ink and hover paint
+          // on the tinted background instead of beneath it.
+          Material(
+            color: MilkLinkColors.paleBlue.withValues(alpha: 0.5),
+            borderRadius: BorderRadius.circular(MilkLinkRadii.lg),
+            clipBehavior: Clip.antiAlias,
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: SwitchListTile(
               contentPadding: EdgeInsets.zero,
               secondary: const Icon(Icons.mark_email_read_outlined, color: MilkLinkColors.primary),
               value: u.emailNotificationsEnabled,
@@ -436,6 +490,7 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
               subtitle: Text(u.email == null
                   ? 'Add an email address above to receive emails. In-app notifications always stay on.'
                   : 'Optional. In-app notifications always stay on.'),
+              ),
             ),
           ),
         ]),
@@ -502,6 +557,19 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
                 ]),
               ),
           ]),
+          // Donor and recipient profile QR code (a random token only). Hidden by
+          // default: it is fetched and shown only after an explicit click, in a
+          // dialog that discards it when closed.
+          if (u.isDonor || u.isRecipient) ...[
+            const SizedBox(height: 24),
+            Center(
+              child: OutlinedButton.icon(
+                onPressed: _showQr,
+                icon: const Icon(Icons.qr_code_2),
+                label: const Text('View My QR Code'),
+              ),
+            ),
+          ],
           const SizedBox(height: 24),
           Text('Quick links', style: theme.textTheme.titleMedium?.copyWith(color: MilkLinkColors.heading, fontWeight: FontWeight.w700)),
           const SizedBox(height: 12),

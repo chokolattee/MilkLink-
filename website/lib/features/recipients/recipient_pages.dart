@@ -334,6 +334,8 @@ class _RecipientRecordPageState extends State<RecipientRecordPage> {
             ),
           ],
           side: [
+            // Permanent profile QR code (recipients with an account only).
+            if (rec['user'] != null) Center(child: ProfileQrCard(api: _api, recipientId: widget.id, size: 160)),
             _assessmentPanel(
               context,
               rec,

@@ -2,71 +2,67 @@ const mongoose = require('mongoose');
 const { Schema, ObjectId, baseToJSON } = require('./common');
 const { statuses } = require('../config/contracts');
 
-const movementSchema = new Schema({
-  type: { type: String, enum: ['Received', 'Transfer', 'StatusChange', 'QuantityAdjustment', 'Allocation', 'Dispense', 'Disposal'], required: true },
-  at: { type: Date, default: Date.now },
-  by: { type: ObjectId, ref: 'User', required: true },
-  quantityMl: { type: Number },
-  previousLocation: String,
-  newLocation: String,
-  previousStatus: String,
-  newStatus: String,
-  receivingConfirmedBy: { type: ObjectId, ref: 'User', default: null },
-  receivingConfirmedAt: { type: Date, default: null },
-  remarks: { type: String, maxlength: 1000 },
-  relatedRequest: { type: ObjectId, ref: 'Request', default: null },
-});
+// Inventory uses the four storage and processing stages (statuses.json
+// milkStages) as its only classification:
+//   A RawAwaitingDonorScreening   raw milk, donor not yet Qualified
+//   B RawForPasteurization        raw milk, donor Qualified, before pasteurization
+//   C PasteurizedAwaitingCulture  pasteurized bottles awaiting culture results and approval
+//   D PasteurizedForDispensing    approved bottles, the only milk that can be dispensed
+// `state` says whether the milk is still counted in stock (statuses.json inventoryStates):
+//   InStock / Reserved  counted in its stage
+//   Dispensed           given out on a milk request
+//   Pooled              raw milk poured into its batch's bottles (volume moves to them)
+//   Discarded           not usable (failed screening, rejected batch, staff discard)
+// Only services move milk, and every move writes one movement entry.
 
-// One record per raw bag (before pasteurization) or per pasteurized bottle.
-// Transfers update this record in place; they never create duplicates.
+const movementSchema = new Schema(
+  {
+    activity: {
+      type: String,
+      enum: ['Stored', 'StageChanged', 'AddedToBatch', 'RemovedFromBatch', 'Pooled', 'Reserved', 'ReservationReleased', 'Dispensed', 'Discarded'],
+      required: true,
+    },
+    at: { type: Date, default: Date.now },
+    by: { type: ObjectId, ref: 'User', required: true },
+    fromStage: { type: String, enum: [...statuses.milkStages, null], default: null },
+    toStage: { type: String, enum: [...statuses.milkStages, null], default: null },
+    quantityMl: Number,
+    location: String,
+    remarks: { type: String, maxlength: 1000 },
+    batch: { type: ObjectId, ref: 'MilkBatch', default: null },
+    relatedRequest: { type: ObjectId, ref: 'Request', default: null },
+  },
+  { _id: false }
+);
+
+// One record per donation (raw milk) or per pasteurized bottle. Moves update
+// the record in place; they never create a second record for the same milk.
 const inventorySchema = new Schema(
   {
     inventoryCode: { type: String, required: true, unique: true, immutable: true },
-    unitType: { type: String, enum: ['Bag', 'Bottle'], required: true, immutable: true },
-    bagCode: { type: String, default: null, immutable: true },
-    donation: { type: ObjectId, ref: 'Donation', default: null },
+    unitType: { type: String, enum: ['RawMilk', 'Bottle'], required: true, immutable: true },
+    donation: { type: ObjectId, ref: 'Donation', default: null, immutable: true },
     batch: { type: ObjectId, ref: 'MilkBatch', default: null },
     bottleNumber: { type: Number, default: null },
     initialVolumeMl: { type: Number, required: true, min: 0, immutable: true },
     currentVolumeMl: { type: Number, required: true, min: 0 },
-    allocatedVolumeMl: { type: Number, default: 0, min: 0 },
     facility: { type: String, trim: true, maxlength: 100 },
     storageUnit: { type: String, trim: true, maxlength: 60 },
     storageDate: { type: Date, default: Date.now },
     expirationDate: { type: Date, default: null },
-    status: { type: String, enum: statuses.inventoryStatuses, required: true },
-    // Set while a released bottle is Reserved for (or Dispensed to) a milk request.
-    // Reservation is whole-bottle: a reserved bottle is never offered to another request.
+    stage: { type: String, enum: statuses.milkStages, required: true },
+    state: { type: String, enum: statuses.inventoryStates, default: 'InStock' },
+    // Set while an approved bottle is Reserved for (or Dispensed to) a milk request.
     reservedFor: { type: ObjectId, ref: 'Request', default: null },
     movements: { type: [movementSchema], default: [] },
-    // A started transfer waits here until the receiving side confirms it.
-    pendingTransfer: {
-      type: new Schema(
-        {
-          toFacility: String,
-          toStorageUnit: { type: String, default: null },
-          toStatus: { type: String, enum: statuses.inventoryStatuses },
-          remarks: { type: String, maxlength: 1000 },
-          initiatedBy: { type: ObjectId, ref: 'User' },
-          initiatedAt: Date,
-        },
-        { _id: false }
-      ),
-      default: null,
-    },
   },
   { timestamps: true }
 );
 
-inventorySchema.pre('validate', function checkQuantities() {
-  if (this.allocatedVolumeMl > this.currentVolumeMl) {
-    this.invalidate('allocatedVolumeMl', 'Allocated volume cannot exceed current volume');
-  }
-});
-
-inventorySchema.index({ bagCode: 1 }, { unique: true, partialFilterExpression: { unitType: 'Bag' } });
+// A donation has exactly one raw-milk unit; a batch numbers its bottles once.
+inventorySchema.index({ donation: 1 }, { unique: true, partialFilterExpression: { unitType: 'RawMilk' } });
 inventorySchema.index({ batch: 1, bottleNumber: 1 }, { unique: true, partialFilterExpression: { unitType: 'Bottle' } });
-inventorySchema.index({ status: 1, facility: 1, storageUnit: 1 });
+inventorySchema.index({ stage: 1, state: 1, facility: 1, storageUnit: 1 });
 inventorySchema.index({ expirationDate: 1 });
 inventorySchema.index({ reservedFor: 1 }, { partialFilterExpression: { reservedFor: { $type: 'objectId' } } });
 

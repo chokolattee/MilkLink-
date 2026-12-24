@@ -5,7 +5,6 @@ import 'package:milklink_mobile/components/record_list.dart';
 import 'package:milklink_mobile/features/operations/batch_mobile.dart';
 import 'package:milklink_mobile/features/operations/collection_mobile.dart';
 import 'package:milklink_mobile/features/staff/staff_home.dart';
-import 'package:milklink_mobile/features/staff/staff_request_pages.dart';
 import 'package:milklink_mobile/navigation/mobile_nav.dart';
 import 'package:milklink_shared/milklink_shared.dart';
 
@@ -77,22 +76,21 @@ void main() {
   });
 
   group('donations', () {
-    test('in progress means not received yet, or received and awaiting screening', () {
-      expect(donationInProgress({'collectionStatus': 'Recorded', 'screeningStatus': 'Pending'}), isTrue);
-      expect(donationInProgress({'collectionStatus': 'Received', 'screeningStatus': 'Pending'}), isTrue);
-      expect(donationInProgress({'collectionStatus': 'Received', 'screeningStatus': 'Cleared'}), isFalse);
-      expect(donationInProgress({'collectionStatus': 'Cancelled', 'screeningStatus': 'Pending'}), isFalse);
+    test('in progress means waiting on donor screening or still processing', () {
+      expect(donationInProgress({'donationStage': 'DonorScreening'}), isTrue);
+      expect(donationInProgress({'donationStage': 'ScheduledForPasteurization'}), isTrue);
+      expect(donationInProgress({'donationStage': 'Completed'}), isFalse);
+      expect(donationInProgress({'donationStage': 'Rejected'}), isFalse);
     });
 
-    test('timeline marks screening as current after receiving, and failure as failed', () {
-      final received = donationTimeline({'collectionStatus': 'Received', 'screeningStatus': 'Pending'});
-      expect(received[1].done, isTrue);
-      expect(received[2].current, isTrue);
-      final failed = donationTimeline({'collectionStatus': 'Received', 'screeningStatus': 'Failed'});
-      expect(failed.last.failed, isTrue);
-      final cancelled = donationTimeline({'collectionStatus': 'Cancelled', 'screeningStatus': 'Pending'});
-      expect(cancelled[1].failed, isTrue);
-      expect(cancelled[2].current, isFalse);
+    test('timeline marks donor screening as current, then processing, and rejection as failed', () {
+      final waiting = donationTimeline({'donationStage': 'DonorScreening'});
+      expect(waiting[1].current, isTrue);
+      final scheduled = donationTimeline({'donationStage': 'ScheduledForPasteurization'});
+      expect(scheduled[1].done, isTrue);
+      expect(scheduled[2].current, isTrue);
+      final rejected = donationTimeline({'donationStage': 'Rejected'});
+      expect(rejected.last.failed, isTrue);
     });
   });
 
@@ -113,9 +111,10 @@ void main() {
       ]));
     });
 
-    test('selected bottles must cover the total requested', () {
-      expect(reservationShortMl(selectedMl: 300, requestedMl: 500), 200);
-      expect(reservationShortMl(selectedMl: 600, requestedMl: 500), 0);
+    test('batch reservations must equal the total requested', () {
+      expect(reservationErrors({'b1': 300}, {'b1': 400}, 500), isNotEmpty);
+      expect(reservationErrors({'b1': 300, 'b2': 200}, {'b1': 400, 'b2': 200}, 500), isEmpty);
+      expect(reservationErrors({'b1': 500}, {'b1': 400}, 500), isNotEmpty);
     });
 
     test('home queues only link to pages the phone has', () {

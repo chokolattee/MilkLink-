@@ -1,9 +1,10 @@
-// Phase 5: schedules, donations, raw milk inventory, storage units.
+// Phase 5: schedules, donations (the inventory unit), Stage A-D inventory, storage units, batches.
 const schedules = require('../services/scheduleService');
 const donations = require('../services/donationService');
 const inventory = require('../services/inventoryService');
 const units = require('../services/storageUnitService');
 const batches = require('../services/batchService');
+const batchQr = require('../services/batchQrService');
 const { ok, created } = require('../utils/response');
 const { parsePagination } = require('../utils/query');
 
@@ -67,13 +68,16 @@ module.exports = {
     ok(res, await donations.mine(req.user));
   },
   async getDonation(req, res) {
-    ok(res, await donations.get(req.params.id));
+    ok(res, await donations.get(req, req.params.id));
   },
-  async receiveDonation(req, res) {
-    ok(res, await donations.receive(req, req.params.id, req.valid.body));
+  async correctDonationVolume(req, res) {
+    ok(res, await donations.correctVolume(req, req.params.id, req.valid.body));
   },
-  async setScreening(req, res) {
-    ok(res, await donations.setScreening(req, req.params.id, req.valid.body));
+  async donationQr(req, res) {
+    ok(res, await batchQr.getForDonation(req, req.params.id));
+  },
+  async resolveDonationQr(req, res) {
+    ok(res, await batchQr.resolveDonation(req, req.valid.body.payload));
   },
   async attachWaiver(req, res) {
     created(res, await donations.attachWaiver(req, req.params.id, req.file));
@@ -84,26 +88,32 @@ module.exports = {
     const { items, meta } = await inventory.list(req, req.valid.query, page(req));
     ok(res, items, meta);
   },
-  async storedCollections(req, res) {
-    ok(res, await inventory.storedCollections(req, req.valid.query));
-  },
-  async inventorySummary(req, res) {
-    ok(res, await inventory.summary(req));
+  async inventoryStages(req, res) {
+    ok(res, await inventory.stages(req));
   },
   async getInventory(req, res) {
     ok(res, await inventory.get(req, req.params.id));
   },
+  async discardInventory(req, res) {
+    ok(res, await inventory.discard(req, req.params.id, req.valid.body));
+  },
 
   // Batches
-  async eligibleBags(req, res) {
-    ok(res, await batches.eligibleBags(req));
+  async eligibleDonations(req, res) {
+    ok(res, await batches.eligibleDonations(req, req.valid.query));
   },
   async listBatches(req, res) {
     const { items, meta } = await batches.list(req, req.valid.query, page(req));
     ok(res, items, meta);
   },
   async getBatch(req, res) {
-    ok(res, await batches.get(req.params.id));
+    ok(res, await batches.get(req, req.params.id));
+  },
+  async batchQr(req, res) {
+    ok(res, await batchQr.getForBatch(req, req.params.id));
+  },
+  async resolveBatchQr(req, res) {
+    ok(res, await batchQr.resolve(req, req.valid.body.payload));
   },
   async createBatch(req, res) {
     created(res, await batches.create(req, req.valid.body));

@@ -26,6 +26,7 @@ router.use('/donor-applications', donorApplications);
 router.use('/recipient-applications', recipientApplications);
 router.use('/donors', donors);
 router.use('/recipients', recipients);
+router.use('/profile-qr', require('./qrRoutes'));
 router.use('/schedules', ops.schedules);
 router.use('/donations', ops.donations);
 router.use('/inventory', ops.inventory);

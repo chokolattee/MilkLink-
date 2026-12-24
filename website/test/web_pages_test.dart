@@ -119,14 +119,14 @@ void main() {
       final q = PagedQuery(
         api: ApiClient(baseUrl: 'http://x', tokenStore: MemoryTokenStore()),
         path: '/inventory',
-        filters: {'unitType': 'Bag'},
-        fixed: const {'pendingTransfer': 'true'},
+        filters: {'assigned': 'false'},
+        fixed: const {'stage': 'RawForPasteurization'},
       );
-      expect(q.query['pendingTransfer'], 'true');
-      expect(q.filters.containsKey('pendingTransfer'), isFalse);
+      expect(q.query['stage'], 'RawForPasteurization');
+      expect(q.filters.containsKey('stage'), isFalse);
       q.clearFilters();
-      expect(q.query['pendingTransfer'], 'true');
-      expect(q.query.containsKey('unitType'), isFalse);
+      expect(q.query['stage'], 'RawForPasteurization');
+      expect(q.query.containsKey('assigned'), isFalse);
       q.dispose();
     });
   });
@@ -144,9 +144,9 @@ void main() {
 
   group('LocalQuery', () {
     final rows = [
-      {'_id': '1', 'donationCode': 'DN-3', 'collectionDate': '2026-03-01', 'totalVolumeMl': 300, 'collectionStatus': 'Received'},
-      {'_id': '2', 'donationCode': 'DN-1', 'collectionDate': '2026-01-01', 'totalVolumeMl': 100, 'collectionStatus': 'Recorded'},
-      {'_id': '3', 'donationCode': 'DN-2', 'collectionDate': '2026-02-01', 'totalVolumeMl': 200, 'collectionStatus': 'Received'},
+      {'_id': '1', 'donationCode': 'DN-3', 'collectionDate': '2026-03-01', 'totalVolumeMl': 300, 'donationStage': 'Completed'},
+      {'_id': '2', 'donationCode': 'DN-1', 'collectionDate': '2026-01-01', 'totalVolumeMl': 100, 'donationStage': 'DonorScreening'},
+      {'_id': '3', 'donationCode': 'DN-2', 'collectionDate': '2026-02-01', 'totalVolumeMl': 200, 'donationStage': 'Completed'},
     ];
     late int calls;
     ApiClient api() {
@@ -167,7 +167,7 @@ void main() {
       expect(q.rows.map((r) => r['donationCode']), ['DN-3', 'DN-2']);
       expect(q.total, 3);
 
-      q.setFilter('collectionStatus', 'Received');
+      q.setFilter('donationStage', 'Completed');
       await Future<void>.delayed(Duration.zero);
       expect(q.total, 2);
 
@@ -182,7 +182,7 @@ void main() {
     });
 
     test('keep() applies a fixed condition', () async {
-      final q = LocalQuery(api: api(), path: '/x', searchKeys: const [], keep: (r) => r['collectionStatus'] == 'Recorded');
+      final q = LocalQuery(api: api(), path: '/x', searchKeys: const [], keep: (r) => r['donationStage'] == 'DonorScreening');
       await q.load();
       expect(q.rows.single['donationCode'], 'DN-1');
       q.dispose();

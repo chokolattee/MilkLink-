@@ -1,6 +1,5 @@
-﻿import 'dart:typed_data';
-
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:milklink_shared/milklink_shared.dart';
 import 'package:milklink_website/ui_kit/ui_kit.dart';
 
@@ -144,10 +143,43 @@ class _RequestsPageState extends State<RequestsPage> {
                 text: (r) => ml(r['requestedQuantityMl'])),
             _statusCol(),
           ],
-          rowActions: [RowAction('Open', Icons.open_in_new, (r) => milkLinkGo(context, '/app/requests/${r['_id']}'))],
+          rowActions: [
+            RowAction('Open', Icons.open_in_new, (r) => milkLinkGo(context, '/app/requests/${r['_id']}')),
+            if (canPrintBatchLabel(widget.auth.user!))
+              RowAction('Print batch label', Icons.print_outlined, _printLabel, visible: (r) => _batchesOf(r).isNotEmpty),
+          ],
         ),
       ],
     );
+  }
+
+  /// Batch id to batch number for the request's reserved batches.
+  static Map<String, dynamic> _batchesOf(RecordRow r) => {
+        for (final a in asMaps(r['allocations']))
+          if (a['batch'] != null) '${a['batch'] is Map ? (a['batch']['_id'] ?? a['batch']['id']) : a['batch']}': a['batchNumber'],
+      };
+
+  /// Same label as the batch details page. A request can draw on several
+  /// batches, so staff pick which label to print.
+  Future<void> _printLabel(RecordRow r) async {
+    final batches = _batchesOf(r);
+    var id = batches.keys.first;
+    if (batches.length > 1) {
+      final picked = await showDialog<String>(
+        context: context,
+        builder: (dialog) => SimpleDialog(
+          title: const Text('Print which batch label?'),
+          children: [
+            for (final e in batches.entries)
+              SimpleDialogOption(onPressed: () => Navigator.pop(dialog, e.key), child: Text('${e.value ?? e.key}')),
+          ],
+        ),
+      );
+      if (picked == null || !mounted) return;
+      id = picked;
+    }
+    // ignore: use_build_context_synchronously
+    printBatchLabel(context, widget.auth.api, id);
   }
 }
 
@@ -1019,7 +1051,7 @@ class _RequestWorkspaceState extends State<RequestWorkspace> {
   Future<void> _cancel(Future<void> Function() reload) async {
     final reason = await showDecisionDialog(context,
         title: 'Cancel request',
-        message: 'Reserved bottles that were not dispensed return to available stock. Dispensed milk is never restored. '
+        message: 'Reserved volume that was not dispensed returns to its batches. Dispensed milk is never restored. '
             'The reason is recorded and the family is notified.',
         confirm: 'Cancel request',
         requireReason: true,
@@ -1205,15 +1237,32 @@ class _RequestWorkspaceState extends State<RequestWorkspace> {
             ),
             if (!owner && asMaps(r['allocations']).isNotEmpty)
               Panel(
-                title: 'Reserved bottles',
-                child: Column(children: [
+                title: 'Reserved batches',
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  // One label per reserved batch (same label as the batch details page).
+                  if (canPrintBatchLabel(_u))
+                    Wrap(spacing: 8, runSpacing: 8, children: [
+                      for (final e in {
+                        for (final a in asMaps(r['allocations']))
+                          if (a['batch'] != null) '${a['batch'] is Map ? (a['batch']['_id'] ?? a['batch']['id']) : a['batch']}': a['batchNumber'],
+                      }.entries)
+                        OutlinedButton.icon(
+                          onPressed: () => printBatchLabel(context, _api, e.key),
+                          icon: const Icon(Icons.print_outlined),
+                          label: Text('Print label · ${e.value ?? 'batch'}'),
+                        ),
+                    ]),
                   for (final a in asMaps(r['allocations']))
                     ListTile(
                       dense: true,
                       contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.local_drink_outlined),
-                      title: Text('Batch ${a['batchNumber'] ?? '—'} · bottle ${a['bottleNumber'] ?? '—'}'),
-                      subtitle: Text('${a['storageUnit'] ?? ''} · expires ${day(a['expirationDate'])}'),
+                      leading: const Icon(Icons.science_outlined),
+                      title: Text('Batch ${a['batchNumber'] ?? '—'}'),
+                      subtitle: Text([
+                        if (a['storageUnit'] != null) '${a['storageUnit']}',
+                        'expires ${day(a['expirationDate'])}',
+                        if (a['dispensedMl'] != null) 'dispensed ${ml(a['dispensedMl'])}',
+                      ].join(' · ')),
                       trailing: Text(ml(a['quantityMl'])),
                     ),
                 ]),
@@ -1276,9 +1325,9 @@ Future<DateTime?> _pickDateTime(BuildContext context, DateTime initial) async {
   return DateTime(d.year, d.month, d.day, t.hour, t.minute);
 }
 
-/// Available released bottles grouped by batch. The admin ticks bottles or
-/// enters bottle-number ranges per batch; the selected volume is compared with
-/// the total requested, and reservation is allowed only when it is enough.
+/// Approved, unexpired Stage D batches with volume left. Staff enter how many
+/// mL to take from each batch; the total must equal the requested volume. The
+/// server repeats every check and reserves atomically.
 class _ReserveDialog extends StatefulWidget {
   const _ReserveDialog({required this.request, required this.availability});
   final Map<String, dynamic> request;
@@ -1289,45 +1338,39 @@ class _ReserveDialog extends StatefulWidget {
 }
 
 class _ReserveDialogState extends State<_ReserveDialog> {
-  final Set<String> _selected = {};
-  final Map<String, TextEditingController> _ranges = {};
-  final Map<String, String?> _rangeErrors = {};
+  final Map<String, TextEditingController> _qty = {};
   final _remarks = TextEditingController();
 
-  late final List<Map<String, dynamic>> _bottles = asMaps(widget.availability['bottles']);
-  late final Map<String, List<Map<String, dynamic>>> _byBatch = () {
-    final m = <String, List<Map<String, dynamic>>>{};
-    for (final b in _bottles) {
-      m.putIfAbsent('${b['batchNumber'] ?? 'No batch'}', () => []).add(b);
-    }
-    return m;
-  }();
+  late final List<Map<String, dynamic>> _batches = asMaps(widget.availability['batches']);
 
   num get _requested => (widget.availability['requestedQuantityMl'] as num?) ?? (widget.request['requestedQuantityMl'] as num? ?? 0);
-  num get _selectedMl => _bottles.where((b) => _selected.contains('${b['id']}')).fold<num>(0, (s, b) => s + ((b['volumeMl'] as num?) ?? 0));
+
+  TextEditingController _ctl(String id) => _qty.putIfAbsent(id, TextEditingController.new);
+
+  Map<String, num> get _picks => {
+        for (final b in _batches)
+          if ((num.tryParse(_ctl('${b['batchId']}').text.trim()) ?? 0) > 0) '${b['batchId']}': num.parse(_ctl('${b['batchId']}').text.trim()),
+      };
+
+  Map<String, num> get _available => {for (final b in _batches) '${b['batchId']}': (b['availableMl'] as num?) ?? 0};
 
   @override
   void dispose() {
-    for (final c in _ranges.values) {
+    for (final c in _qty.values) {
       c.dispose();
     }
     _remarks.dispose();
     super.dispose();
   }
 
-  TextEditingController _rangeFor(String batch) => _ranges.putIfAbsent(batch, TextEditingController.new);
-
-  void _applyRange(String batch) {
-    final nums = parseBottleRanges(_rangeFor(batch).text);
+  /// Fills batches in list order (soonest expiry first) up to the requested volume.
+  void _autofill() {
+    var left = _requested;
     setState(() {
-      if (nums == null) {
-        _rangeErrors[batch] = 'Use numbers and ranges, e.g. 1-5, 8';
-        return;
-      }
-      _rangeErrors[batch] = null;
-      for (final b in _byBatch[batch]!) {
-        final n = bottleNumberOf(b['bottleNumber']);
-        if (n != null && nums.contains(n)) _selected.add('${b['id']}');
+      for (final b in _batches) {
+        final take = left <= 0 ? 0 : (left < ((b['availableMl'] as num?) ?? 0) ? left : (b['availableMl'] as num? ?? 0));
+        _ctl('${b['batchId']}').text = take > 0 ? '$take' : '';
+        left -= take;
       }
     });
   }
@@ -1336,9 +1379,9 @@ class _ReserveDialogState extends State<_ReserveDialog> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final stockShort = (widget.availability['shortMl'] as num?) ?? 0;
-    final short = _requested - _selectedMl;
-    Widget head(String t, {int flex = 1, bool right = false}) =>
-        Expanded(flex: flex, child: Text(t, style: theme.textTheme.labelLarge, textAlign: right ? TextAlign.right : TextAlign.left));
+    final picks = _picks;
+    final errors = reservationErrors(picks, _available, _requested);
+    final selected = picks.values.fold<num>(0, (s, v) => s + v);
     return AlertDialog(
       title: Text('Reserve milk for ${widget.request['requestNumber']}'),
       content: SizedBox(
@@ -1347,95 +1390,67 @@ class _ReserveDialogState extends State<_ReserveDialog> {
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Text('Total requested: ${formatMl(_requested)} '
               '(${ml(widget.availability['dailyVolumeMl'])} × ${_days(widget.availability['durationDays'])}) · '
-              'Available: ${formatMl(widget.availability['availableMl'])}'),
+              'Available in Stage D: ${formatMl(widget.availability['availableMl'])}'),
           if (stockShort > 0)
-            ErrorBanner('Available released milk is short by ${formatMl(stockShort)}. The request stays Pending until enough milk is available.'),
-          const SizedBox(height: 8),
-          Container(
-            color: MilkLinkColors.paleBlue.withValues(alpha: 0.6),
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
-            child: Row(children: [
-              const SizedBox(width: 40),
-              head('Fridge', flex: 2),
-              head('Batch'),
-              head('Bottle no.'),
-              head('Volume', right: true),
-              const SizedBox(width: 16),
-              head('Expires'),
-            ]),
+            ErrorBanner('Stage D milk is short by ${formatMl(stockShort)}. The request stays Pending until enough milk is available.'),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              onPressed: _batches.isEmpty ? null : _autofill,
+              icon: const Icon(Icons.auto_fix_high, size: 18),
+              label: const Text('Fill from soonest-expiring batches'),
+            ),
           ),
           Expanded(
-            child: _bottles.isEmpty
-                ? const EmptyState('No released, unexpired, unreserved bottles are available.', icon: Icons.inventory_2_outlined)
-                : ListView(children: [
-                    for (final e in _byBatch.entries) ...[
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(8, 12, 8, 4),
-                        child: Row(children: [
-                          Expanded(child: Text('Batch ${e.key} · ${e.value.length} bottle${e.value.length == 1 ? '' : 's'}', style: theme.textTheme.titleSmall)),
-                          SizedBox(
-                            width: 200,
-                            child: TextField(
-                              controller: _rangeFor(e.key),
-                              decoration: InputDecoration(isDense: true, hintText: 'Bottles, e.g. 1-5, 8', errorText: _rangeErrors[e.key]),
-                              onSubmitted: (_) => _applyRange(e.key),
-                            ),
-                          ),
-                          TextButton(onPressed: () => _applyRange(e.key), child: const Text('Select range')),
-                          TextButton(
-                            onPressed: () => setState(() {
-                              final ids = e.value.map((b) => '${b['id']}');
-                              if (ids.every(_selected.contains)) {
-                                _selected.removeAll(ids);
-                              } else {
-                                _selected.addAll(ids);
-                              }
-                            }),
-                            child: const Text('All / none'),
-                          ),
-                        ]),
-                      ),
-                      for (final b in e.value)
-                        InkWell(
-                          onTap: () => setState(() => _selected.contains('${b['id']}') ? _selected.remove('${b['id']}') : _selected.add('${b['id']}')),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8),
-                            decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: MilkLinkColors.paleBlue))),
-                            child: Row(children: [
-                              SizedBox(
-                                width: 40,
-                                child: Checkbox(
-                                  value: _selected.contains('${b['id']}'),
-                                  onChanged: (v) => setState(() => v == true ? _selected.add('${b['id']}') : _selected.remove('${b['id']}')),
-                                ),
+            child: _batches.isEmpty
+                ? const EmptyState('No approved, unexpired Stage D batch has volume left.', icon: Icons.inventory_2_outlined)
+                : SingleChildScrollView(
+                    child: DataTable(
+                      columns: const [
+                        DataColumn(label: Text('Batch')),
+                        DataColumn(label: Text('Fridge')),
+                        DataColumn(label: Text('Donations'), numeric: true),
+                        DataColumn(label: Text('Available'), numeric: true),
+                        DataColumn(label: Text('Expires')),
+                        DataColumn(label: Text('Reserve (mL)')),
+                      ],
+                      rows: [
+                        for (final b in _batches)
+                          DataRow(cells: [
+                            DataCell(Text('${b['batchNumber']}')),
+                            DataCell(Text([b['facility'], b['storageUnit']].where((x) => x != null).join(' / '))),
+                            DataCell(Text('${b['donationCount'] ?? '—'}')),
+                            DataCell(Text(ml(b['availableMl']))),
+                            DataCell(Text(day(b['expirationDate']))),
+                            DataCell(SizedBox(
+                              width: 120,
+                              child: TextField(
+                                controller: _ctl('${b['batchId']}'),
+                                keyboardType: TextInputType.number,
+                                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                                decoration: const InputDecoration(isDense: true, hintText: '0'),
+                                onChanged: (_) => setState(() {}),
                               ),
-                              Expanded(flex: 2, child: Text('${b['storageUnit'] ?? '—'}')),
-                              Expanded(child: Text('${b['batchNumber'] ?? '—'}')),
-                              Expanded(child: Text('${b['bottleNumber'] ?? b['inventoryCode']}')),
-                              Expanded(child: Text(ml(b['volumeMl']), textAlign: TextAlign.right)),
-                              const SizedBox(width: 16),
-                              Expanded(child: Text(day(b['expirationDate']))),
-                            ]),
-                          ),
-                        ),
-                    ],
-                  ]),
+                            )),
+                          ]),
+                      ],
+                    ),
+                  ),
           ),
           const SizedBox(height: 8),
-          Text('Selected: ${formatMl(_selectedMl)} of ${formatMl(_requested)} requested · ${_selected.length} bottle${_selected.length == 1 ? '' : 's'}',
-              style: theme.textTheme.titleSmall),
-          if (_selected.isNotEmpty && short > 0)
-            Text('Short by ${formatMl(short)}. Select more bottles to reserve.', style: const TextStyle(color: MilkLinkColors.error)),
+          Text('Selected: ${formatMl(selected)} of ${formatMl(_requested)} requested from ${picks.length} batch(es)', style: theme.textTheme.titleSmall),
+          if (picks.isNotEmpty)
+            for (final e in errors) Text(e, style: const TextStyle(color: MilkLinkColors.error)),
           TextField(controller: _remarks, maxLength: 1000, decoration: const InputDecoration(labelText: 'Remarks (optional)')),
         ]),
       ),
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close')),
         FilledButton(
-          onPressed: _selected.isEmpty || short > 0
+          onPressed: errors.isNotEmpty
               ? null
               : () => Navigator.pop(context, {
-                    'inventoryIds': _selected.toList(),
+                    'allocations': [for (final e in picks.entries) {'batchId': e.key, 'quantityMl': e.value}],
                     if (_remarks.text.trim().isNotEmpty) 'remarks': _remarks.text.trim(),
                   }),
           child: const Text('Confirm reservation'),
@@ -1446,7 +1461,7 @@ class _ReserveDialogState extends State<_ReserveDialog> {
 }
 
 /// Records the actual release: quantity, method, date and time. The backend
-/// marks the request's reserved bottles Dispensed and records the admin.
+/// takes the released volume from the reserved batches and records the admin.
 class _DispenseDialog extends StatefulWidget {
   const _DispenseDialog({required this.request});
   final Map<String, dynamic> request;
@@ -1484,7 +1499,7 @@ class _DispenseDialogState extends State<_DispenseDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final bottles = asMaps(widget.request['allocations']);
+    final allocations = asMaps(widget.request['allocations']);
     return AlertDialog(
       scrollable: true,
       title: Text('Record dispensing · ${widget.request['requestNumber']}'),
@@ -1492,12 +1507,12 @@ class _DispenseDialogState extends State<_DispenseDialog> {
         width: 560,
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           if (_error != null) ErrorBanner(_error!),
-          Text('Reserved: ${formatMl(_reserved)} in ${bottles.length} bottle${bottles.length == 1 ? '' : 's'}'),
-          for (final a in bottles)
-            Text('• Batch ${a['batchNumber'] ?? '—'} · bottle ${a['bottleNumber'] ?? '—'} · ${ml(a['quantityMl'])}',
-                style: Theme.of(context).textTheme.bodySmall),
+          Text('Reserved: ${formatMl(_reserved)} from ${allocations.length} batch(es)'),
+          for (final a in allocations)
+            Text('• Batch ${a['batchNumber'] ?? '—'} · ${ml(a['quantityMl'])}', style: Theme.of(context).textTheme.bodySmall),
           const SizedBox(height: 8),
-          const InfoBanner('Every reserved bottle becomes Dispensed. This cannot be undone.', color: MilkLinkColors.warning),
+          const InfoBanner('The released volume is taken from the reserved batches; any reserved volume not released returns to them. '
+              'This cannot be undone.', color: MilkLinkColors.warning),
           const SizedBox(height: 12),
           SegmentedButton<String>(
             segments: const [

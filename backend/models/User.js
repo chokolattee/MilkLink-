@@ -3,6 +3,7 @@ const { Schema, ObjectId, optionalEmail, baseToJSON } = require('./common');
 const { roles } = require('../config/contracts');
 const { ALL_GRANTS, grantList } = require('../utils/permissions');
 const { REPORTS, REPORT_ACTION_KEYS } = require('../utils/reportRules');
+const { qrPermanence } = require('../utils/qrPermanence');
 
 const acceptanceSchema = new Schema({ version: String, acceptedAt: Date }, { _id: false });
 
@@ -64,6 +65,10 @@ const userSchema = new Schema(
 
     donor: { type: ObjectId, ref: 'Donor', default: null },
     recipient: { type: ObjectId, ref: 'Recipient', default: null },
+    // Profile QR code: a random, non-guessable token (never an id or personal
+    // data). Only the owner reads it; staff resolve it through an authorized lookup.
+    qrToken: { type: String, default: null, select: false },
+    qrTokenIssuedAt: { type: Date, default: null },
 
     // Incremented to invalidate every issued access and refresh token.
     tokenVersion: { type: Number, default: 0, select: false },
@@ -77,8 +82,20 @@ const userSchema = new Schema(
 
 userSchema.index({ role: 1, accountStatus: 1 });
 userSchema.index({ email: 1 }, { sparse: true });
+userSchema.index({ qrToken: 1 }, { unique: true, partialFilterExpression: { qrToken: { $type: 'string' } } });
 
-baseToJSON(userSchema, ['passwordHash', 'tokenVersion', 'failedLoginCount', 'lockUntil']);
+// The profile QR token is issued once, when a donor or recipient account is
+// created, and never replaced. Accounts linked to a profile later (and legacy
+// accounts) get theirs on first request through a fill-only update.
+userSchema.pre('validate', function issueProfileQrToken() {
+  if (this.isNew && !this.qrToken && (this.donor || this.recipient)) {
+    this.qrToken = require('crypto').randomBytes(24).toString('base64url');
+    this.qrTokenIssuedAt = new Date();
+  }
+});
+userSchema.plugin(qrPermanence);
+
+baseToJSON(userSchema, ['passwordHash', 'tokenVersion', 'failedLoginCount', 'lockUntil', 'qrToken']);
 
 // The apps and User Management always see the effective module/action grants,
 // also for accounts the permission migration has not converted yet.

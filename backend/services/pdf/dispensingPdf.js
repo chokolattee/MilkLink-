@@ -1,4 +1,4 @@
-// Dispensing confirmation: one A4 page (more if many bottles) signed by the
+// Dispensing confirmation: one A4 page (more if many batches) signed by the
 // person who received the milk at hand-over.
 const fs = require('fs');
 const PDFDocument = require('pdfkit');
@@ -33,7 +33,7 @@ function row(doc, label, value) {
  * model: {
  *   requestNumber, recipientCode, recipientName, childName, requestType, facility, ward,
  *   requestedQuantityMl, dispensedQuantityMl, quantityReceivedMl, method,
- *   bottles: [{ batchNumber, bottleNumber, storageUnit, quantityMl, expirationDate }],
+ *   batches: [{ batchNumber, storageUnit, quantityMl, expirationDate }],
  *   dispensedAt, releasedBy, receivedByName, relationship, handedOverAt, signaturePng
  * }
  */
@@ -73,19 +73,19 @@ function buildDispensingPdf(model) {
       row(doc, 'Dispensed on', model.dispensedAt ? formatManila(model.dispensedAt) : null);
       row(doc, 'Releasing personnel', model.releasedBy);
 
-      heading(doc, 'Batch and bottle details');
+      heading(doc, 'Batch details');
       ensureSpace(doc, 20);
-      const cols = [MARGIN, MARGIN + 110, MARGIN + 170, MARGIN + 290, MARGIN + 360];
-      const head = ['Batch', 'Bottle', 'Fridge', 'Volume', 'Expires'];
+      const cols = [MARGIN, MARGIN + 140, MARGIN + 260, MARGIN + 360];
+      const head = ['Batch', 'Fridge', 'Volume', 'Expires'];
       let y = doc.y;
       doc.font('Helvetica-Bold').fontSize(9).fillColor(COLORS.heading);
       head.forEach((h, i) => doc.text(h, cols[i], y, { lineBreak: false }));
       doc.y = y + 14;
       doc.font('Helvetica').fontSize(9).fillColor(COLORS.text);
-      for (const b of model.bottles) {
+      for (const b of model.batches || []) {
         ensureSpace(doc, 14);
         y = doc.y;
-        const cells = [b.batchNumber, `#${b.bottleNumber}`, b.storageUnit, `${b.quantityMl} mL`, b.expirationDate ? new Date(b.expirationDate).toISOString().slice(0, 10) : '-'];
+        const cells = [b.batchNumber, b.storageUnit, `${b.quantityMl} mL`, b.expirationDate ? new Date(b.expirationDate).toISOString().slice(0, 10) : '-'];
         cells.forEach((c, i) => doc.text(c == null ? '-' : String(c), cols[i], y, { lineBreak: false }));
         doc.y = y + 13;
       }

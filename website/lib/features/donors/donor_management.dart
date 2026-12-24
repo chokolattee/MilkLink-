@@ -7,6 +7,8 @@ import '../../components/layout.dart';
 import '../../components/paged_query.dart';
 import '../../components/portal_table.dart';
 import '../../components/records.dart';
+import '../../components/screening_decision_dialog.dart';
+import '../../components/screening_decision_panel.dart';
 
 String _donorName(Map<String, dynamic> d) => [d['firstName'], d['middleName'], d['lastName']].where((x) => x != null && '$x'.isNotEmpty).join(' ');
 
@@ -40,13 +42,16 @@ class _DonorManagementPageState extends State<DonorManagementPage> {
   Widget build(BuildContext context) {
     return PortalPage(
       title: 'Donor Management',
-      subtitle: 'Registered donors, their eligibility and their donations.',
+      subtitle: 'Registered donors, their screening status and their donations.',
+      actions: [
+        OutlinedButton.icon(onPressed: () => _findByQr(context), icon: const Icon(Icons.qr_code_2), label: const Text('Find by QR code')),
+      ],
       children: [
         FilterToolbar(
           query: _q,
           searchHint: 'Donor code, name or contact number',
           filters: const [
-            FilterOption('eligibilityStatus', 'Eligibility', ['Pending', 'Eligible', 'Deferred', 'Ineligible']),
+            FilterOption('eligibilityStatus', 'Screening status', donorScreeningStatuses),
             FilterOption('verificationStatus', 'Verification', ['Unverified', 'Verified']),
             FilterOption('donorType', 'Donor type', ['Community', 'Private', 'Employee']),
             FilterOption('hasAccount', 'Account', ['true', 'false'], labels: {'true': 'Has account', 'false': 'No account'}),
@@ -63,10 +68,70 @@ class _DonorManagementPageState extends State<DonorManagementPage> {
             TableCol.field('Type', 'donorType', sortKey: 'donorType'),
             TableCol('Registered', (r) => Text(day(r['applicationDate'])), sortKey: 'applicationDate', text: (r) => day(r['applicationDate'])),
             TableCol.status('Verification', 'verificationStatus'),
-            TableCol.status('Eligibility', 'eligibilityStatus', sortKey: 'eligibilityStatus'),
+            TableCol.status('Screening status', 'eligibilityStatus', sortKey: 'eligibilityStatus'),
           ],
           rowActions: [RowAction('Open record', Icons.open_in_new, _open)],
         ),
+      ],
+    );
+  }
+
+  /// A USB or Bluetooth QR scanner types the code into the field; the server
+  /// checks this account's permission before returning anything.
+  Future<void> _findByQr(BuildContext context) async {
+    final payload = await showDialog<String>(context: context, builder: (_) => const _QrLookupDialog());
+    if (payload == null || !context.mounted) return;
+    try {
+      final p = await resolveProfileQr(widget.auth.api, payload);
+      if (!context.mounted) return;
+      milkLinkGo(context, p['kind'] == 'donor' ? '/app/donors/${p['id']}' : '/app/recipients/${p['id']}');
+    } on ApiException catch (e) {
+      if (context.mounted) showSnack(context, e.status == 404 ? 'No profile you are allowed to view matches this code.' : e.message);
+    }
+  }
+}
+
+class _QrLookupDialog extends StatefulWidget {
+  const _QrLookupDialog();
+
+  @override
+  State<_QrLookupDialog> createState() => _QrLookupDialogState();
+}
+
+class _QrLookupDialogState extends State<_QrLookupDialog> {
+  final _c = TextEditingController();
+  String? _error;
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    if (!isProfileQr(_c.text)) {
+      setState(() => _error = 'This is not a MilkLink profile QR code.');
+      return;
+    }
+    Navigator.pop(context, _c.text.trim());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Find by QR code'),
+      content: SizedBox(
+        width: 460,
+        child: TextField(
+          controller: _c,
+          autofocus: true,
+          onSubmitted: (_) => _submit(),
+          decoration: InputDecoration(labelText: 'Scan the code with a QR scanner, or paste it', errorText: _error),
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        FilledButton(onPressed: _submit, child: const Text('Open profile')),
       ],
     );
   }
@@ -193,23 +258,47 @@ class _DonorRecordPageState extends State<DonorRecordPage> {
                 columns: [
                   TableCol.field('Reference', 'donationCode', sortKey: 'donationCode'),
                   TableCol('Collected', (r) => Text(day(r['collectionDate'])), sortKey: 'collectionDate', text: (r) => day(r['collectionDate'])),
-                  TableCol.field('Bags', 'bagCount', numeric: true),
-                  TableCol('Volume', (r) => Text(ml(r['totalVolumeMl'])), numeric: true, text: (r) => ml(r['totalVolumeMl'])),
-                  TableCol.status('Collection', 'collectionStatus'),
-                  TableCol.status('Screening', 'screeningStatus'),
+                  TableCol('Total volume', (r) => Text(donationVolumeText(r)), numeric: true, text: donationVolumeText),
+                  TableCol('Stage', (r) => Align(alignment: Alignment.centerLeft, child: StatusBadge(donationStageNames['${r['donationStage']}'] ?? '${r['donationStage']}')),
+                      flex: 2, text: (r) => donationStageNames['${r['donationStage']}'] ?? '${r['donationStage']}'),
                 ],
               ),
             ),
           ],
           side: [
-            Panel(
-              title: 'Eligibility',
-              child: FieldList([
-                ('Verification', d['verificationStatus']?.toString()),
-                ('Eligibility', statusLabel('${d['eligibilityStatus']}')),
-                ('Basis', (d['eligibilityNotes'] ?? '').toString().isEmpty ? null : '${d['eligibilityNotes']}'),
-              ], minColumnWidth: 160),
+            // Government-ID-style donor card with the permanent donor QR (every donor,
+            // with or without an account). Personal details reveal only on request.
+            DonorIdCard(api: _api, donorId: widget.id, canViewPersonal: widget.auth.user!.canDo('donors', 'view')),
+            ScreeningDecisionPanel(
+              donor: d,
+              trailing: !archived && d['verificationStatus'] == 'Verified' && widget.auth.user!.canDo('donors', 'review')
+                  ? TextButton(
+                      onPressed: _busy
+                          ? null
+                          : () async {
+                              final body = await showDialog<Map<String, dynamic>>(
+                                context: context,
+                                builder: (_) => ScreeningDecisionDialog(current: '${d['eligibilityStatus']}', postpartum: d['postpartumEligibility']),
+                              );
+                              if (body != null) await _run(() => _api.patch('/donors/${widget.id}/eligibility', body: body), reload, 'Screening decision saved.');
+                            },
+                      child: const Text('Record decision'),
+                    )
+                  : null,
             ),
+            if (asMaps(d['eligibilityHistory']).isNotEmpty)
+              Panel(
+                title: 'Decision history',
+                child: Column(children: [
+                  for (final h in asMaps(d['eligibilityHistory']).reversed)
+                    ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: Text('${h['from'] == null ? '' : '${statusLabel('${h['from']}')} to '}${statusLabel('${h['to']}')}'),
+                      subtitle: Text([when(h['at']), mapOf(h['by'])['fullName'], h['note']].where((x) => x != null && '$x'.isNotEmpty).join(' · ')),
+                    ),
+                ]),
+              ),
             Panel(
               title: 'Latest application',
               child: app.isEmpty

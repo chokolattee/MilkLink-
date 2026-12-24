@@ -1,4 +1,6 @@
-﻿import 'package:flutter/material.dart';
+﻿import 'dart:async';
+
+import 'package:flutter/material.dart';
 import 'package:milklink_shared/milklink_shared.dart';
 import 'package:milklink_mobile/ui_kit/ui_kit.dart';
 
@@ -7,6 +9,7 @@ import '../../components/mobile_dialogs.dart';
 import '../../components/mobile_records.dart';
 import '../../components/record_list.dart';
 import '../content/content_reader_mobile.dart' show openContentDetail;
+import '../staff/profile_scan_mobile.dart';
 import '../staff/recipient_records.dart' show WebsiteNote;
 import 'edit_profile_mobile.dart';
 
@@ -260,6 +263,55 @@ class AccountMobile extends StatefulWidget {
 }
 
 class _AccountMobileState extends State<AccountMobile> {
+  /// The open QR sheet's context, so leaving this screen also closes it and
+  /// the QR code returns to hidden.
+  BuildContext? _qrSheet;
+
+  /// How long the QR code stays on screen before it hides itself.
+  static const _qrTimeout = Duration(seconds: 60);
+
+  Future<void> _showQr() async {
+    final timer = Timer(_qrTimeout, () {
+      final sheet = _qrSheet;
+      if (sheet != null && sheet.mounted) Navigator.of(sheet).pop();
+    });
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (sheet) {
+        _qrSheet = sheet;
+        return SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              ProfileQrCard(api: widget.auth.api),
+              const SizedBox(height: 8),
+              Text('Hides automatically after ${_qrTimeout.inSeconds} seconds.',
+                  textAlign: TextAlign.center, style: Theme.of(sheet).textTheme.bodySmall),
+              const SizedBox(height: 12),
+              FilledButton(style: wideButton, onPressed: () => Navigator.pop(sheet), child: const Text('Hide QR Code')),
+            ]),
+          ),
+        );
+      },
+    );
+    timer.cancel();
+    _qrSheet = null;
+  }
+
+  @override
+  void dispose() {
+    final sheet = _qrSheet;
+    // Pop after this frame: the navigator is locked while the screen is torn down.
+    if (sheet != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (sheet.mounted) Navigator.of(sheet).pop();
+      });
+    }
+    super.dispose();
+  }
+
   late final ProfileApi _profiles = ProfileApi(widget.auth);
   late Future<AccountProfile> _profile = _profiles.load();
 
@@ -333,6 +385,24 @@ class _AccountMobileState extends State<AccountMobile> {
               },
             ),
           ),
+          // Donor and recipient profile QR code (a random token only). Hidden by
+          // default: it is fetched and shown only after an explicit tap, in a
+          // sheet that discards it when closed.
+          if (u.isDonor || u.isRecipient)
+            Inset(OutlinedButton.icon(
+              style: wideOutlined,
+              onPressed: _showQr,
+              icon: const Icon(Icons.qr_code_2),
+              label: const Text('View My QR Code'),
+            )),
+          // Staff who may view donor or recipient records, or milk batches, can scan those codes.
+          if (ProfileScanMobile.allowed(u))
+            Inset(OutlinedButton.icon(
+              style: wideOutlined,
+              onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => ProfileScanMobile(auth: widget.auth))),
+              icon: const Icon(Icons.qr_code_scanner),
+              label: const Text('Scan a profile or batch QR code'),
+            )),
           SectionCard(
             title: 'Account details',
             child: FactList([

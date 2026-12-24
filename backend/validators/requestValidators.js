@@ -33,7 +33,11 @@ const listRequests = z.object({
 });
 
 const reserve = z.object({
-  inventoryIds: z.array(objectId).min(1, 'Choose at least one bottle').max(500),
+  // Volume to reserve from each approved (Stage D) batch.
+  allocations: z
+    .array(z.object({ batchId: objectId, quantityMl: z.coerce.number().positive('Enter a volume greater than 0').max(1000000) }))
+    .min(1, 'Choose at least one approved batch')
+    .max(100),
   remarks: optText(1000),
 });
 

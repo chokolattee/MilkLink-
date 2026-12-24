@@ -54,7 +54,7 @@ class _BatchStagePageState extends State<BatchStagePage> {
         OutlinedButton.icon(onPressed: () => milkLinkGo(context, Modules.batches.path), icon: const Icon(Icons.science_outlined), label: const Text('All batches')),
       ],
       children: [
-        FilterToolbar(query: _q, searchHint: 'Batch number or bag code', filters: [FilterOption('status', 'Stage', statuses)]),
+        FilterToolbar(query: _q, searchHint: 'Batch number or donation reference', filters: [FilterOption('status', 'Stage', statuses)]),
         PortalTable(
           query: _q,
           onRowTap: (r) => milkLinkGo(context, '/app/batches/${r['_id']}'),
@@ -62,7 +62,9 @@ class _BatchStagePageState extends State<BatchStagePage> {
             TableCol.field('Batch', 'batchNumber', sortKey: 'batchNumber'),
             TableCol('Created', (r) => Text(day(r['createdAt'])), sortKey: 'createdAt', text: (r) => day(r['createdAt'])),
             TableCol('Created by', (r) => Text('${mapOf(r['createdBy'])['fullName'] ?? '—'}'), text: (r) => '${mapOf(r['createdBy'])['fullName'] ?? ''}'),
-            TableCol('Bottles', (r) => Text('${(r['bottles'] as List?)?.length ?? '—'}'), numeric: true, text: (r) => '${(r['bottles'] as List?)?.length ?? ''}'),
+            TableCol('Donations', (r) => Text('${r['donationCount'] ?? '—'}'), numeric: true, text: (r) => '${r['donationCount'] ?? ''}'),
+            TableCol('Donor refs', (r) => Text(((r['donorReferences'] as List?) ?? const []).join(', '), overflow: TextOverflow.ellipsis), flex: 2,
+                text: (r) => ((r['donorReferences'] as List?) ?? const []).join(', ')),
             TableCol('Volume', (r) => Text(ml(r['totalVolumeMl'])), sortKey: 'totalVolumeMl', numeric: true, text: (r) => ml(r['totalVolumeMl'])),
             TableCol.status('Stage', 'status', sortKey: 'status'),
           ],

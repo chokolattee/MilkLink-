@@ -64,7 +64,7 @@ class MemberDonorHome extends StatelessWidget {
         final totals = mapOf(d['donations']);
         final app = apps.isEmpty ? null : apps.first;
         final news = mapOf(d['news']);
-        final eligible = donor['eligibilityStatus'] == 'Eligible' && donor['verificationStatus'] == 'Verified';
+        final eligible = canRequestPickup(donor);
         // Soonest open collection request; otherwise the most recent one.
         final openRequests = requests.where((s) => openScheduleStatuses.contains(s['status'])).toList()
           ..sort((a, b) => (parseDate(a['pickupAt']) ?? DateTime(0)).compareTo(parseDate(b['pickupAt']) ?? DateTime(0)));
@@ -100,7 +100,7 @@ class MemberDonorHome extends StatelessWidget {
             child: _JourneyStrip(steps: [
               ('Application submitted', app != null || donor.isNotEmpty),
               ('Application approved', donor['verificationStatus'] == 'Verified'),
-              ('Screening passed and eligible', eligible),
+              ('Blood screening and donor qualified', donor['eligibilityStatus'] == 'Qualified'),
               ('First donation collected', donations.isNotEmpty),
             ]),
           ),
@@ -178,7 +178,7 @@ class MemberDonorHome extends StatelessWidget {
                   title: 'Application and screening',
                   lines: [
                     if (app != null) 'Application: ${statusLabel('${app['status']}')}',
-                    if (donor['eligibilityStatus'] != null) 'Eligibility: ${statusLabel('${donor['eligibilityStatus']}')}',
+                    if (donor['eligibilityStatus'] != null) 'Screening status: ${statusLabel('${donor['eligibilityStatus']}')}',
                     if (donor['verificationStatus'] != null) 'Verification: ${donor['verificationStatus']}',
                     if (app == null && donor.isEmpty) 'No application on record.',
                   ],

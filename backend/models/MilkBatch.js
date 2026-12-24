@@ -1,8 +1,7 @@
 const mongoose = require('mongoose');
 const { Schema, ObjectId, statusHistorySchema, baseToJSON } = require('./common');
 const { statuses } = require('../config/contracts');
-
-const { MAX_BOTTLES, MAX_BOTTLE_ML } = require('../utils/batchRules');
+const { qrPermanence } = require('../utils/qrPermanence');
 
 // One laboratory test as entered by lab staff. MilkLink never fills in results.
 const labTestSchema = new Schema(
@@ -44,32 +43,34 @@ const processStepSchema = new Schema(
   { _id: false }
 );
 
-const bottleSchema = new Schema({
-  bottleNumber: { type: Number, required: true, min: 1, max: MAX_BOTTLES },
-  volumeMl: { type: Number, required: true, min: 0, max: MAX_BOTTLE_ML },
-  bags: [
-    {
-      _id: false,
-      donation: { type: ObjectId, ref: 'Donation', required: true },
-      bagCode: { type: String, required: true },
-      volumeMl: { type: Number, required: true, min: 0 },
-    },
-  ],
-});
-
+// A batch pools whole donation records chosen by staff. It is never split into
+// bottles or bags: the batch itself is the pasteurized inventory unit, and
+// traceability runs donor -> donation -> batch -> processing -> dispensing.
 const milkBatchSchema = new Schema(
   {
     batchNumber: { type: String, required: true, unique: true, immutable: true },
-    bottles: {
-      type: [bottleSchema],
-      default: [],
-      validate: { validator: (v) => v.length <= MAX_BOTTLES, message: `A batch holds at most ${MAX_BOTTLES} bottles` },
-    },
-    bottleCount: { type: Number, default: 0 },
-    totalVolumeMl: { type: Number, default: 0, min: 0 },
+    // Membership is fixed when the batch is created (batchService). Only a Draft
+    // batch may be deleted, which frees its donations again.
     donations: [{ type: ObjectId, ref: 'Donation' }],
+    // Every mother whose milk is in the batch, taken from the donations.
+    donors: [{ type: ObjectId, ref: 'Donor' }],
+    donationCount: { type: Number, default: 0, min: 0 },
+    // Sum of the donations' actual collected volumes, computed by the server.
+    totalVolumeMl: { type: Number, default: 0, min: 0 },
+    // Volume ledger for dispensing (stage D only): available + reserved +
+    // dispensed + discarded always equals totalVolumeMl once the batch is approved.
+    availableVolumeMl: { type: Number, default: 0, min: 0 },
+    reservedVolumeMl: { type: Number, default: 0, min: 0 },
+    dispensedVolumeMl: { type: Number, default: 0, min: 0 },
+    discardedVolumeMl: { type: Number, default: 0, min: 0 },
+    // Pasteurized fridge the batch is kept in from pasteurization on.
+    facility: { type: String, trim: true, maxlength: 100 },
+    storageUnit: { type: String, trim: true, maxlength: 60 },
     assignedStaff: [{ type: ObjectId, ref: 'User' }],
     status: { type: String, enum: statuses.batchStatuses, default: 'Draft' },
+    // Storage and processing stage of the batch's milk (statuses.json milkStages),
+    // set by batchService on every step; null once the batch is Rejected.
+    stage: { type: String, enum: [...statuses.milkStages, null], default: 'RawForPasteurization' },
     labStatus: { type: String, enum: statuses.labResults, default: 'Pending' },
     processingStatus: { type: String, enum: ['Pending', 'InProgress', 'Completed', 'Failed'], default: 'Pending' },
     approvalStatus: { type: String, enum: ['Pending', 'Approved', 'Rejected'], default: 'Pending' },
@@ -85,37 +86,57 @@ const milkBatchSchema = new Schema(
         notes: { type: String, maxlength: 2000 },
       },
     },
+    // Shelf life set at final approval from the approved storage policy:
+    // expirationDate = basisDate (pasteurization date) + shelfLifeMonths.
+    // Older batches have only the expirationDate staff entered directly.
+    expiration: {
+      shelfLifeMonths: { type: Number, min: 0, default: null },
+      basisDate: { type: Date, default: null },
+      expirationDate: { type: Date, default: null },
+      source: { type: String, enum: ['Policy', 'Entered', null], default: null },
+    },
     statusHistory: { type: [statusHistorySchema], default: [] },
     notes: { type: String, maxlength: 2000 },
     createdBy: { type: ObjectId, ref: 'User' },
+    // Batch QR token: random, never derived from the id or batch number. Set
+    // once when the batch is created and kept for its whole lifecycle; edits
+    // and status changes never replace it. Hidden from JSON; staff read it
+    // through GET /batches/:id/qr.
+    // Not marked immutable so legacy batches can receive one; the QR service
+    // only ever sets it where it is missing.
+    qrToken: { type: String, select: false },
+    qrTokenIssuedAt: { type: Date },
   },
   { timestamps: true }
 );
 
-// Enforces bottle limits and prevents a bag from appearing twice in the batch.
-// Cross-batch duplicates and screening clearance are enforced in the batch service (Phase 6).
-milkBatchSchema.pre('validate', function enforceLimits() {
-  const bagCodes = new Set();
-  const bottleNumbers = new Set();
-  let total = 0;
-  for (const bottle of this.bottles) {
-    if (bottleNumbers.has(bottle.bottleNumber)) this.invalidate('bottles', `Duplicate bottle number ${bottle.bottleNumber}`);
-    bottleNumbers.add(bottle.bottleNumber);
-    for (const bag of bottle.bags) {
-      if (bagCodes.has(bag.bagCode)) this.invalidate('bottles', `Bag ${bag.bagCode} is assigned twice`);
-      bagCodes.add(bag.bagCode);
-    }
-    total += bottle.volumeMl;
+// Every new batch gets its QR token on creation. Existing batches keep theirs; legacy batches get one
+// lazily on first request or from the migration script.
+milkBatchSchema.pre('validate', function issueQrToken() {
+  if (this.isNew && !this.qrToken) {
+    this.qrToken = require('crypto').randomBytes(24).toString('base64url');
+    this.qrTokenIssuedAt = new Date();
   }
-  this.bottleCount = this.bottles.length;
-  this.totalVolumeMl = total;
+});
+// Rejects any save or update that would replace, clear or move the token.
+milkBatchSchema.plugin(qrPermanence);
+
+// Membership never changes after creation. A donation in two batches is
+// prevented by the batch service's atomic claim (Donation.batch: null).
+milkBatchSchema.pre('validate', function lockMembership() {
+  if (!this.isNew && (this.isModified('donations') || this.isModified('donors') || this.isModified('totalVolumeMl'))) {
+    this.invalidate('donations', 'Batch membership and total volume cannot be changed after the batch is created');
+  }
+  this.donationCount = this.donations.length;
 });
 
-milkBatchSchema.index({ 'bottles.bags.bagCode': 1 }, { unique: true, partialFilterExpression: { 'bottles.bags.bagCode': { $exists: true } } });
 milkBatchSchema.index({ status: 1, createdAt: -1 });
+milkBatchSchema.index({ donations: 1 });
+milkBatchSchema.index({ donors: 1 });
+milkBatchSchema.index({ stage: 1, status: 1, availableVolumeMl: 1 });
+milkBatchSchema.index({ qrToken: 1 }, { unique: true, partialFilterExpression: { qrToken: { $type: 'string' } } });
 
-baseToJSON(milkBatchSchema);
+// The QR token is never part of the batch JSON.
+baseToJSON(milkBatchSchema, ['qrToken']);
 
 module.exports = mongoose.model('MilkBatch', milkBatchSchema);
-module.exports.MAX_BOTTLES = MAX_BOTTLES;
-module.exports.MAX_BOTTLE_ML = MAX_BOTTLE_ML;

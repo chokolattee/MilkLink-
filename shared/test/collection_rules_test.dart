@@ -62,7 +62,7 @@ void main() {
     });
 
     test('stored statuses show workflow names', () {
-      expect(statusLabel('Requested'), 'Pending Confirmation');
+      expect(statusLabel('Requested'), 'Pending Pickup Request');
       expect(statusLabel('Scheduled'), 'Confirmed');
       expect(statusLabel('Collected'), 'Collected');
       expect(scheduleStatusFlow, containsAll(['Completed', 'Rejected', 'Cancelled']));

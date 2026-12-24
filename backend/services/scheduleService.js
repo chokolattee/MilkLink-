@@ -7,6 +7,8 @@ const { applyScope, assertInScope } = require('../utils/scope');
 const audit = require('./auditService');
 const notifications = require('./notificationService');
 const addressBook = require('./addressBookService');
+const env = require('../config/env');
+const rules = require('../utils/workflowRules');
 
 const OPEN = ['Requested', 'Scheduled', 'Assigned', 'Rescheduled'];
 const isStaff = (user) => hasPermission(user, 'collection.manage');
@@ -52,13 +54,24 @@ async function loadActiveOutpost(name) {
   return outpost;
 }
 
-/** Only verified, eligible, active donors can schedule or donate. */
+/**
+ * Only verified donors whose screening is Pending or Qualified, and whose
+ * recorded child date of birth is still within the postpartum period, can
+ * request pickups or have milk collected. Milk of a Pending donor is held as
+ * "Raw Milk Awaiting Donor Screening" and cannot move on until the donor is
+ * Qualified (donationService.setScreening).
+ */
 async function loadEligibleDonor(donorId) {
   const donor = await Donor.findById(donorId);
   if (!donor || donor.archivedAt) throw ApiError.notFound('Donor not found');
-  if (donor.verificationStatus !== 'Verified' || donor.eligibilityStatus !== 'Eligible') {
-    throw ApiError.conflict('Only verified donors marked Eligible can schedule or record donations');
+  if (donor.verificationStatus !== 'Verified') {
+    throw ApiError.conflict('Only donors with an approved application can request pickups or record donations');
   }
+  if (!rules.canRequestPickup(donor.eligibilityStatus)) {
+    throw ApiError.conflict(`This donor is ${donor.eligibilityStatus.replace(/(?<=[a-z])(?=[A-Z])/g, ' ')} and cannot request pickups or donate`);
+  }
+  const postpartum = rules.postpartumEligibility(donor.children, env.policies.donorPostpartumEligibilityMonths);
+  if (!postpartum.unknown && !postpartum.eligible) throw ApiError.conflict(`Not eligible: ${postpartum.reason}`);
   return donor;
 }
 
@@ -147,9 +160,11 @@ async function create(req, input, idempotencyKey = null) {
       child,
       pickupAddressSnapshot: snapshot,
       notes: input.notes,
-      estimatedBags: input.estimatedBags || [],
-      // Total computed here, never trusted from the client.
-      estimatedVolumeMl: (input.estimatedBags || []).reduce((sum, b) => sum + b.volumeMl, 0),
+      // The donor's estimated total only; per-bag entries are not accepted.
+      estimatedVolume: input.estimatedVolume != null ? input.estimatedVolume : null,
+      estimatedVolumeUnit: input.estimatedVolume != null ? input.estimatedVolumeUnit : null,
+      // mL value computed here, never trusted from the client.
+      estimatedVolumeMl: input.estimatedVolume != null ? rules.toMl(input.estimatedVolume, input.estimatedVolumeUnit) || 0 : 0,
       // Donor requests wait for staff confirmation; staff-created ones are confirmed.
       status: staff ? 'Scheduled' : 'Requested',
     });
@@ -196,7 +211,25 @@ async function list(req, query, pagination) {
 async function mine(user) {
   if (!user.donor) return [];
   // Donors see the collector's name only; manual contact numbers stay with staff.
-  return Schedule.find({ donor: user.donor }).sort({ pickupAt: -1 }).limit(50).select('-manualPersonnel.contactNumber -assignmentHistory').populate('assignedPersonnel', 'fullName');
+  const schedules = await Schedule.find({ donor: user.donor })
+    .sort({ pickupAt: -1 })
+    .limit(50)
+    .select('-manualPersonnel.contactNumber -assignmentHistory')
+    .populate('assignedPersonnel', 'fullName')
+    .populate('donation', 'donationStage');
+  // Workflow stage shown to the donor (statuses.json donationStages): the stored
+  // donationStage once milk is collected, else the pickup request's stage.
+  const donor = await Donor.findById(user.donor).select('eligibilityStatus');
+  const { bloodScreeningOf } = require('./donorService');
+  const blood = await bloodScreeningOf(user.donor);
+  return schedules.map((s) => {
+    const json = s.toJSON();
+    const donation = s.donation && s.donation.donationStage ? s.donation : null;
+    json.stage = donation ? donation.donationStage : rules.pickupRequestStage(s, donor && donor.eligibilityStatus, blood.recorded);
+    // Keep the donation reference as an id, as before.
+    json.donation = donation ? donation._id : s.donation || null;
+    return json;
+  });
 }
 
 async function load(req, id) {
@@ -209,9 +242,9 @@ async function load(req, id) {
 }
 
 /**
- * One schedule for staff, for example to prefill Record Collection with the
- * donor's declared bags. The declared bags are estimates only; the measured
- * bags saved on the Donation are the official collection.
+ * One schedule for staff, for example to show the donor's estimated total on
+ * Record Collection. The estimate is never the collection record: the actual
+ * collected volume staff enter on the Donation is.
  */
 async function get(req, id) {
   const { s } = await load(req, id);
@@ -239,6 +272,8 @@ function assertOpen(s) {
 async function confirm(req, id) {
   const { s } = await load(req, id);
   if (s.status !== 'Requested') throw ApiError.conflict('Only requested pickups can be confirmed');
+  // The donor's screening may have changed since the request was made.
+  await loadEligibleDonor(s.donor);
   if (s.collectionMethod === 'DropOff') await loadActiveOutpost(s.outpost);
   s.status = 'Scheduled';
   await s.save();
@@ -282,7 +317,7 @@ async function complete(req, id) {
  * hold donors.manage. Returns no medical or screening details.
  */
 async function eligibleDonors({ q, id }) {
-  const filter = { verificationStatus: 'Verified', eligibilityStatus: 'Eligible', archivedAt: null };
+  const filter = { verificationStatus: 'Verified', eligibilityStatus: { $in: ['Pending', 'Qualified'] }, archivedAt: null };
   if (id) filter._id = id;
   const rx = searchRegex(q);
   if (rx) filter.$or = [{ donorCode: rx }, { firstName: rx }, { lastName: rx }, { contactNumber: rx }];

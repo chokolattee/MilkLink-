@@ -46,12 +46,13 @@ void main() {
       expect(milkAssessmentTotals(volume: 1, unit: 'L', frequency: 'Other', dailyVolumeMl: 250, days: 4).totalMl, 1000);
       expect(milkAssessmentTotals(volume: 30, unit: 'mL', frequency: 'PerFeeding', days: 4).totalMl, isNull);
     });
-    test('bottle ranges parse lists and ranges', () {
-      expect(parseBottleRanges('1-3, 8'), {1, 2, 3, 8});
-      expect(parseBottleRanges('5-2'), isNull);
-      expect(parseBottleRanges('abc'), isNull);
-      expect(bottleNumberOf('B-007'), 7);
-      expect(bottleNumberOf(12), 12);
+    test('reservation volumes from Stage D batches must match the request', () {
+      final available = {'b1': 300, 'b2': 500};
+      expect(reservationErrors({'b1': 300, 'b2': 200}, available, 500), isEmpty);
+      expect(reservationErrors({'b1': 300}, available, 500).join(), contains('200 mL short'));
+      expect(reservationErrors({'b1': 400, 'b2': 100}, available, 500).join(), contains('Only 300 mL'));
+      expect(reservationErrors({'b2': 500, 'b1': 100}, available, 500).join(), contains('more than'));
+      expect(reservationErrors({}, available, 500), isNotEmpty);
     });
     test('total is daily times days', () {
       expect(requestTotalMl(120, 5), 600);
